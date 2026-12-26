@@ -2,21 +2,17 @@ package app.notes;
 
 import android.app.Activity;
 import android.os.Bundle;
-import android.system.Os;
 import android.widget.FrameLayout;
 import org.bloodlang.ui.BloodView;
 
 public class Main extends Activity {
     static { System.loadLibrary("notes"); }
+    private static native boolean files(String path);
     private BloodView view;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
-        try {
-            Os.setenv("APP_FILES_DIR", getFilesDir().getAbsolutePath(), true);
-        } catch (android.system.ErrnoException e) {
-            throw new IllegalStateException(e);
-        }
+        if (!files(getFilesDir().getAbsolutePath())) throw new IllegalStateException("files directory");
         FrameLayout frame = new FrameLayout(this);
         frame.setFitsSystemWindows(true);
         view = new BloodView(this);

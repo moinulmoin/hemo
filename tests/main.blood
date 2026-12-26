@@ -1,0 +1,36 @@
+namespace notes
+
+pub fn main() -> u8 {
+    let r = start(Launch { session: 17, text: "red\nblue" }, Env { platform: .Headless }, [])
+    let data = draft_bytes(r.state)
+    assert data.len() > 0
+    let restored = start(Launch { session: 18 }, r.env, data.view_of())
+    assert restored.state.session == 18 && editor_text(restored.state.entry) == "red\nblue"
+    assert load(std.bytes.of_str("bad")) is .None
+    let big: Vec<u8> = []
+    big.resize_u8(65537, 65u8)
+    let large = init(Launch { session: 1, text: std.text.from_utf8_lossy(big) })
+    assert draft_bytes(large).len() == 0
+    let first = Ticket { session: 17, id: 1 }
+    let second = Ticket { session: 17, id: 2 }
+    assert admit(mut r, first)
+    assert !admit(mut r, second)
+    assert complete(mut r, second, .Saved) is .None
+    assert complete(mut r, first, .Failed(.Cancelled)) is .Some(_)
+    assert complete(mut r, first, .Saved) is .None
+    assert !admit(mut r, first)
+    assert !admit(mut r, Ticket { session: 16, id: 3 })
+    provide { ui.WindowHost, Storage } {
+        let batch: Vec<Request> = [.Write { ticket: second, text: "never" }, .Cancel(second)]
+        assert dispatch_request(mut r, batch, batch[0]) is .Some(.Host(.Result(_, .Failed(.Cancelled))))
+        assert dispatch_request(mut r, batch, batch[1]) is .None
+        let rt = ui.app.Runner.open_headless<ui.app.Main, Msg>()
+        defer rt.close()
+        assert rt.next(mut r, shell, desktop_draw, update)
+        assert rt.send(mut r, ui.app.MAIN, .Host(.Window(720.0, true)), update)
+        assert r.active && r.env.size is .Regular
+        assert rt.send(mut r, ui.app.MAIN, .Host(.Paused), update)
+        assert !r.active
+    }
+    0u8
+}

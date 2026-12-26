@@ -10,7 +10,7 @@ priv struct Host {
     priv tree: Vec<u8> = []
 }
 extern service Bridge {
-    fn register(vm: u64) -> i32 = "blood_android_register_view";
+    fn register(vm: u64) -> i32 = "register_host";
 }
 @export("JNI_OnLoad")
 pub fn jni(vm: u64, _reserved: u64) -> i32 needs { Bridge } { Bridge.register(vm) }
