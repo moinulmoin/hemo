@@ -112,6 +112,8 @@ bool apple_has_editor(uint64_t uid) {
 #ifdef APP_DEV
 static NSMutableArray *nodes;
 static NSDictionary *frame;
+static NSString *capturePath;
+static void reply(NSString *path, NSDictionary *object);
 static void startAgent(void);
 #endif
 
@@ -160,7 +162,23 @@ uint64_t apple_draft(uint8_t *out, uint64_t cap) {
     [data getBytes:out length:data.length];
     return data.length;
 }
+bool apple_capturing(void) {
+#ifdef APP_DEV
+    return capturePath != nil;
+#else
+    return false;
+#endif
+}
 void apple_save(const uint8_t *bytes, uint64_t n) {
+#ifdef APP_DEV
+    if (capturePath) {
+        NSMutableArray *values = [NSMutableArray arrayWithCapacity:n];
+        for (uint64_t i=0; i<n; i++) [values addObject:@(bytes[i])];
+        reply(capturePath, @{@"snapshot":values});
+        capturePath = nil;
+        return;
+    }
+#endif
     if (n && n <= 65536) [[NSData dataWithBytes:bytes length:n] writeToFile:draft atomically:YES];
     else [NSFileManager.defaultManager removeItemAtPath:draft error:nil];
 }
