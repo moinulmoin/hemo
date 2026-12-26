@@ -12,20 +12,23 @@ static BOOL CALLBACK locate(HWND w, LPARAM p) {
     return TRUE;
 }
 
-bool notes_editor(const uint8_t *p, uint64_t n) {
+bool notes_editor(const uint8_t *p, uint64_t n, uint64_t revision) {
+    static uint64_t mounted;
     HWND w = NULL;
     EnumThreadWindows(GetCurrentThreadId(), locate, (LPARAM)&w);
     if (!w || n > 262144) return false;
-    if (!edit) {
-        static wchar_t text[65537];
-        int len = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, (const char *)p, (int)n, text, 65536);
+    if (!edit || mounted != revision) {
+        static wchar_t text[131073];
+        int len = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, (const char *)p, (int)n, text, 131072);
         if (n && !len) return false;
         text[len] = 0;
+        mounted = revision;
+        if (edit) return SetWindowTextW(edit, text) != 0;
         edit = CreateWindowExW(WS_EX_LAYERED, L"EDIT", text, WS_CHILD | WS_VISIBLE | WS_TABSTOP |
             WS_VSCROLL | ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN,
             0, 0, 0, 0, w, NULL, GetModuleHandleW(NULL), NULL);
         if (!edit || !SetLayeredWindowAttributes(edit, 0, 255, LWA_ALPHA)) return false;
-        SendMessageW(edit, EM_SETLIMITTEXT, 65536, 0);
+        SendMessageW(edit, EM_SETLIMITTEXT, 131072, 0);
         SendMessageW(edit, WM_SETFONT, (WPARAM)GetStockObject(DEFAULT_GUI_FONT), TRUE);
     }
     RECT r;
@@ -48,9 +51,9 @@ bool notes_modified(void) {
 }
 
 uint64_t notes_read(uint8_t *out, uint64_t cap) {
-    static wchar_t text[65537];
+    static wchar_t text[131073];
     if (!IsWindow(edit)) return UINT64_MAX;
-    int n = GetWindowTextW(edit, text, 65537);
+    int n = GetWindowTextW(edit, text, 131073);
     SendMessageW(edit, EM_SETMODIFY, FALSE, 0);
     if (!n) return 0;
     int len = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, text, n, (char *)out, (int)cap, NULL, NULL);
