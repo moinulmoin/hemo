@@ -5,6 +5,8 @@ description: Build, change and verify a native Blood 0.0.24 app with app.blood a
 
 1. Inspect both files. Preserve the six callbacks and `Msg.Host(Event)`.
    Search `{{name}} docs blood` for syntax and `{{name}} docs state` for bindings.
+   For a specific control run `{{name}} ui source ID` offline and read the
+   returned function first. `{{name}} docs notes` maps common Notes edits.
 2. Start with a user action and its expected result. Add a message, handle it
    in `on`, and bind a keyed control in `draw`. Search `{{name}} docs layout`,
    `{{name}} docs lists` or `{{name}} docs text` as needed.
