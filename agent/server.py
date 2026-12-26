@@ -25,6 +25,9 @@ def tool(name, description):
 
 
 TOOLS = [
+    dict(name="source", description="Look up the file, line and enclosing function of app control IDs without running the app.",
+         inputSchema={"type": "object", "required": ["ids"], "additionalProperties": False,
+                      "properties": {"ids": {"type": "array", "minItems": 1, "items": {"type": "string"}}}}),
     tool("ui", "Run steps on a persistent dev host. Tap before typing. Wait needs until and timeout_ms."),
     tool("record", "Run a fresh fixture and return steps with portable semantic expectations. Plaintext."),
     tool("replay", "Run recorded steps on fresh hosts. Stops at the first differing step per host."),
@@ -38,6 +41,9 @@ def content(value):
 def call(ui, params, default, stack, hosts):
     name = params["name"]
     args = params["arguments"]
+    if name == "source":
+        rows = ui.sources(args.get("ids"))
+        return dict(content=[content(row) for row in rows], isError=any("failure" in row for row in rows))
     on = args.get("on", default)
     targets = TARGETS if on == "all" else on.split(",")
     if name not in ("ui", "record", "replay") or (name != "replay" and len(targets) != 1):

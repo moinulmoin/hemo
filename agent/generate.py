@@ -5,25 +5,37 @@ import re
 import sys
 
 KEY = r"[A-Za-z0-9_.-]+"
-WIDGET = re.compile(rf'(?:\bv\.\w+\(|\b(?:kit_\w+|show_editor)\([^()]*?mut v,)\s*"({KEY})"')
 
 
 def declarations(directory):
     paths, lines = {}, {}
     parents = []
-    for number, line in enumerate((directory / "app.blood").read_text(encoding="utf-8").splitlines(), 1):
+    function = None
+    code = (directory / "app.blood").read_text(encoding="utf-8")
+    views = {"v", *re.findall(r"\bmut\s+(\w+)\s*:\s*ui\.View\b", code)}
+    view = "(?:" + "|".join(sorted(views)) + ")"
+    widget = re.compile(rf'(?:\b{view}\.\w+\(|\b(?:kit_\w+|show_editor)\([^()]*?mut\s+{view},)\s*"({KEY})(\$\{{[^}}]+\}})?"')
+
+    def remember(key):
+        if lines.setdefault(key, (number, function)) != (number, function):
+            lines[key] = None
+
+    for number, line in enumerate(code.splitlines(), 1):
         line = line.split("//", 1)[0]
         if not line.strip():
             continue
+        definition = re.match(r"\s*(?:pub\s+)?fn\s+(\w+)", line)
+        if definition:
+            function = definition.group(1)
         indent = len(line) - len(line.lstrip())
-        dynamic = re.search(rf'(?:\bv\.\w+\(|\bkit_\w+\([^()]*?mut v,)\s*"({KEY})\$\{{[^}}]+\}}"', line)
-        if dynamic:
-            lines.setdefault(dynamic.group(1) + "*", number)
         while parents and parents[-1][0] >= indent:
             parents.pop()
-        for match in WIDGET.finditer(line):
+        for match in widget.finditer(line):
             key = match.group(1)
-            lines.setdefault(key, number)
+            if match.group(2):
+                remember(key + "*")
+                continue
+            remember(key)
             path = "/".join([p[1] for p in parents] + [key])
             paths[path] = key
             if "=>" in line[match.end():]:
