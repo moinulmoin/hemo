@@ -1,0 +1,63 @@
+import json
+import os
+from pathlib import Path
+import re
+import sys
+
+KEY = r"[A-Za-z0-9_.-]+"
+WIDGET = re.compile(rf'(?:\bv\.\w+\(|\b(?:kit_\w+|show_editor)\([^()]*?mut v,)\s*"({KEY})"')
+
+
+def declarations(directory):
+    paths, lines = {}, {}
+    parents = []
+    for number, line in enumerate((directory / "app.blood").read_text(encoding="utf-8").splitlines(), 1):
+        line = line.split("//", 1)[0]
+        if not line.strip():
+            continue
+        indent = len(line) - len(line.lstrip())
+        while parents and parents[-1][0] >= indent:
+            parents.pop()
+        for match in WIDGET.finditer(line):
+            key = match.group(1)
+            lines.setdefault(key, number)
+            path = "/".join([p[1] for p in parents] + [key])
+            paths[path] = key
+            if "=>" in line[match.end():]:
+                parents.append((indent, key))
+    manifest = directory / "app.json"
+    if manifest.exists():
+        for editor in json.loads(manifest.read_text(encoding="utf-8")).get("editors", []):
+            path = editor["path"]
+            paths[path] = path.split("/")[-1]
+    overrides = directory / "ids.json"
+    if overrides.exists():
+        for key, path in json.loads(overrides.read_text(encoding="utf-8")).items():
+            paths[path] = key
+    return paths, lines
+
+
+def generate(directory, dest):
+    namespace = os.environ.get("APP_NAMESPACE", "notes")
+    if not re.fullmatch(r"[a-zA-Z_]\w*", namespace):
+        raise ValueError("invalid namespace")
+    paths, _ = declarations(directory)
+    manifest = directory / "app.json"
+    editors = json.loads(manifest.read_text(encoding="utf-8")).get("editors", []) if manifest.exists() else [{"path": "root/text"}]
+    if os.environ.get("APP_TARGET") in ("headless", "linux"):
+        for editor in editors:
+            path = editor["path"]
+            paths[path + "/line0"] = path.split("/")[-1]
+    output = [f"namespace {namespace}", "", "fn agent_id(id: ui.Id) -> str {"]
+    for path, key in paths.items():
+        parts = path.split("/")
+        if not all(re.fullmatch(KEY, part) for part in [*parts, key]):
+            raise ValueError(f"invalid agent key or path: {path}")
+        expr = f'ui.key("{parts[0]}")' + "".join(f'.child("{p}")' for p in parts[1:])
+        output.append(f'    if id.bits == {expr}.bits {{ return "{key}" }}')
+    output.extend(['    ""', "}"])
+    (dest / "agent_ids.blood").write_text("\n".join(output) + "\n", encoding="utf-8")
+
+
+if __name__ == "__main__":
+    generate(*map(Path, sys.argv[1:]))

@@ -15,18 +15,14 @@ fn inspect_scene(w: ui.Scene<Msg>, r: Runtime) -> Frame {
     ui.ios.visible(w, mut nodes)
     let raw = w.a11y.curr.name_bytes()
     let items: Vec<Node> = []
-    let actions = ui.key("root").child("actions")
     for n in nodes {
         let at = n.label_at.to_u64()
         let name = std.text.from_utf8_lossy(raw[at..at + n.label_len.to_u64()])
-        let id = if n.id == actions.child("save").bits { "save" }
-            else if n.id == actions.child("status").bits { "status" }
-            else if n.id == actions.child("title").bits { "title" }
-            else if n.id == line_id(0).bits { "text" } else { "" }
+        let id = agent_id(ui.Id { bits: n.id })
         items.push(Node { id: id.clone(), uid: n.id, name: move name, role: n.role,
             x: n.x + n.w / 2.0, y: n.y + n.h / 2.0, focused: w.focused().bits == n.id })
     }
-    Frame { nodes: move items, text: editor_text(r.state.entry), status: r.state.status.clone(), pending: r.out.len() }
+    Frame { nodes: move items, text: app_text(r.state), status: app_status(r.state), pending: pending_count(r) }
 }
 fn simulate(mut w: ui.Scene<Msg>, mut r: Runtime, a: Action) {
     if a.op == "tap" {
@@ -43,12 +39,13 @@ fn simulate(mut w: ui.Scene<Msg>, mut r: Runtime, a: Action) {
 }
 fn serve(mut rt: ui.app.Runner<ui.app.Main, Msg>, headless: bool) needs { ui.WindowHost, Storage, Wire } {
     let r = start(launch_data(), Env { platform: if headless { .Headless } else { .Linux } }, [])
+    defer service_close(mut r)
     let buf: Vec<u8> = []
     buf.resize_u8(524288, 0u8)
     while rt.next(mut r, shell, desktop_draw, update) {
         sync_editor(mut rt, mut r)
         drain(mut rt, mut r)
-        let n = Wire.read(mut buf, if headless { 1 } else { 0 })
+        let n = Wire.read(mut buf, if headless && pending_count(r) == 0 { 1 } else { 0 })
         if n == 0 { continue }
         if n > buf.len() { break }
         let data = std.text.from_utf8_lossy(buf[0..n])
