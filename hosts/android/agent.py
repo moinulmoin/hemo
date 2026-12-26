@@ -34,7 +34,8 @@ def send(suffix, request):
 
 def exchange(request, timeout):
     send("request", request)
-    result = private("while [ ! -f cache/NativeAgent.response ]; do sleep .02; done; "
+    result = private("n=0; while [ ! -f cache/NativeAgent.response ]; do "
+                     "n=$((n+1)); [ $n -le 600 ] || exit 1; sleep .02; done; "
                      "cat cache/NativeAgent.response; rm cache/NativeAgent.response", timeout=timeout)
     return json.loads(result)
 
@@ -43,6 +44,17 @@ def session():
     directory = Path(os.environ["APP_FILES_DIR"])
     state = directory / "android-session"
     if os.environ.get("APP_AGENT_REOPEN") != "1":
+        support = adb("shell",
+                      "getprop ro.product.cpu.abilist; getprop ro.dalvik.vm.native.bridge; "
+                      "if grep -qw f16c /proc/cpuinfo; then echo f16c; fi").splitlines()
+        if not support or b"arm64-v8a" not in support[0]:
+            respond({"error": "Unsupported", "message": "The Android host requires arm64-v8a"})
+            return
+        if (support[0].startswith(b"x86") and b"libndk_translation.so" in support
+                and b"f16c" not in support):
+            respond({"error": "Unsupported", "message": "Android ARM translation needs F16C; "
+                      "use an arm64 device or a hardware-accelerated emulator"})
+            return
         state.write_text(secrets.token_hex(16))
         adb("install", "-r", str(apk), timeout=20)
     adb("shell", "am", "force-stop", package)
@@ -60,7 +72,8 @@ def session():
             result = exchange(req, 12 if initial else 4)
             if initial and req["op"] == "see":
                 deadline = time.monotonic() + 3
-                while not result.get("nodes") and "error" not in result and time.monotonic() < deadline:
+                while (not result.get("nodes") and result.get("error") in (None, "HostClosed")
+                       and time.monotonic() < deadline):
                     time.sleep(.05)
                     result = exchange(req, 4)
             initial = False
