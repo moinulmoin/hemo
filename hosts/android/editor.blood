@@ -15,7 +15,10 @@ fn editor_revision(e: Editor) -> u64 { e.native.revision }
 fn set_editor_revision(mut e: Editor, rev: u64) { e.native.revision = rev }
 fn editor_selection(e: Editor) -> ui.FieldSelection { e.native.selection }
 fn show_editor(e: Editor, mut v: ui.View<Msg>, key: str, label: str) {
-    e.native.declare(mut v, key, label, ui.Style {})
+    let style = kit_editor_style(mut v)
+    let height: ui.Sizing = if editor_count() == 1 { .Fill } else { .Fixed(e.native.height) }
+    v.platform_field_with_hint(key, label, label, e.native.value, e.native.selection, e.native.revision,
+        true, ui.FieldSpec { style, h: height, font: .Some(ui.Font.sized(e.native.size, e.native.face)), follow_caret: true })
 }
 fn apply_edit(mut e: Editor, change: Edit, mut _cmds: ui.Cmds<Msg>) -> bool {
     let .Native(next) = change else { return false }
