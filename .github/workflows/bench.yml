@@ -1,6 +1,15 @@
 name: Desktop benchmarks
 on:
   workflow_dispatch:
+    inputs:
+      platform:
+        description: Runner selection
+        type: choice
+        default: both
+        options:
+          - both
+          - macos-15
+          - windows-2025
 
 permissions:
   contents: read
@@ -10,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, windows-2025]
+        os: ${{ fromJSON(inputs.platform == 'macos-15' && '["macos-15"]' || inputs.platform == 'windows-2025' && '["windows-2025"]' || '["macos-15","windows-2025"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
