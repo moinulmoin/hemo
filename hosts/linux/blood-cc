@@ -1,0 +1,7 @@
+#!/bin/sh
+for arg in "$@"; do
+    case "$arg" in
+        -c|-E|-S|--version|-dumpmachine|-v) exec clang-19 "$@" ;;
+    esac
+done
+exec clang-19 "$@" -Wl,-z,nopack-relative-relocs

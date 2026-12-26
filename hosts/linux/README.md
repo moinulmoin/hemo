@@ -3,7 +3,9 @@
 Use the Ubuntu 24.04 dependencies in the root README. For release packaging,
 use `bash hosts/linux/install-wgpu.sh` **instead of** the upstream zip. This
 builds the pinned, locked Rust library with only Vulkan and WGSL enabled.
-It needs rustup, Git, libclang and sudo. `finish.sh` copies the installed
+It needs rustup, Git and libclang. Set `WGPU_PREFIX` to an absolute,
+user-writable prefix before installing and building to avoid the default
+system-wide install into `/usr/local`. `finish.sh` copies the installed
 library alongside the executable, so changing the system copy requires a
 rebuild. Check `patchelf --print-rpath` for `$ORIGIN`.
 
@@ -15,14 +17,14 @@ Where FUSE is disabled, use `APPIMAGE_EXTRACT_AND_RUN=1 ./Notes.AppImage`.
 Use `APP_FILES_DIR` with an existing private directory to keep data independent
 of the launch directory.
 
-Minimum glibc **2.38** for the tested Ubuntu build (ELF symbol versions);
+Minimum glibc **2.35** for the tested Ubuntu build (ELF symbol versions);
 Vulkan 1.1 or newer and a usable WSI driver are required. Mesa lavapipe works.
-Tested on a fresh Ubuntu 24.04 container with these runtime packages:
+Tested on a fresh Ubuntu 22.04 container with these runtime packages:
 
 ```sh
-apt-get install --no-install-recommends libibus-1.0-5 libatk-bridge2.0-0t64 \
+apt-get install --no-install-recommends libibus-1.0-5 libatk-bridge2.0-0 \
   libwayland-client0 libxkbcommon0 libxcb-randr0 libharfbuzz0b libfontconfig1 \
-  libfreetype6 mesa-vulkan-drivers libvulkan1 fonts-dejavu-core libcurl4t64
+  libfreetype6 mesa-vulkan-drivers libvulkan1 fonts-dejavu-core libcurl4
 ```
 
 Add `fonts-noto-cjk` for Korean, Chinese and Japanese fallback. The host
@@ -38,10 +40,10 @@ with Sway, Fcitx5 Hangul, no `DISPLAY`). Focus Note, switch to Hangul, type
 `gksrmf` and Space, then Save. Check `file-note-1` for `한글`.
 
 The editor projects a bounded-history UTF-8 document into word-wrapped rows.
-Shift+arrows and Ctrl+Shift+Home/End extend selection across rows; Ctrl+A,
-cut, copy, paste, undo and redo operate on the document. Wrap is estimated
-by character width, not exact shaping. Mouse drag is row-local, nonfocused
-selected rows use whole-row highlighting, and very long documents are not
+Mouse drag, Shift+arrows and Ctrl+Shift+Home/End extend selection across rows;
+Ctrl+A, cut, copy, paste, undo and redo operate on the document. Linux wraps
+using the window's measured text advances, preserving grapheme boundaries.
+Nonfocused selected rows use whole-row highlighting, and long documents are not
 virtualized. AT-SPI exposes visible controls, actions, editable document
 text and selection, not the complete Orca text-navigation API. The bridge
 targets one window. Wayland surrounding-text deletion is unsupported.
@@ -51,5 +53,7 @@ accessibility/input paths when Blood provides working native equivalents
 ([blood#173](https://github.com/anomalyco/blood/issues/173),
 [blood#174](https://github.com/anomalyco/blood/issues/174)). These track
 AT-SPI and Wayland bindings, not the X11-specific or editor fixes. Remove
-the remaining host changes once first-present mapping, CJK fallback and
-unmodified paste payloads are supported upstream. No GPU pipeline fork.
+the remaining host changes once first-present mapping, CJK fallback, field
+drag routing and unmodified paste payloads are supported upstream. The
+`blood-cc` shim can go when the compiler no longer forces packed relative
+relocations (which require glibc 2.36). No GPU pipeline fork.

@@ -10,7 +10,11 @@ export CARGO_PROFILE_RELEASE_OPT_LEVEL=z CARGO_PROFILE_RELEASE_LTO=fat
 export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 CARGO_PROFILE_RELEASE_PANIC=abort
 export CARGO_PROFILE_RELEASE_STRIP=symbols
 cargo build --locked --release --no-default-features --features vulkan,wgsl
-sudo install -d /usr/local/include/webgpu
-sudo install -m644 ffi/webgpu-headers/webgpu.h ffi/wgpu.h /usr/local/include/webgpu/
-sudo install target/release/libwgpu_native.so /usr/local/lib/
-sudo ldconfig
+prefix=${WGPU_PREFIX:-/usr/local}
+[[ $prefix == /* ]] || { echo "WGPU_PREFIX must be absolute" >&2; exit 2; }
+admin=()
+if [[ $prefix == /usr/local && ! -w $prefix ]]; then admin=(sudo); fi
+"${admin[@]}" install -d "$prefix/include/webgpu" "$prefix/lib"
+"${admin[@]}" install -m644 ffi/webgpu-headers/webgpu.h ffi/wgpu.h "$prefix/include/webgpu/"
+"${admin[@]}" install target/release/libwgpu_native.so "$prefix/lib/"
+if [[ $prefix == /usr/local ]]; then "${admin[@]}" ldconfig; fi
