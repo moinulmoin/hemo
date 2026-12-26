@@ -147,7 +147,7 @@ fn detail(s: State, mut v: ui.View<Msg>, p: Paper, wide: bool) {
 fn draw(s: State, env: Env, mut v: ui.View<Msg>) {
     let p = paper(env.dark != s.flipped)
     let wide = env.size is .Regular
-    let page = v.style(ui.Style { bg: .Some(p.page) })
+    let page = v.style(ui.Style { bg: .Some(p.page), color: .Some(p.ink) })
     v.row("root", ui.Box { h: .Fill, style: page }) { mut v =>
         if s.blocked {
             notice(mut v, "error", "Cannot open notes", "Check the file before saving.", p, true)
@@ -162,7 +162,7 @@ fn draw(s: State, env: Env, mut v: ui.View<Msg>) {
         } else {
             if wide || s.browsing || s.book.rows.len() == 0 { sidebar(s, mut v, p, wide) }
             if wide || (!s.browsing && s.book.rows.len() > 0) { detail(s, mut v, p, wide) }
-            let mods = ui.Mods { cmd: env.platform is .MacOS, ctrl: !(env.platform is .MacOS) }
+            let mods = ui.Mods { cmd: true }
             v.key(.Char { ch: 115 }, mods, .Save)
             v.key(.Char { ch: 110 }, mods, .New)
             v.key(.Char { ch: 102 }, mods, .Browse)
