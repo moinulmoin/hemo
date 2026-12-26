@@ -83,7 +83,10 @@ also carry protocol-specific codes. Never check signing material into a project.
   `--dev` for local debug signing. Release requires `ANDROID_KEYSTORE`,
   `ANDROID_KEY_ALIAS`, `ANDROID_STORE_PASSWORD` and optionally
   `ANDROID_KEY_PASSWORD`. A phone needs Vulkan.
-- Use disposable data. Development drafts are capped at 64 KiB, never a
+- Use disposable data. Notes stores up to 64 KiB per note, with a separate
+  index and read-only migration from the old document. See the
+  [storage and shortcut guide](examples/notes/README.md).
+  Development drafts are capped at 64 KiB, never a
   substitute for a save. Linux dev data lives under `.<slug>/data/<id>`;
   the release file service uses `APP_FILES_DIR` or the working directory.
   Recordings contain plaintext. Do not build two apps for the same target
@@ -108,3 +111,5 @@ tests/check /tmp/shots
 The gate checks release isolation, byte-identical source, runtime assertions,
 agent authentication, recording and replay, docs examples and the Linux
 editor/IME/save/reopen/accessibility trace. It does not certify other hosts.
+Run `python3 examples/notes/storage.py headless linux` in the same session
+to test 1,000 nonempty notes, legacy import and the per-note limit.

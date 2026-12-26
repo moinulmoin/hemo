@@ -41,7 +41,7 @@ def run(cmd, cwd=ROOT):
             original = SRC / file
             if original.exists():
                 generated = "main.blood" if file == "test.blood" else file
-                log = re.sub(rf'(?<![\w.])(?:[^\s:`"]+/)?{generated.replace(".", "[.]")}(?=[:\s"`]|$)',
+                log = re.sub(rf'(?<![\w.])(?:[^\s:`"(]+/)?{re.escape(generated)}(?=[:\s"`)]|$)',
                              lambda _: str(original), log)
         raise Failure(log.strip() or f"{cmd[0]} exited {result.returncode}")
 
