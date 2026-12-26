@@ -32,6 +32,35 @@ Power and background activity were not independently controlled. System
 components such as WebView2 are excluded from the ZIPs. Expo and Vein are
 phone fixtures, not entries in this desktop run.
 
+### Windows fairness audit
+
+* All three measured rival ZIP SHA-256 hashes match the [Windows build
+  job](https://github.com/moinulmoin/hemo/actions/runs/52011687967/job/160815318209)
+  artifacts. Flutter used `flutter build windows --release` (x64 `Release`,
+  AOT `data/app.so`); Tauri used locked `cargo build --release` (optimized,
+  LTO); Electron packaged the win32-x64 production runtime with ASAR.
+  None used a debug server. Hemo used [this release build](https://github.com/moinulmoin/hemo/actions/runs/52012377227).
+* Extraction, profile directory creation, calibration sleeps, priming and
+  teardown are outside each timed interval. All four reuse per-app local
+  profiles, including WebView2 and Chromium data. Flutter directly constructs
+  a directory instead of asking the platform for one; Tauri joins a local
+  path. Neither copies a profile or adds a startup timer. App-specific file
+  checks, engine initialization and any crash recovery after forced exits are
+  **inside** the interval. No default-profile control was run, so the cost of
+  portable paths is unknown, not proven zero.
+* [One probe](windows.py) starts just before spawn, polls for a visible window
+  (5 ms sleep), activates it if necessary, waits for the calibrated initial
+  row, clicks Search, types `9` once and waits for the exact filtered crop
+  (2 ms sleep between polls). The logical crop is 135 × 24 for all apps at
+  layout-specific offsets. No app-specific delay or one-second retry. Flutter
+  filters synchronously and builds visible rows lazily; both web fixtures
+  rebuild matching DOM rows synchronously. No fixture debounces search.
+* Identical rules do **not** guarantee identical overhead. Focus, scheduling,
+  capture and pixel settling can differ. Only total times were saved, so the
+  1,209 ms Flutter and 652 ms Tauri medians cannot be attributed separately
+  to startup, input processing or observation. These are fixture-level
+  end-to-end measurements, not time to first frame or intrinsic engine costs.
+
 Separate [Windows VM builds](raw/windows-build.jsonl), all `d9e227a`
 before Hemo size optimization, one observation each:
 
