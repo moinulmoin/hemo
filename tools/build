@@ -1,14 +1,17 @@
 #!/usr/bin/env bash
 set -euo pipefail
+src=${3:-}
+if [[ -n $src ]]; then src=$(cd "$src" && pwd); fi
 cd "$(dirname "$0")/.."
 root=$PWD
 name=$(<tools/name)
 target=${1:?linux, headless, windows or android}
-case "$target" in linux|headless|windows|android) ;; *) echo "unsupported target" >&2; exit 2;; esac
+case "$target" in linux|headless|windows|android|ios|macos) ;; *) echo "Unsupported: $target" >&2; exit 2;; esac
 mode=${2:-release}
 case "$mode" in dev|release) ;; *) exit 2;; esac
 export PATH="$HOME/.blood/bin:/usr/lib/llvm-19/bin:$PATH"
 blood --version | grep '^blood 0\.0\.24 '
+if ! command -v sha256sum >/dev/null; then sha256sum() { shasum -a 256 "$@"; }; fi
 sha256sum -c patches/SHA256SUMS
 rev=41b020de0f8213cccfbd1d538d937ca0eb4b9c1a
 archive=.$name/$rev.tar.gz
@@ -19,46 +22,42 @@ if [[ ! -f $archive ]]; then
     mv "$archive.$$" "$archive"
 fi
 echo "8e19020cbab9370e42d8beb592cdd8453f30293e68ab4d5a31d6443ec38274bd  $archive" | sha256sum -c -
-rm -rf "$dest/pkg" "$dest/notes"
-tar xzf "$archive" -C "$dest" --strip-components=1 --wildcards '*/pkg/*'
-echo 'Workspace { members: ["notes", "pkg/**"] }' > "$dest/workspace.blood"
-app="$dest/notes"
-mkdir "$app"
-cp examples/notes/app.blood pkg/"$name"/*.blood "$app/"
-if [[ $target != windows ]]; then cp pkg/"$name"/storage.c "$app/"; fi
+rm -rf "$dest/pkg"
+tar xzf "$archive" -C "$dest" --strip-components=1 "blood-$rev/pkg"
+python3 tools/generate.py "${src:-examples/notes}" "$dest" "$target" "$mode" > "$dest/app.env"
+source "$dest/app.env"
+app=$APP_DEST
+if [[ $target == ios || $target == macos ]]; then
+    exec bash "hosts/$target/build.sh" "$target" "$mode" "$app"
+fi
 if [[ $target == android ]]; then
-    cp hosts/android/* "$app/"
     if [[ $mode == release ]]; then
         sed -i 's/android:debuggable="true"/android:debuggable="false"/' "$app/AndroidManifest.xml"
     fi
     exec bash "$app/buildview.sh" "$dest/pkg/ui"
 fi
 export BLOOD_CC=clang-19
-cp hosts/desktop/*.blood "$app/"
 if [[ $target == windows ]]; then
     patch -d "$dest" -p1 < patches/composition.patch
-    cp hosts/windows/* "$app/"
+    if [[ -f $app/package.sh ]]; then
+        exec bash "$app/package.sh" "$mode" "$APP_NAMESPACE" "$APP_NAME" "$APP_ID" "$APP_ICON"
+    fi
     export BLOOD_CC="$app/clang-19"
     x=${XWIN:?set XWIN to an absolute xwin splat path}
     export INCLUDE="$x/crt/include;$x/sdk/include/ucrt;$x/sdk/include/shared;$x/sdk/include/um;$x/sdk/include/winrt"
     export LIB="$x/crt/lib/x86_64;$x/sdk/lib/um/x86_64;$x/sdk/lib/ucrt/x86_64"
     cd "$app"
     blood pkg lock
-    exec blood build notes.main --target windows-x64 -o Notes.exe
+    exec blood build "$APP_NAMESPACE.main" --target windows-x64 -o "$APP_NAME.exe"
 fi
 patch -d "$dest" -p1 < patches/linux-host.patch
 prefix="$dest/pkg/ui/linux/third_party/text-input-unstable-v3"
 xml=/usr/share/wayland-protocols/unstable/text-input/text-input-unstable-v3.xml
 wayland-scanner client-header "$xml" "$prefix-client-protocol.h"
 wayland-scanner private-code "$xml" "$prefix-protocol.c"
-cp hosts/linux/*.blood "$app/"
-if [[ $mode == dev ]]; then
-    cp agent/dev/* "$app/"
-    if [[ $target == headless ]]; then cp hosts/headless/main.blood "$app/"; fi
-elif [[ $target == headless ]]; then
-    cp tests/main.blood "$app/"
-fi
+if [[ -f hosts/linux/prepare.sh ]]; then bash hosts/linux/prepare.sh "$dest"; fi
 cd "$app"
 blood pkg lock
-blood build notes.main -o Notes
-if [[ $mode == release ]] && grep -aq APP_AGENT_TOKEN Notes; then exit 1; fi
+blood build "$APP_NAMESPACE.main" -o "$APP_NAME"
+if [[ $mode == release ]] && grep -aq APP_AGENT_TOKEN "$APP_NAME"; then exit 1; fi
+if [[ -f $root/hosts/linux/finish.sh ]]; then bash "$root/hosts/linux/finish.sh" "$dest"; fi
