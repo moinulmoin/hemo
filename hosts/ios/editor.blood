@@ -37,6 +37,7 @@ extern service Apple {
     fn read(uid: u64, mut data: [u8], mut positions: [u64]) -> u64 = "apple_read"
     fn draft(mut data: [u8]) -> u64 = "apple_draft"
     fn save(data: [u8]) = "apple_save"
+    fn capturing() -> bool = "apple_capturing"
 }
 fn environment(platform: Platform) -> Env needs { Apple } {
     Env { platform: platform.clone(), dark: Apple.dark(), reduced_motion: Apple.reduced(), text_scale: Apple.scale() }
@@ -58,6 +59,7 @@ fn receive_edit(mut r: Runtime, i: u64) -> Option<Msg> needs { Apple } {
     .Some(editor_message(i, .Native(move next)))
 }
 fn project(w: ui.Scene<Msg>, r: Runtime) -> u32 needs { Apple } {
+    if Apple.capturing() && pending_count(r) == 0 { Apple.save(draft_bytes(r.state)) }
     let dark = r.env.dark
     if w.slab.v.decl.len() > 0 && w.slab.v.decl.style_of(0).bg is .Some(c) { dark = c.r < 0.5 }
     Apple.begin(r.session, dark)

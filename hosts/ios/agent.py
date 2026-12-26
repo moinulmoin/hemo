@@ -4,12 +4,24 @@ import os
 from pathlib import Path
 import plistlib
 import secrets
+import shutil
 import subprocess as sp
 import sys
+import tempfile
 import time
 
 
 def run(target):
+    try:
+        with tempfile.TemporaryDirectory() as active:
+            serve(target, Path(active))
+    except KeyboardInterrupt:
+        return
+    except (OSError, sp.CalledProcessError) as error:
+        print(json.dumps(dict(error="Unsupported", message=str(error))))
+
+
+def serve(target, active):
     token = os.environ["APP_AGENT_TOKEN"]
     if len(token) != 64 or not secrets.compare_digest(sys.stdin.readline().strip(), token):
         return
@@ -20,6 +32,7 @@ def run(target):
         print(json.dumps(dict(error="NotBuilt", message=f"build {target} dev first")))
         return
     store = Path(os.environ["APP_FILES_DIR"]).resolve()
+    watch = os.environ.get("APP_DEV_WATCH") == "1"
     device = os.environ.get("APP_SIMULATOR", "booted")
     sim = ["xcrun", "simctl"]
     if target == "ios":
@@ -27,12 +40,23 @@ def run(target):
         if os.environ["APP_AGENT_REOPEN"] != "1":
             sp.check_call(sim + ["install", device, app], stdout=sys.stderr)
         container = Path(sp.check_output(sim + ["get_app_container", device, identifier, "data"], text=True).strip())
-        folder = container / "Library" / "Caches" / ("test-" + store.name)
-        folder.mkdir(mode=0o700, exist_ok=True)
+        folder = (container / "Library" / "Application Support" / "dev" if watch else
+                  container / "Library" / "Caches" / ("test-" + store.name))
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    else:
+        folder = store
+        if watch:
+            app = Path(shutil.copytree(app, active / app.name, symlinks=True))
+    if watch:
+        for name_ipc in ("request", "response"):
+            (folder / name_ipc).unlink(missing_ok=True)
+        draft = Path(os.environ["APP_DRAFT_FILE"])
+        if draft.is_file() and draft.stat().st_size <= 65536:
+            shutil.copyfile(draft, folder / "draft.json")
+    if target == "ios":
         env = dict(os.environ, SIMCTL_CHILD_APP_FILES_DIR=str(folder), SIMCTL_CHILD_APP_AGENT_TOKEN=token)
         sp.check_call(sim + ["launch", "--terminate-running-process", device, identifier], env=env, stdout=sys.stderr)
     else:
-        folder = store
         child = sp.Popen([app / "Contents" / "MacOS" / name], stdout=sys.stderr)
     try:
         for line in sys.stdin:
@@ -66,7 +90,4 @@ def run(target):
 
 
 if __name__ == "__main__":
-    try:
-        run("ios")
-    except (OSError, sp.CalledProcessError) as error:
-        print(json.dumps(dict(error="Unsupported", message=str(error))))
+    run("ios")

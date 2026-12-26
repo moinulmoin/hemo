@@ -160,6 +160,11 @@ static void startAgent(void) {
         [NSFileManager.defaultManager removeItemAtPath:request error:nil];
         NSDictionary *q = [NSJSONSerialization JSONObjectWithData:bytes options:0 error:nil];
         if (![q[@"token"] isEqual:token]) return;
+        if ([q[@"op"] isEqual:@"snapshot"]) {
+            capturePath = response;
+            wake();
+            return;
+        }
 #if !TARGET_OS_IOS
         if ([q[@"op"] isEqual:@"shot"]) { screenshot(response); return; }
         if ([q[@"op"] isEqual:@"see"]) {
