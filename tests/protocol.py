@@ -42,8 +42,12 @@ with tempfile.TemporaryDirectory() as tmp, contextlib.closing(Host("headless", t
     host.step({"op": "reopen"})
     reject(host, {"op": "tap", "target": {"ref": ref}}, "stale")
     Path(tmp, "note.txt").mkdir()
-    assert host.step({"op": "tap", "target": "save"})["status"] == "Save failed"
-    assert host.step({"op": "reopen"})["status"] == "Read failed"
+    Path(tmp, "file-note-1").mkdir()
+    host.step({"op": "tap", "target": "save"})
+    assert host.step({"op": "wait", "until": {"status": "Save failed"}, "timeout_ms": 2500})["status"] == "Save failed"
+    Path(tmp, "file-note-index").mkdir()
+    host.step({"op": "reopen"})
+    assert host.step({"op": "wait", "until": {"status": "Read failed"}, "timeout_ms": 2500})["status"] == "Read failed"
 
 def rpc(server, method, **params):
     request = dict(jsonrpc="2.0", id=1, method=method, params=params)
