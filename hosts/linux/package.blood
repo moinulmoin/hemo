@@ -6,7 +6,7 @@ Package {
         Dep { name: "ui.app", source: .Path { path: "../pkg/ui/app" }, allow_ffi: true }
     ]
     ffi: Ffi {
-        symbols: ["app_session", "note_read", "note_write"]
-        common: Link { c_sources: ["storage.c"] }
+        symbols: ["app_session", "note_read", "note_write", "device_start", "device_poll", "device_close"]
+        common: Link { c_sources: ["storage.c"], libs: ["curl"] }
     }
 }
