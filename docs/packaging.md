@@ -2,6 +2,9 @@
 
 Verify the app.json name, namespace, ID and any icon first. Run the CLI's
 `doctor --target TARGET`, then `check --app .` and `build --app . --target TARGET`.
+On Linux add `--package` for the AppImage; a plain build is the executable.
+Use the normal release build on other hosts. `--dev` is for control and
+testing only, not packaging.
 Use the reported artifact path, not a stale file under the generated directory.
 Never ship a dev build, debug signing key, control token or test data.
 

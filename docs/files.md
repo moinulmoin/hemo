@@ -19,6 +19,10 @@ reopen with no snapshot to prove durability. Use a private disposable data
 directory in tests.
 
 For a named file or key-value setting, first check the installed device
-actions. Use short lowercase keys (letters, digits, underscore, dot or
-hyphen), never absolute paths or parent traversal. Settings are not a
-keychain. Do not silently fall back to overwriting the main document.
+actions. `WriteFile` and `SetSetting` take a key then UTF-8 text (up to
+65,536 bytes). Use 1–96 lowercase ASCII letters, digits, underscores, dots
+or hyphens, no trailing dot and no path separators. `ReadFile` and
+`GetSetting` return Text; distinguish NotFound from an empty value.
+`ListFiles` returns Files. Use DeleteFile or DeleteSetting only after
+confirming the intended key. Settings are not a keychain. Do not silently
+fall back to overwriting the main document.
