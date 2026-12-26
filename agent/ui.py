@@ -11,7 +11,7 @@ import sys
 import tempfile
 import time
 
-from transport import ROOT, OUTPUT, TARGETS, Failure, Transport
+from transport import ROOT, OUTPUT, TARGETS, Failure, Transport, delegated_replay
 from generate import declarations
 
 SOURCE = Path(os.environ.get("APP_DIR", ROOT / "examples/notes")) / "app.blood"
@@ -98,11 +98,14 @@ class Host(Transport):
         self.source = None
         self.control = None
         self.image = None
+        self.before = None
         op = step["op"]
         if op == "wait":
             expect = step["until"]
             limit = step["timeout_ms"]
-            if not isinstance(expect, dict) or not expect or set(expect) - {"status", "text", "pending"} or type(limit) is not int or not 0 < limit <= 60000:
+            if (not isinstance(expect, dict) or not expect or set(expect) - {"status", "text", "pending"}
+                    or any(type(v) is not (int if k == "pending" else str) for k, v in expect.items())
+                    or type(limit) is not int or not 0 < limit <= 60000):
                 raise Failure("InvalidWait", "invalid wait: provide until and timeout_ms (1–60000)")
             deadline = time.monotonic() + limit / 1000
             frame = {}
@@ -115,12 +118,13 @@ class Host(Transport):
                     break
                 if all(frame[k] == v for k, v in expect.items()):
                     return frame
-                time.sleep(.015)
+                time.sleep(min(.015, max(0, deadline - time.monotonic())))
             raise Failure("Timeout", "wait condition pending", until=expect, observed=summary(frame))
         if op == "reopen":
             self.close()
             self.open()
         frame = self.send()
+        self.before = frame
         if op == "shot":
             self.image = self.shot()
             return frame
@@ -142,6 +146,9 @@ class Host(Transport):
         node = matches[0]
         self.control = node["id"] or {"role": node["role"], "name": node["name"]}
         self.source = node["source"]
+        if step.get("control", self.control) != self.control:
+            raise Failure("Mismatch", "selector resolved to a different control",
+                          expected=step["control"], observed=self.control)
         node["uid"] = int(node["ref"].split(":")[1])
         if op == "type":
             focused = node["focused"] or (node["id"] == "text" and any(
@@ -172,11 +179,44 @@ def summary(frame):
     return {k: frame.get(k) for k in ("text", "status", "pending")}
 
 
+def controls(frame):
+    if not frame:
+        return {}
+    return {n["id"]: (n["name"], n["focused"]) for n in frame["nodes"] if n["id"]}
+
+
+def changes(before, after):
+    old, new = controls(before), controls(after)
+    diff = {}
+    if old.keys() - new.keys():
+        diff["gone"] = sorted(old.keys() - new.keys())
+    if new.keys() - old.keys():
+        diff["shown"] = sorted(new.keys() - old.keys())
+    for key in sorted(new.keys() & old.keys()):
+        name, focused = new[key]
+        if name != old[key][0] and key not in ("status", "text"):
+            diff.setdefault("renamed", {})[key] = name
+        if focused and not old[key][1]:
+            diff["focus"] = key
+    return diff
+
+
+def text_delta(old, new):
+    start, end = 0, 0
+    common = min(len(old), len(new))
+    while start < common and old[start] == new[start]:
+        start += 1
+    while end < common - start and old[-1 - end] == new[-1 - end]:
+        end += 1
+    return dict(at=start, remove=len(old) - start - end, insert=new[start:len(new) - end])
+
+
 @contextlib.contextmanager
 def session(target):
     with tempfile.TemporaryDirectory() as tmp, contextlib.closing(Host(target, tmp)) as host:
         host.open()
         host.last = {}
+        host.frame = None
         yield host
 
 
@@ -190,12 +230,22 @@ def validate(trace, replay=False):
             raise Failure("InvalidTrace", "replay requires a recorded trace", step=index)
 
 
-def run(trace, target, record=False, emit=print, live=None):
-    validate(trace)
+def run(trace, target, record=False, emit=print, live=None, replay=False):
+    validate(trace, replay)
+    if replay and delegated_replay(trace, target, emit):
+        return
     with contextlib.nullcontext(live) if live else session(target) as host:
         for index, step in enumerate(trace["steps"], 1):
             try:
                 frame = host.step(step)
+                if (record or replay) and step["op"] not in ("wait", "see", "shot"):
+                    deadline = time.monotonic() + 2
+                    while frame["pending"]:
+                        time.sleep(.015)
+                        remaining = deadline - time.monotonic()
+                        if remaining <= 0:
+                            raise Failure("Timeout", "action has pending work", observed=summary(frame))
+                        frame = host.send(timeout=remaining)
                 state = summary(frame)
                 if record:
                     step["expect"] = state
@@ -205,17 +255,25 @@ def run(trace, target, record=False, emit=print, live=None):
                             step["target"] = host.control
                         if host.source:
                             step["source"] = host.source
-                if step.get("control", host.control) != host.control:
-                    raise Failure("Mismatch", "selector resolved to a different control",
-                                  expected=step["control"], observed=host.control)
+                        if step["op"] == "tap" and any(n["id"] == host.control and n["role"] == "editor"
+                                                       and n["focused"] for n in frame["nodes"]):
+                            step["expect_focus"] = host.control
+                if "expect_focus" in step and not any(n["id"] == step["expect_focus"] and n["focused"]
+                                                      for n in frame["nodes"]):
+                    raise Failure("Mismatch", "editor did not receive focus", expected=step["expect_focus"])
                 if "expect" in step and step["expect"] != state:
                     raise Failure("Mismatch", "semantic state differs", expected=step["expect"], observed=state)
                 diff = {k: v for k, v in state.items() if host.last.get(k) != v}
+                if "text" in diff and len(diff["text"]) > 256 and "text" in host.last:
+                    diff["text_delta"] = text_delta(host.last["text"], diff.pop("text"))
+                if host.frame or host.before:
+                    diff.update(changes(host.frame or host.before, frame))
                 if host.image:
                     diff["png"] = base64.b64encode(host.image).decode()
                 emit(json.dumps(dict(version=1, host=target, step=index, op=step["op"],
                                      result=frame if step["op"] == "see" else diff), ensure_ascii=False))
                 host.last = state
+                host.frame = frame
             except Exception as e:
                 control = host.control or step.get("control") or step.get("target")
                 if isinstance(control, dict) and "id" in control:
@@ -279,7 +337,7 @@ def main():
     failures = 0
     for target in targets:
         try:
-            run(trace, target, recording, emit)
+            run(trace, target, recording, emit, replay=args.command == "replay")
         except Exception as error:
             failures += 1
             details = error.details if isinstance(error, Failure) else dict(code="HostError", message=str(error))
@@ -291,6 +349,8 @@ def main():
 
 
 if __name__ == "__main__":
+    sys.stdin.reconfigure(encoding="utf-8")
+    sys.stdout.reconfigure(encoding="utf-8")
     try:
         main()
     except Exception as e:

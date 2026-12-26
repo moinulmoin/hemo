@@ -18,6 +18,36 @@ class Failure(ValueError):
         self.details = dict(code=code, message=message, **details)
 
 
+def delegated_replay(trace, target, emit):
+    runners = json.loads(os.environ.get("APP_AGENT_RUNNERS", "{}"))
+    if target not in runners:
+        return False
+    command = runners[target]
+    if target not in TARGETS or not isinstance(command, list) or not command or not all(
+            isinstance(arg, str) and arg for arg in command):
+        raise Failure("InvalidRunner", "APP_AGENT_RUNNERS must map hosts to nonempty argument arrays")
+    env = dict(os.environ)
+    env.pop("APP_AGENT_RUNNERS")
+    env.pop("APP_AGENT_TOKEN", None)
+    proc = subprocess.run([*command, "replay", "-", "--on", target], env=env,
+                          input=json.dumps(trace).encode(), stdout=subprocess.PIPE, timeout=600)
+    count = 0
+    for line in proc.stdout.splitlines():
+        row = json.loads(line)
+        if row.get("version") != 1:
+            raise Failure("Protocol", "runner returned an incompatible protocol")
+        if "failure" in row:
+            raise Failure(**row["failure"])
+        if (count >= len(trace["steps"]) or row.get("step") != count + 1 or row.get("host") != target
+                or row.get("op") != trace["steps"][count]["op"] or "result" not in row):
+            raise Failure("Protocol", "runner returned an unexpected replay step")
+        count += 1
+        emit(line.decode("utf-8"))
+    if proc.returncode or count != len(trace["steps"]):
+        raise Failure("RunnerFailed", "incomplete replay; check the remote SDK, dev build and runner command")
+    return True
+
+
 def receive(pipe, replies):
     while True:
         line = pipe.readline(32 * 1024 * 1024)
@@ -37,7 +67,7 @@ class Transport:
     def open(self):
         self.generation = secrets.token_hex(8)
         token = secrets.token_hex(32)
-        env = dict(os.environ, APP_AGENT_TOKEN=token, APP_FILES_DIR=self.directory,
+        env = dict(os.environ, APP_AGENT_TOKEN=token, APP_FILES_DIR=self.directory, PYTHONIOENCODING="utf-8",
                    APP_AGENT_REOPEN=str(int(self.reopen)))
         if self.target not in TARGETS:
             raise Failure("Unsupported", f"unknown host {self.target}")

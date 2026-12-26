@@ -58,7 +58,8 @@ def call(ui, params, default, stack, hosts):
         try:
             if name == "ui" and target not in hosts:
                 hosts[target] = stack.enter_context(ui.session(target))
-            ui.run(trace, target, name == "record", emit, hosts.get(target) if name == "ui" else None)
+            ui.run(trace, target, name == "record", emit, hosts.get(target) if name == "ui" else None,
+                   replay=name == "replay")
         except Exception as error:
             failed = True
             details = error.details if isinstance(error, Failure) else dict(code="HostError", message=str(error))
