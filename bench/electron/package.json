@@ -1,0 +1,10 @@
+{
+  "name": "notes-bench",
+  "version": "0.1.0",
+  "private": true,
+  "main": "main.js",
+  "scripts": {
+    "build": "node -e \"require('node:fs').cpSync('../web','web',{recursive:true})\" && electron-packager . Notes --out=dist --overwrite --asar"
+  },
+  "devDependencies": {"@electron/packager": "20.3.1", "electron": "45.8.2"}
+}

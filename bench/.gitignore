@@ -1,0 +1,8 @@
+node_modules/
+target/
+tauri/gen/
+dist/
+electron/web/
+flutter/generated/
+__pycache__/
+.runs/
