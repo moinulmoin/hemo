@@ -33,21 +33,15 @@ jobs:
             tools/build "$target" release
             tools/build "$target" dev
           done
-      - name: Run tests/check and record Notes once for every platform
+      - name: Run tests/check, record Notes once, replay and run library trace on Linux
         run: xvfb-run -a -s '-screen 0 1200x830x24' dbus-run-session -- bash .github/linux.sh
-      - name: Replay the shared recording on Linux
-        run: xvfb-run -a -s '-screen 0 1200x830x24' dbus-run-session -- python3 agent/ui.py replay "$RUNNER_TEMP/notes.json" --on linux --json
+      - name: Report library trace result
+        run: python3 agent/trace_report.py "$RUNNER_TEMP/library-linux.jsonl" linux "$GITHUB_STEP_SUMMARY" examples/notes/library.json || true
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
           name: notes-trace
           path: ${{ runner.temp }}/notes.json
           if-no-files-found: error
-      - name: Run the library trace and report blocked steps
-        continue-on-error: true
-        run: |
-          xvfb-run -a -s '-screen 0 1200x830x24' dbus-run-session -- \
-            python3 agent/ui.py ui examples/notes/library.json --on linux --json > "$RUNNER_TEMP/library-linux.jsonl" || true
-          python3 agent/trace_report.py "$RUNNER_TEMP/library-linux.jsonl" linux "$GITHUB_STEP_SUMMARY" examples/notes/library.json
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
           name: library-linux

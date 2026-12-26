@@ -14,3 +14,5 @@ source "$envfile"
 tests/check
 /usr/bin/python3 examples/notes/storage.py headless linux
 agent/ui.py record tests/notes.json --on headless --out "$RUNNER_TEMP/notes.json"
+agent/ui.py replay "$RUNNER_TEMP/notes.json" --on linux --json
+/usr/bin/python3 agent/ui.py ui examples/notes/library.json --on linux --json > "$RUNNER_TEMP/library-linux.jsonl" || true
