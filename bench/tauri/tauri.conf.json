@@ -1,0 +1,10 @@
+{
+  "productName": "Notes",
+  "identifier": "org.notesbench.tauri",
+  "build": {"frontendDist": "../web"},
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [{"title":"Notes","width":900,"height":600}],
+    "security": {"csp":"default-src 'self'; connect-src ipc: http://ipc.localhost"}
+  }
+}

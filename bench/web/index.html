@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src ipc: http://ipc.localhost">
+<title>Notes</title>
+<link rel="stylesheet" href="style.css">
+<script defer src="notes.js"></script>
+<body>
+  <aside>
+    <header><input type="search" placeholder="Search" aria-label="Search" disabled></header>
+    <nav aria-label="Notes"></nav>
+  </aside>
+  <main>
+    <header>
+      <button id="back">Notes</button>
+      <strong></strong>
+      <output>Loading</output>
+      <button id="save" disabled>Save</button>
+    </header>
+    <textarea aria-label="Note" disabled></textarea>
+  </main>
+</body>
+</html>

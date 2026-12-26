@@ -1,0 +1,23 @@
+* { box-sizing: border-box; font: inherit; color: inherit }
+body { margin: 0; font: 16px system-ui; background: #15171c; color: #f0f1f5; display: flex; height: 100vh }
+aside, main { display: flex; flex-direction: column; min-width: 0 }
+aside { width: 280px; background: #1c1f27 }
+header { height: 72px; display: flex; align-items: center; gap: 16px; padding: 14px }
+main, nav, textarea, strong { flex: 1 }
+strong { font-weight: 600; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+nav { overflow-y: auto }
+input, button { border: 0; border-radius: 8px; background: #303442; padding: 10px 14px }
+input, nav button { width: 100% }
+button { cursor: pointer }
+nav button { height: 48px; background: transparent; text-align: left; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+nav button[aria-current=true] { background: #394367 }
+nav button:hover { background: #333947 }
+#save { background: #a5bcff; color: #101628; font-weight: 600 }
+output { color: #a5bcff; font-size: 14px }
+textarea { resize: none; margin: 0 14px 14px; padding: 16px; background: #1c1f27; border: 1px solid #41475a; border-radius: 8px; line-height: 1.5 }
+#back { display: none }
+@media (max-width:599px) {
+  aside, body.list main { display: none }
+  body.list aside { display: flex; width: 100% }
+  #back { display: block }
+}
