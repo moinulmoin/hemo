@@ -211,6 +211,10 @@ def main():
             from mac_vm import measure
 
             measure(apps, raw, revision)
+        if system == "windows" and not failed and os.getenv("GITHUB_ACTIONS") == "true":
+            from windows_vm import control
+
+            control(DIST, revision)
         if failed:
             raise SystemExit(f"Release failures: {failed}")
 

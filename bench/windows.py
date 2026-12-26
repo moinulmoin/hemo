@@ -107,7 +107,7 @@ def primary(pid):
 
 
 @contextlib.contextmanager
-def launch(app, guard):
+def launch(app, guard, *, portable=True, stages=None):
     guard.check()
     exe = Path(app, APPS[app]).resolve()
     home = Path("profiles", app).resolve()
@@ -121,7 +121,9 @@ def launch(app, guard):
         WEBVIEW2_USER_DATA_FOLDER=str(home / "webview"),
     )
     args = [str(exe)]
-    if app == "electron":
+    if not portable:
+        env = os.environ.copy()
+    elif app == "electron":
         args.append(f"--user-data-dir={home}")
     start = clock()
     child = subprocess.Popen(
@@ -133,6 +135,7 @@ def launch(app, guard):
             if child.poll() is not None or clock() - start > 15:
                 raise RuntimeError(f"{app} failed to show a window")
             time.sleep(0.005)
+        visible = clock()
         guard.check()
         point = w.POINT(0, 0)
         if not user.ClientToScreen(hwnd, c.byref(point)):
@@ -166,6 +169,9 @@ def launch(app, guard):
                     raise RuntimeError("Cannot activate benchmark window")
                 time.sleep(0.005)
         guard.check(hwnd)
+        if stages is not None:
+            stages["window_ms"] = (visible - start) * 1000
+            stages["activation_ms"] = (clock() - visible) * 1000
         top = 136 if app == "blood" else 84
         box = (*pos(20, top), *pos(155, top + 24))
         search = pos(80, 94 if app == "blood" else 36)
@@ -252,18 +258,29 @@ def calibrate(app, guard, screen, emit):
     return original, filtered
 
 
-def probe(app, guard, screen, expected):
-    with launch(app, guard) as (_, hwnd, box, search, start):
+def probe(app, guard, screen, expected, *, portable=True, stages=None):
+    with launch(app, guard, portable=portable, stages=stages) as (
+        _,
+        hwnd,
+        box,
+        search,
+        start,
+    ):
         guard.position(hwnd, *search)
         sent = False
         while clock() - start < 15:
             guard.check(hwnd)
             row = screen.grab(box).rgb
             if sent and row == expected[1]:
-                return (clock() - start) * 1000
+                elapsed = (clock() - start) * 1000
+                if stages is not None:
+                    stages["response_ms"] = elapsed - (sent - start) * 1000
+                return elapsed
             if not sent and row == expected[0]:
+                sent = clock()
+                if stages is not None:
+                    stages["settle_ms"] = (sent - start) * 1000 - sum(stages.values())
                 guard.search(hwnd, search)
-                sent = True
             time.sleep(0.002)
         raise RuntimeError(f"{app} search not verified")
 
