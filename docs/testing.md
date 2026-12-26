@@ -7,8 +7,9 @@ Replace the IDs and expected accessible name for your app. Tap before
 typing. Use `ui run see` for a compact listing or `--json` for full output.
 Skip `--build` only when the dev binary is current.
 
-To locate a control before building, use `ui source ID` or pass several
-IDs separated by spaces. This offline lookup needs no running session.
+To locate controls before building, run `ui source` for a one-line-per-function
+outline, or `ui source ID [ID ...]` for exact line numbers. This offline lookup
+needs no running session.
 Each ID gets a version 1 JSON line with `id`, `file`, `line` and `function`
 in `result`, or `UnknownSource` if the ID cannot be mapped. Read just the
 named function first. For MCP, call `source` with an `ids` array of strings.

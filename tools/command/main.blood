@@ -93,7 +93,7 @@ fn run(o: Options, args: Vec<str>, stream: bool) -> u8 needs { std.sys.Process, 
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Fs, std.sys.ProcSys } {
     let o = Options {}
-    let usage = "new DIR [--template blank|notes] | doctor | build [--dev] [--package] | dev | check | test | ui | record | replay | docs | mcp  [--app DIR] [--target TARGET] [--json]"
+    let usage = "new DIR [--template blank|notes] | doctor | build [--dev] [--package] | dev | check | test | ui run --on TARGET [--build] STEPS | ui source [ID...] | record | replay | docs TOPIC | mcp  [--app DIR] [--target TARGET] [--json]"
     if !parse(std.os.args(), mut o) { return report(o, 2, "Usage", "Invalid option or missing value", usage) }
     let v = o.verb.clone()
     if v == "help" || v == "--help" || v == "" { return report(o, 0, "", usage, "") }
@@ -108,6 +108,9 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys
             else if host == "Linux" { "linux" } else { "windows" }
     }
     let args: Vec<str> = ["python3", "tools/tasks.py", v.clone(), o.app.clone(), o.target.clone()]
+    if v == "run" {
+        return report(o, 2, "Usage", "Unknown command: run", "Use ui run --on TARGET [--build] 'tap ID' 'expect ID NAME'")
+    }
     if v == "docs" && o.rest.len() == 0 {
         return report(o, 2, "Usage", "Missing docs query", "Try docs state")
     }

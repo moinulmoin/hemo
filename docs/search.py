@@ -50,7 +50,9 @@ def search(query):
     key = query.casefold()
     if key == "api":
         return list(reference())
-    topic = "testing" if key in ("trace", "traces") else key
+    aliases = {"trace": "testing", "traces": "testing", "linux": "dev", "macos": "dev",
+               "windows": "dev", "android": "dev", "ios": "dev"}
+    topic = aliases.get(key, key)
     pages = list(guides())
     for page in pages:
         if Path(page["path"]).stem == topic:

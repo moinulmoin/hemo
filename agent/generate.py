@@ -35,7 +35,9 @@ def scan(path, paths, lines):
         indent = len(line) - len(line.lstrip())
         while parents and parents[-1][0] >= indent:
             parents.pop()
+        found_widget = False
         for match in widget.finditer(line):
+            found_widget = True
             key = match.group(1)
             if match.group(2):
                 remember(key + "*")
@@ -43,6 +45,13 @@ def scan(path, paths, lines):
             remember(key)
             paths["/".join([p[1] for p in parents] + [key])] = key
             if "=>" in line[match.end():]:
+                parents.append((indent, key))
+        if not found_widget:
+            wrapper = re.search(rf'\b(?!kit_\w+)\w+\(\s*mut\s+{view},\s*"({KEY})"[^;]*=>', line)
+            if wrapper:
+                key = wrapper.group(1)
+                remember(key)
+                paths["/".join([p[1] for p in parents] + [key])] = key
                 parents.append((indent, key))
 
 
@@ -63,6 +72,7 @@ def declarations(directory):
             leaf = path.split("/")[-1]
             if leaf in lines:
                 lines.setdefault(key, lines[leaf])
+    if manifest.exists() or overrides.exists():
         parents = {}
         for full in paths.keys() - declared.keys():
             parts = full.split("/")

@@ -32,6 +32,14 @@ with tempfile.TemporaryDirectory() as tmp:
     assert declarations(directory)[0]["root/bar/next"] == "next"
     (directory / "ids.json").write_text('{"go":"root/bar/go","other":"second/bar/go"}')
     assert "root/bar/next" not in declarations(directory)[0]
+    (directory / "panel.blood").write_text('fn sidebar(mut v: ui.View<Msg>) {\n    form_row(mut v, "footer", count, p) { mut v =>\n        kit_button(mut v, "theme", "Light", .Theme, p, .Ghost)\n        kit_button(mut v, "export", "Export", .Export, p, .Ghost)\n    }\n}\n')
+    (directory / "ids.json").write_text('{"theme":"root/sidebar/footer/theme"}')
+    assert declarations(directory)[0]["root/sidebar/footer/export"] == "export"
+    assert declarations(directory)[1]["export"] == ("panel.blood", 4, "sidebar")
+    (directory / "panel.blood").write_text('fn sidebar(mut v: ui.View<Msg>) {\n    v.col("sidebar", box) { mut v =>\n        kit_button(mut v, "save", "Save", .Save, p, .Primary)\n        kit_button(mut v, "info", "Info", .Info, p, .Secondary)\n        show_editor(s.entry, mut v, "text", "Note")\n    }\n}\n')
+    (directory / "ids.json").write_text('{}')
+    (directory / "app.json").write_text('{"namespace":"app","name":"App","id":"app.test","editors":[{"field":"entry","path":"root/sidebar/text"}]}')
+    assert declarations(directory)[0]["root/sidebar/info"] == "info"
 
 binary = OUTPUT / "headless/dev/notes/Notes"
 bad = subprocess.run([binary], env={**os.environ, "APP_AGENT_TOKEN": "a" * 64},
