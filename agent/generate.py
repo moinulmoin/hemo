@@ -16,7 +16,7 @@ def declarations(directory):
         if not line.strip():
             continue
         indent = len(line) - len(line.lstrip())
-        dynamic = re.search(rf'"({KEY})\$\{{[^}}]+\}}"', line)
+        dynamic = re.search(rf'(?:\bv\.\w+\(|\bkit_\w+\([^()]*?mut v,)\s*"({KEY})\$\{{[^}}]+\}}"', line)
         if dynamic:
             lines.setdefault(dynamic.group(1) + "*", number)
         while parents and parents[-1][0] >= indent:
@@ -37,6 +37,9 @@ def declarations(directory):
     if overrides.exists():
         for key, path in json.loads(overrides.read_text(encoding="utf-8")).items():
             paths[path] = key
+            leaf = path.split("/")[-1]
+            if leaf in lines:
+                lines.setdefault(key, lines[leaf])
     return paths, lines
 
 

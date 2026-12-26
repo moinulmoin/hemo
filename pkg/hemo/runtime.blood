@@ -72,6 +72,14 @@ fn cancelled(batch: Vec<Request>, t: Ticket) -> bool {
     for q in batch { if q is .Cancel(x) && x == t { return true } }
     false
 }
+fn queued(batch: Vec<Request>, t: Ticket) -> bool {
+    for q in batch {
+        if q is .Write { ticket, .. } && ticket == t { return true }
+        if q is .Device(x, _) && x == t { return true }
+        if q is .Unsupported(x) && x == t { return true }
+    }
+    false
+}
 fn service_close(mut r: Runtime) needs { Storage } {
     if r.job != 0 { Storage.close(r.job); r.job = 0 }
     r.pending = .None
@@ -89,9 +97,13 @@ fn service_step(mut r: Runtime) -> Option<Msg> needs { Storage } {
             else { decode_reply(code, r.reply.view_of()) }
         return complete(mut r, t, result)
     }
+    if r.out.len() == 0 { return .None }
     let req = try { r.out.remove(0u64)? } catch { std.NotFound {} => return .None }
     let t = match req {
-        .Cancel(_) => return .None
+        .Cancel(x) => {
+            if queued(r.out, x) { r.out.push(.Cancel(x)) }
+            return .None
+        }
         .Unsupported(x) => x
         .Device(x, _) => x
         .Write { ticket, .. } => ticket
@@ -105,8 +117,7 @@ fn service_step(mut r: Runtime) -> Option<Msg> needs { Storage } {
         _ => return complete(mut r, t, .Failed(.Unsupported))
     }
     if validate_call(call) is .Some(err) { return complete(mut r, t, .Failed(err.clone())) }
-    if r.memory is .Some(mem) {
-        let m = mem.clone()
+    if std.mem.replace(mut r.memory, .None) is .Some(m) {
         let result = memory_call(mut m, call)
         r.memory = .Some(move m)
         return complete(mut r, t, result)
