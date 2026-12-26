@@ -1,0 +1,12 @@
+{
+  "new": "root/sidebar/top/new",
+  "search": "root/sidebar/search",
+  "theme": "root/sidebar/footer/theme",
+  "save": "root/detail/actions/save",
+  "status": "root/detail/actions/status",
+  "title": "root/detail/title",
+  "delete": "root/detail/actions/delete",
+  "back": "root/detail/actions/back",
+  "cancel": "root/dialog/choices/cancel",
+  "confirm": "root/dialog/choices/confirm"
+}
