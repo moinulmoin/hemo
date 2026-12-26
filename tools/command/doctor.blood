@@ -27,7 +27,7 @@ fn doctor(o: Options) -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Process,
                 missing.push("install the development package for $lib (see README.md)")
             }
         }
-    } else if host == "Darwin" && (t == "ios" || t == "macos") {
+    } else if host == "Darwin" && (t == "ios" || t == "macos" || t == "headless") {
         deps.push("xcodebuild")
         deps.push("xcrun")
     } else if t == "windows" && host == "Linux" {

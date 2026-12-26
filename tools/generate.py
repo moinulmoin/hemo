@@ -133,6 +133,9 @@ def assemble(src, dest, target, mode):
                 else:
                     copy("tools", "smoke.blood")
                     (app / "smoke.blood").replace(app / "main.blood")
+            if target == "headless" and sys.platform == "darwin":
+                copy(runtime, "apple_device.m")
+                copy("hosts/macos/headless")
     template = re.search(r"^namespace (\w+)", (runtime / "runtime.blood").read_text(), re.M)[1]
     for file in app.glob("*.blood"):
         if file.name == "main.blood" and target == "headless" and mode == "release" and (src / "test.blood").exists():

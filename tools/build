@@ -27,6 +27,9 @@ tar xzf "$archive" -C "$dest" --strip-components=1 "blood-$rev/pkg"
 python3 tools/generate.py "${src:-examples/notes}" "$dest" "$target" "$mode" > "$dest/app.env"
 source "$dest/app.env"
 app=$APP_DEST
+if [[ $target == headless && $(uname -s) == Darwin ]]; then
+    exec bash hosts/macos/headless/build.sh "$target" "$mode" "$app"
+fi
 if [[ $target == ios || $target == macos ]]; then
     exec bash "hosts/$target/build.sh" "$target" "$mode" "$app"
 fi

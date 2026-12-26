@@ -16,7 +16,7 @@ OUT = ROOT / ("." + SLUG)
 VERB, SOURCE, TARGET, *OPTIONS = sys.argv[1:]
 SRC = Path(SOURCE).resolve()
 sys.path.insert(0, str(ROOT / "agent"))
-from transport import Transport
+from transport import Failure as HostFailure, Transport
 
 
 class Failure(Exception):
@@ -90,7 +90,7 @@ def event(kind, **fields):
 
 
 def watch():
-    if TARGET not in ("linux", "headless"):
+    if TARGET not in ("linux", "headless", "macos", "ios", "android"):
         raise Failure(f"Live restart unavailable on {TARGET}; use build --dev", 4)
     last = None
     host = None
@@ -98,7 +98,7 @@ def watch():
         draft = Path(tmp) / "draft"
         data = OUT / "data" / metadata()["id"]
         data.mkdir(mode=0o700, parents=True, exist_ok=True)
-        os.environ["APP_DRAFT_FILE"] = str(draft)
+        os.environ.update(APP_DRAFT_FILE=str(draft), APP_DEV_WATCH="1")
         try:
             while not host or host.proc.poll() is None:
                 files = sorted((p.name, p.stat().st_mtime_ns) for p in SRC.iterdir() if p.is_file())
@@ -109,19 +109,29 @@ def watch():
                 try:
                     build("dev")
                     if host:
-                        frame = host.request("snapshot", {})
-                        draft.write_bytes(bytes(frame["snapshot"]))
+                        frame = host.request("snapshot", {}, timeout=20)
+                        payload = bytes(frame["snapshot"])
+                        if len(payload) > 65536:
+                            raise Failure("Draft exceeds 65536 bytes")
+                        draft.write_bytes(payload)
+                        if host.external:
+                            host.close()
+                            host = None
                     candidate = Transport(TARGET, str(data))
                     try:
                         candidate.open()
-                        candidate.request("see", {}, timeout=15)
-                    except Exception:
+                        candidate.request("see", {}, timeout=90 if candidate.external else 15)
+                    except BaseException:
                         candidate.close()
                         raise
                     if host:
                         host.close()
                     host = candidate
                     event("running", pid=host.proc.pid, draft_bytes=draft.stat().st_size if draft.exists() else 0)
+                except HostFailure as e:
+                    if not host:
+                        raise Failure(f"{e.details['code']}: {e}", 4 if e.details["code"] == "Unsupported" else 1)
+                    event("failed", message=str(e), active_pid=host.proc.pid)
                 except (Failure, ValueError, OSError, KeyError, TypeError) as e:
                     event("failed", message=str(e), active_pid=host.proc.pid if host else None)
         finally:
