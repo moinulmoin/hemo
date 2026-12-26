@@ -1,0 +1,60 @@
+# Notes measurements, not framework rankings
+
+`blood` identifies Hemo in the raw files. Dashes mean unmeasured. Best
+observed values below are descriptive, not significance tests. **No row is
+cleared for a general performance claim.** Package byte counts are reproducible
+facts about the identified archives only, not full installation requirements.
+
+## Windows desktop
+
+[Raw samples](raw/windows.jsonl) · one reserved AMD Radeon laptop, no
+system changes. Hemo `c465588` (`--opt z`), three unchanged fixtures
+`d9e227a`. All 80 timed launches and their 80 immediately preceding primes
+verified the first result changing after typing `9`. Twenty rounds, shuffled
+within each round, seed 42. Times include process creation, window activation,
+input and pixel observation. No cold-cache eviction or GPU allocation counter.
+
+| Measurement | Hemo | Tauri | Electron | Flutter | Lowest observed |
+|---|---:|---:|---:|---:|---|
+| Warm median ms | 242.3 | 652.1 | 545.8 | 1208.8 | Hemo |
+| Warm p95 ms | 250.7 | 689.9 | 599.9 | 1307.0 | Hemo |
+| ZIP bytes | 739831 | 1618309 | 158522178 | 11487799 | Hemo |
+| Unpacked bytes | 1757696 | 4256768 | 375018437 | 27593848 | Hemo |
+| Private bytes, MiB | 137.1 | 158.6 | 180.9 | 107.6 | Flutter |
+| CPU, % of one core | 0 | 0.312 | 0.624 | 0 | Hemo / Flutter |
+| Visible change median ms | 16.68 | 16.77 | 16.73 | 16.64 | Flutter |
+| Visible change p95 ms | 17.18 | 50.03 | 49.94 | 17.18 | Hemo / Flutter rounded |
+
+One idle sample after 30 seconds; zero CPU means below counter resolution.
+Private committed memory is not resident memory. One two-second scroll trace
+per app; polling changed pixels cannot resolve small frame-time differences.
+Power and background activity were not independently controlled. System
+components such as WebView2 are excluded from the ZIPs. Expo and Vein are
+phone fixtures, not entries in this desktop run.
+
+Separate [Windows VM builds](raw/windows-build.jsonl), all `d9e227a`
+before Hemo size optimization, one observation each:
+
+| Seconds | Hemo | Tauri | Electron | Flutter | Lowest observed |
+|---|---:|---:|---:|---:|---|
+| Clean | 54.15 | 212.90 | 10.09 | 68.72 | Electron |
+| Label edit | 18.80 | 80.95 | 8.63 | 29.82 | Electron |
+
+Electron packages an existing engine; these are not equal compilation tasks.
+
+## Source edits
+
+[Raw responses scored](raw/agent-edits.jsonl) · five tasks × three runs
+per fixture, same model and budget. No phone runtime numbers inferred.
+
+| Measurement | Hemo | Tauri | Electron | Flutter | Expo | Vein | Best observed |
+|---|---:|---:|---:|---:|---:|---:|---|
+| Single-turn passes / 15 | 15 | 15 | 15 | 15 | 15 | 15 | All |
+| Median total tokens | 23256 | 15914 | 15913 | 16103 | 16186 | 16105 | Electron |
+| Median seconds | 6 | 5 | 5 | 5 | 6 | 6 | Tauri / Electron / Flutter |
+
+Hemo provided 25,722 source bytes including UI helpers, migration and restore
+logic versus Flutter's 5,490 and the web fixtures' 4,080. Its default title
+prefix edit touched four locations. This measures whole-template context and
+exact line replacement, not agent productivity. The web fixtures share source;
+one-token and one-second differences are not meaningful.

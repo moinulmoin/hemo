@@ -1,4 +1,7 @@
-# Notes comparison · private only
+# Notes comparison · experimental data
+
+[Recorded trials and limitations](results.md). Raw observations are public
+for inspection, not validated framework rankings.
 
 Use disposable profiles on dedicated machines. Each fixture opens the first of
 1,000 blank notes, numbered Note 0001…1000. Filter on title or body, select a
@@ -86,8 +89,8 @@ Tauri on macOS returns CPU and memory gaps rather than a parent-only sample.
 * `--rounds 1 --idle-seconds 4 --cpu-seconds 2` is a wiring check only. Always
   discard partial output after failure. Keep machine IDs unique per configuration.
   The report never pools machines, prints missing counts, nearest-rank p95 only
-  for n≥20, and names losses without asserting significance. All data is private,
-  including real hardware. Record GPU, CPU, OS, display, power, commit, SDKs,
+  for n≥20, and names losses without asserting significance. Record GPU,
+  CPU, OS, display, power, commit, SDKs,
   distribution and shared prerequisites alongside raw data before a full run.
 
 ### Recorded wiring check (not a baseline)
@@ -196,6 +199,8 @@ run `python windows.py --reserved --revision FULL_SHA` with `windows.py`
 copied beside the archives. Set `--fixture-revision OTHER_SHA` if the three
 unchanged competitor apps came from a different run. It injects actual mouse and keyboard events.
 The runner sets temporary and app profile paths below the working directory.
+It raises only the benchmark window, checking the click target before using
+a real click for activation when a background launch did not acquire focus.
 It rejects loss of foreground, unverified search or unexpected input. Discard
 an interrupted run, never resume its partial data. `windows.jsonl` is produced
 only after all 20 shuffled rounds. The same caveats on observed scroll and

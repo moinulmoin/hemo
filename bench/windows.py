@@ -134,10 +134,6 @@ def launch(app, guard):
                 raise RuntimeError(f"{app} failed to show a window")
             time.sleep(0.005)
         guard.check()
-        if user.GetForegroundWindow() != hwnd:
-            user.SetForegroundWindow(hwnd)
-            time.sleep(0.08)
-        guard.check(hwnd)
         point = w.POINT(0, 0)
         if not user.ClientToScreen(hwnd, c.byref(point)):
             raise RuntimeError("No window origin")
@@ -146,6 +142,30 @@ def launch(app, guard):
         def pos(x, y):
             return point.x + round(x * scale), point.y + round(y * scale)
 
+        if not user.SetWindowPos(hwnd, w.HWND(-1), 0, 0, 0, 0, 19):
+            raise RuntimeError("Cannot raise benchmark window")
+        x, y = pos(400, 8)
+        while user.GetAncestor(user.WindowFromPoint(w.POINT(x, y)), 2) != hwnd:
+            guard.check()
+            if clock() - start > 10:
+                raise RuntimeError("Target obscured")
+            time.sleep(0.005)
+        guard.check()
+        if user.GetForegroundWindow() != hwnd:
+            if not user.SetCursorPos(x, y):
+                raise RuntimeError("Cannot position cursor")
+            guard.last = last_input()
+            if user.GetAncestor(user.WindowFromPoint(w.POINT(x, y)), 2) != hwnd:
+                raise RuntimeError("Target obscured")
+            user.mouse_event(2, 0, 0, 0, 0)
+            user.mouse_event(4, 0, 0, 0, 0)
+            guard.last = last_input()
+            while user.GetForegroundWindow() != hwnd:
+                guard.check()
+                if clock() - start > 10:
+                    raise RuntimeError("Cannot activate benchmark window")
+                time.sleep(0.005)
+        guard.check(hwnd)
         top = 136 if app == "blood" else 84
         box = (*pos(20, top), *pos(155, top + 24))
         search = pos(80, 94 if app == "blood" else 36)
