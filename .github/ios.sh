@@ -25,4 +25,5 @@ PY
 export APP_SIMULATOR="$simulator"
 trap 'xcrun simctl shutdown "$APP_SIMULATOR" || true' EXIT
 xcrun simctl bootstatus "$APP_SIMULATOR" -b
+python3 agent/ui.py ui examples/notes/library.json --on ios --json > "$RUNNER_TEMP/library-ios.jsonl" || true
 tools/cli replay "$RUNNER_TEMP/notes.json" --on ios --json

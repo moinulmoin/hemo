@@ -1,0 +1,36 @@
+name: Windows renderer smoke
+on:
+  push:
+    branches: [main, zero-one-release]
+    paths:
+      - patches/composition.patch
+      - patches/windows-atlas.patch
+      - patches/SHA256SUMS
+      - hosts/windows/stock.py
+      - tools/downloads
+      - .github/workflows/win-smoke.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  warp:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - name: Run each upstream WARP case against stock and patched renderers
+        run: python -X utf8 -u hosts/windows/stock.py
+      - if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: warp-smoke
+          path: warp-smoke.json
+          if-no-files-found: error

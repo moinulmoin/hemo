@@ -33,21 +33,39 @@ jobs:
             tools/build "$target" release
             tools/build "$target" dev
           done
-      - name: Run tests/check and record Notes for Android
+      - name: Run tests/check and record Notes once for every platform
         run: xvfb-run -a -s '-screen 0 1200x830x24' dbus-run-session -- bash .github/linux.sh
+      - name: Replay the shared recording on Linux
+        run: xvfb-run -a -s '-screen 0 1200x830x24' dbus-run-session -- python3 agent/ui.py replay "$RUNNER_TEMP/notes.json" --on linux --json
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
           name: notes-trace
           path: ${{ runner.temp }}/notes.json
           if-no-files-found: error
+      - name: Run the library trace and report blocked steps
+        continue-on-error: true
+        run: |
+          xvfb-run -a -s '-screen 0 1200x830x24' dbus-run-session -- \
+            python3 agent/ui.py ui examples/notes/library.json --on linux --json > "$RUNNER_TEMP/library-linux.jsonl" || true
+          python3 agent/trace_report.py "$RUNNER_TEMP/library-linux.jsonl" linux "$GITHUB_STEP_SUMMARY" examples/notes/library.json
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: library-linux
+          path: ${{ runner.temp }}/library-linux.jsonl
+          if-no-files-found: error
 
   macos:
+    needs: linux
     runs-on: macos-15
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          name: notes-trace
+          path: ${{ runner.temp }}
       - name: Run the installed command on a new counter
         run: |
           bash install
@@ -64,8 +82,23 @@ jobs:
           tools/build headless dev
           docs/check
           hosts/macos/check
+      - name: Replay the shared recording on macOS
+        run: |
+          tools/build macos dev
+          python3 agent/ui.py replay "$RUNNER_TEMP/notes.json" --on macos --json
+      - name: Run the library trace and report blocked steps
+        continue-on-error: true
+        run: |
+          python3 agent/ui.py ui examples/notes/library.json --on macos --json > "$RUNNER_TEMP/library-macos.jsonl" || true
+          python3 agent/trace_report.py "$RUNNER_TEMP/library-macos.jsonl" macos "$GITHUB_STEP_SUMMARY" examples/notes/library.json
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: library-macos
+          path: ${{ runner.temp }}/library-macos.jsonl
+          if-no-files-found: error
 
   windows:
+    needs: linux
     runs-on: windows-2025
     timeout-minutes: 20
     steps:
@@ -73,6 +106,10 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          name: notes-trace
+          path: ${{ runner.temp }}
       - name: Build Notes with the installed Windows SDK
         run: |
           python -X utf8 hosts/windows/native.py release
@@ -86,6 +123,21 @@ jobs:
         with:
           name: windows-notes-x64
           path: ${{ runner.temp }}/Notes.exe
+          if-no-files-found: error
+      - name: Replay the shared recording on Windows
+        run: |
+          python -X utf8 hosts/windows/native.py dev
+          python -X utf8 agent/ui.py replay "$env:RUNNER_TEMP/notes.json" --on windows --json
+      - name: Run the library trace and report blocked steps
+        continue-on-error: true
+        shell: bash
+        run: |
+          python -X utf8 agent/ui.py ui examples/notes/library.json --on windows --json > "$RUNNER_TEMP/library-windows.jsonl" || true
+          python -X utf8 agent/trace_report.py "$RUNNER_TEMP/library-windows.jsonl" windows "$GITHUB_STEP_SUMMARY" examples/notes/library.json
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: library-windows
+          path: ${{ runner.temp }}/library-windows.jsonl
           if-no-files-found: error
 
   ios:
@@ -104,6 +156,13 @@ jobs:
         run: |
           bash install
           bash .github/ios.sh
+      - name: Report library trace result
+        run: python3 agent/trace_report.py "$RUNNER_TEMP/library-ios.jsonl" ios "$GITHUB_STEP_SUMMARY" examples/notes/library.json || true
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: library-ios
+          path: ${{ runner.temp }}/library-ios.jsonl
+          if-no-files-found: error
 
   android:
     needs: linux
@@ -123,3 +182,10 @@ jobs:
           sudo apt-get install -y clang-19 lld-19
           bash install
           bash .github/android.sh
+      - name: Report library trace result
+        run: python3 agent/trace_report.py "$RUNNER_TEMP/library-android.jsonl" android "$GITHUB_STEP_SUMMARY" examples/notes/library.json || true
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: library-android
+          path: ${{ runner.temp }}/library-android.jsonl
+          if-no-files-found: error

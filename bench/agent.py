@@ -11,7 +11,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 FILES = {
-    "blood": ["../examples/notes/app.blood", "../kit/paper.blood"],
+    "blood": [
+        "../examples/notes/app.blood",
+        "../examples/notes/notebook.blood",
+        "../kit/paper.blood",
+    ],
     "flutter": ["flutter/lib/main.dart"],
     "electron": ["web/index.html", "web/notes.js", "web/style.css"],
     "tauri": ["web/index.html", "web/notes.js", "web/style.css"],
