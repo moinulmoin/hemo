@@ -5,7 +5,7 @@ if [[ -n $src ]]; then src=$(cd "$src" && pwd); fi
 cd "$(dirname "$0")/.."
 root=$PWD
 name=$(<tools/name)
-target=${1:?linux, headless, windows or android}
+target=${1:?linux, headless, windows, android, macos or ios}
 case "$target" in linux|headless|windows|android|ios|macos) ;; *) echo "Unsupported: $target" >&2; exit 2;; esac
 mode=${2:-release}
 case "$mode" in dev|release) ;; *) exit 2;; esac
@@ -31,24 +31,12 @@ if [[ $target == ios || $target == macos ]]; then
     exec bash "hosts/$target/build.sh" "$target" "$mode" "$app"
 fi
 if [[ $target == android ]]; then
-    if [[ $mode == release ]]; then
-        sed -i 's/android:debuggable="true"/android:debuggable="false"/' "$app/AndroidManifest.xml"
-    fi
     exec bash "$app/buildview.sh" "$dest/pkg/ui"
 fi
 export BLOOD_CC=clang-19
 if [[ $target == windows ]]; then
     patch -d "$dest" -p1 < patches/composition.patch
-    if [[ -f $app/package.sh ]]; then
-        exec bash "$app/package.sh" "$mode" "$APP_NAMESPACE" "$APP_NAME" "$APP_ID" "$APP_ICON"
-    fi
-    export BLOOD_CC="$app/clang-19"
-    x=${XWIN:?set XWIN to an absolute xwin splat path}
-    export INCLUDE="$x/crt/include;$x/sdk/include/ucrt;$x/sdk/include/shared;$x/sdk/include/um;$x/sdk/include/winrt"
-    export LIB="$x/crt/lib/x86_64;$x/sdk/lib/um/x86_64;$x/sdk/lib/ucrt/x86_64"
-    cd "$app"
-    blood pkg lock
-    exec blood build "$APP_NAMESPACE.main" --target windows-x64 -o "$APP_NAME.exe"
+    exec bash "$app/package.sh" "$mode" "$APP_NAMESPACE" "$APP_NAME" "$APP_ID" "$APP_ICON"
 fi
 patch -d "$dest" -p1 < patches/linux-host.patch
 prefix="$dest/pkg/ui/linux/third_party/text-input-unstable-v3"
