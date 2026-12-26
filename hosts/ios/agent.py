@@ -40,7 +40,11 @@ def serve(target, active):
     if target == "ios":
         identifier = plistlib.loads((app / "Info.plist").read_bytes())["CFBundleIdentifier"]
         if os.environ["APP_AGENT_REOPEN"] != "1":
+            if os.getenv("CI"):
+                print("Installing simulator app", file=sys.stderr)
             sp.check_call(sim + ["install", device, app], stdout=sys.stderr)
+        if os.getenv("CI"):
+            print("Locating simulator data container", file=sys.stderr)
         container = Path(sp.check_output(sim + ["get_app_container", device, identifier, "data"], text=True).strip())
         folder = (container / "Library" / "Application Support" / "dev" if watch else
                   container / "Library" / "Caches" / ("test-" + store.name))
@@ -57,6 +61,8 @@ def serve(target, active):
             shutil.copyfile(draft, folder / "draft.json")
     if target == "ios":
         env = dict(os.environ, SIMCTL_CHILD_APP_FILES_DIR=str(folder), SIMCTL_CHILD_APP_AGENT_TOKEN=token)
+        if os.getenv("CI"):
+            print("Launching simulator app", file=sys.stderr)
         sp.check_call(sim + ["launch", "--terminate-running-process", device, identifier], env=env, stdout=sys.stderr)
     else:
         child = sp.Popen([app / "Contents" / "MacOS" / name], stdout=sys.stderr)

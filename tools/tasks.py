@@ -165,7 +165,8 @@ def watch(data=None):
                     candidate = Transport(TARGET, str(data))
                     try:
                         candidate.open()
-                        candidate.request("see", {}, timeout=90 if candidate.external else 15)
+                        startup = 180 if TARGET == "ios" else 90 if candidate.external else 15
+                        candidate.request("see", {}, timeout=startup)
                     except BaseException:
                         candidate.close()
                         raise
