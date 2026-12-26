@@ -128,3 +128,30 @@ Hemo's 15 request hashes were unchanged, including the four title branches;
 there was no reduction in median context cost. Only Flutter's requests
 changed, due to portable-path handling. This repeat cannot measure a workflow
 that uses lookup to avoid reading whole files.
+
+## Shell-agent pilot (not part of the full set)
+
+[Frozen protocol](workflow/README.md) · [raw data](raw/workflow-pilot.jsonl).
+One new medium-effort agent per framework worked from the symptom alone on
+Linux with a shell, a warmed project and its own X display. All four agents
+ran the app, repaired filtered selection and demonstrated it. The independent
+grader passed unmodified controls, rejected all four seeded defects, then
+passed all four rebuilt candidates on fresh profiles. It selected two
+filtered results, edited one, saved, killed and reopened the application,
+then checked both bodies using the unfiltered list.
+
+| One selection task | Hemo | Tauri | Electron | Flutter |
+|---|---:|---:|---:|---:|
+| Pass | 1/1 | 1/1 | 1/1 | 1/1 |
+| Total tokens including cached context | 706187 | 414321 | 295844 | 492517 |
+| Model turns | 23 | 20 | 15 | 23 |
+| Seconds to first final report | 168 | 173 | 105 | 153 |
+| Metered agent USD | 0.68 | 0.35 | 0.27 | 0.48 |
+
+The pilot excludes post-run display cleanup, preparation and grading from
+agent usage. It cost $1.78 metered, $0 charged. A simple 15× extrapolation
+is $26.70 metered for 60 new attempts, not a cost ceiling. This one defect
+does not establish a ranking. Hemo used a standalone build because its
+development binary exits without an authenticated control channel. Its
+agent also ran headless recording and replay. Actual agent choices, build
+times and repeated context all contribute to the totals.
