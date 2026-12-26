@@ -1,3 +1,4 @@
 ac9d7c4c3da5e3510db193c9808f0ea7b0f2848656a7d4fa3ce28a550e275cf5  patches/composition.patch
 d446f23100110a0c8eb35feac8ae4968cabe034fec236bea77fe77e00c507e45  patches/linux-host.patch
 3394f2e7c4b6ac76314b988d57a7bcf6f394e4707b21102ca59429f40cd013e2  patches/apple/native-ax.patch
+354d3c3132acedd0c279a87b71a179fd3c9cdbe6a50b49eb8694b1a58fb69400  patches/linux-renderer.patch

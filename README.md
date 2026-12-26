@@ -11,9 +11,11 @@ the generator and host contract. Platform coverage is **not** uniform.
 Use Xcode with the macOS SDK and Python 3.10 or newer. On a fresh Mac run
 `xcode-select --install` for the command-line tools. Install full Xcode from
 the App Store for iOS. The checkout is the SDK: keep it where you install it.
-No public download URL is required. From the checkout:
+Clone the SDK once, then run the installer from that checkout:
 
 ```sh
+git clone https://github.com/moinulmoin/hemo.git
+cd hemo
 bash install
 export PATH="$HOME/.local/bin:$PATH"
 app=$(<tools/name)
@@ -114,6 +116,7 @@ caller's cwd. The absolute path to `tools/cli` also works without a PATH entry.
 | `test` | Build and run headless assertions. Projects can add `test.blood` with `pub fn main() -> u8` in the app namespace. Otherwise checks draft round-trip or opt-out. The bundled Notes runs runtime tests. |
 | `check` | As above plus Blood lint and a basic layout check for empty literal keys and negative fixed sizes. Quiet on success. Both use the host's headless build. |
 | `docs QUERY` | Search local guides and code declarations without network access. Try `docs state`, `docs api`, `docs testing`. |
+| `ui source ID [ID ...]` | Locate controls in source without a build or session. Returns the file, line and enclosing function, or `UnknownSource`. |
 | `ui see\|tap\|type\|activate\|wait\|back\|shot` | Run a dev action, or pass a [JSON trace](tests/notes.json) or `-` for stdin. Each invocation starts a fresh host. |
 | `record TRACE --out FILE` | Capture expectations for scripted actions, not arbitrary human input. |
 | `replay FILE --on headless,linux` | Compare steps and report the first mismatch per host. `all` requires every adapter; it never substitutes a headless host. |
@@ -133,10 +136,12 @@ also carry protocol-specific codes. Never check signing material into a project.
   `libwgpu_native.so` beside the Linux executable. X11 automation requires
   an isolated desktop, AT-SPI and system Python with `pyatspi`. Neither
   Wayland input automation nor headless screenshots are equivalent.
-- Windows cross-build: LLVM 19 on Linux, or `brew install xwin llvm lld makensis imagemagick`
+- On Windows x64 run `python -X utf8 hosts/windows/native.py release` with
+  Visual Studio C++ tools, Windows SDK, LLVM, Git and ImageMagick 7.
+  The portable executable is unsigned. To cross-build, use LLVM 19 on
+  Linux, or `brew install xwin llvm lld makensis imagemagick`
   on Mac. Set `XWIN` to an absolute x64 SDK/CRT splat. Review the Microsoft
   terms in xwin before downloading. See [Windows](hosts/windows/README.md).
-  No Windows-native build or signing path.
 - macOS and iOS require Apple Silicon with Xcode. Release builds create a
   disk image or archive. An archive is not a signed device IPA. Physical
   iPhone control and notarization are outside this preview.
@@ -155,6 +160,10 @@ also carry protocol-specific codes. Never check signing material into a project.
   and mode concurrently in one checkout.
 
 ## Integration gate
+
+[Native checks](.github/workflows/check.yml) builds on Windows, exercises the
+installed command and Notes on macOS, runs the Linux gate below and replays
+its headless recording on an Android emulator via adb.
 
 Run from the checkout with a private X server. First shell:
 

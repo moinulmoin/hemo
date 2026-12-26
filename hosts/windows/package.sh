@@ -39,9 +39,14 @@ else
     echo 'fn win_frame(mut rt: ui.app.Runner<ui.app.Main, Msg>, r: Runtime) {}' >> editor.blood
 fi
 blood pkg lock
-blood build "$namespace.main" --target windows-x64 -o "$name.exe"
+if [[ $mode == release ]]; then
+    blood build "$namespace.main" --opt z --target windows-x64 -o "$name.exe"
+else
+    blood build "$namespace.main" --target windows-x64 -o "$name.exe"
+fi
 if [[ $mode == release ]]; then
     if grep -aq APP_AGENT_TOKEN "$name.exe"; then exit 1; fi
+    wc -c "$name.exe"
     if [[ ${6:-installer} == installer ]]; then
         makensis -V2 "-DAPP_NAME=$name" "-DAPP_ID=$id" installer.nsi
     fi

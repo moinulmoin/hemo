@@ -61,7 +61,18 @@ def rpc(server, method, **params):
 with subprocess.Popen([sys.executable, "agent/ui.py", "mcp"], stdin=subprocess.PIPE,
                       stdout=subprocess.PIPE, text=True) as server:
     assert "tools" in rpc(server, "initialize")["capabilities"]
-    assert {tool["name"] for tool in rpc(server, "tools/list")["tools"]} == {"ui", "record", "replay"}
+    assert {tool["name"] for tool in rpc(server, "tools/list")["tools"]} == {"ui", "record", "replay", "source"}
+    ids = ["save", "note-3", "missing"]
+    lookup = rpc(server, "tools/call", name="source", arguments={"ids": ids})
+    rows = [json.loads(item["text"]) for item in lookup["content"]]
+    assert lookup["isError"] and rows[2]["failure"]["code"] == "UnknownSource"
+    for row, function, key in zip(rows, ["detail", "sidebar"], ['"save"', '"note-${row.id}"']):
+        result = row["result"]
+        assert result["function"] == function
+        assert key in Path(result["file"]).read_text(encoding="utf-8").splitlines()[result["line"] - 1]
+    cli = subprocess.run([sys.executable, "agent/ui.py", "ui", "source", *ids],
+                         capture_output=True, text=True, timeout=5)
+    assert cli.returncode == 1 and [json.loads(line) for line in cli.stdout.splitlines()] == rows
     steps = [{"op": "tap", "target": "text"}, {"op": "type", "target": "text", "text": "abc"}]
     for step in steps:
         result = rpc(server, "tools/call", name="ui", arguments={"steps": [step]})
