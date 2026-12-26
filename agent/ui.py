@@ -37,13 +37,19 @@ def xdo(*args):
 class Host(Transport):
     def open(self):
         super().open()
+        self.starting = True
         if self.target == "linux":
             title = re.escape(os.environ.get("APP_NAME", "Notes"))
             self.window = xdo("search", "--sync", "--onlyvisible", "--all", "--pid", self.proc.pid, "--name", f"^{title}$")
             xdo("windowactivate", "--sync", self.window)
 
     def send(self, timeout=None):
-        frame = self.request("see", {}, timeout=timeout if timeout is not None else (30 if self.external else 6))
+        if timeout is None:
+            timeout = 30 if self.external else 6
+            if self.starting and self.target == "android":
+                timeout = 300
+        frame = self.request("see", {}, timeout=timeout)
+        self.starting = False
         for node in frame["nodes"]:
             if not isinstance(node["role"], str):
                 node["role"] = ROLES.get(node["role"], "other")
