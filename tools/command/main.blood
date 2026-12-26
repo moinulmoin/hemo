@@ -106,6 +106,9 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys
             else if host == "Linux" { "linux" } else { "windows" }
     }
     let args: Vec<str> = ["python3", "tools/tasks.py", v.clone(), o.app.clone(), o.target.clone()]
+    if v == "docs" && o.rest.len() == 0 {
+        return report(o, 2, "Usage", "Missing docs query", "Try docs state")
+    }
     if v == "docs" || v == "ui" || v == "record" || v == "replay" || v == "mcp" {
         if v == "docs" { args = ["python3", "docs/search.py"] }
         for a in o.rest { args.push(a.clone()) }
@@ -132,6 +135,8 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys
         if (v == "check" || v == "test") && o.target != "headless" {
             return report(o, 4, "Unsupported", "Tests require headless", "Use replay --on ${o.target} for native traces")
         }
+        let status = doctor(o)
+        if status != 0 || v == "doctor" { return status }
         if v == "dev" {
             if o.json { args.push("--json") }
             return run(o, args, true)

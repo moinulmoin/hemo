@@ -2,7 +2,6 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -30,48 +29,6 @@ def metadata():
     d = descriptor(SRC)
     os.environ.update(APP_DIR=str(SRC), APP_NAMESPACE=d["namespace"], APP_NAME=d["name"], APP_ID=d["id"])
     return d
-
-
-def doctor(announce=True):
-    machine = os.environ["APP_SYSTEM"]
-    targets = {"Linux": ("linux", "headless", "android", "windows"),
-               "Darwin": ("macos", "ios", "android")}
-    if TARGET not in targets.get(machine, ()) or not (ROOT / "hosts" / TARGET).is_dir():
-        raise Failure(f"No {TARGET} build on {machine}", 4)
-    deps = ["bash", "tar", "curl", "patch"]
-    missing = []
-    if TARGET in ("linux", "headless"):
-        deps += ["clang-19", "ld.lld-19", "wayland-scanner", "patchelf", "pkg-config"]
-        if "--package" in OPTIONS:
-            deps.append("mksquashfs")
-        if shutil.which("pkg-config"):
-            for lib in ("libcurl", "ibus-1.0", "atk-bridge-2.0", "wayland-client", "xkbcommon-x11", "harfbuzz"):
-                if subprocess.run(["pkg-config", "--exists", lib]).returncode:
-                    missing.append(f"install the development package for {lib} (see README.md)")
-        if not Path("/usr/local/lib/libwgpu_native.so").exists():
-            missing.append("run hosts/linux/install-wgpu.sh")
-    elif TARGET in ("macos", "ios"):
-        deps += ["xcrun", "xcodebuild"]
-    elif TARGET == "windows":
-        deps += ["clang-19", "lld-link-19", "llvm-rc", "makensis", "convert"]
-        splat = Path(os.getenv("XWIN", ""))
-        if not splat.is_absolute() or not (splat / "sdk/include/um").is_dir():
-            missing.append("set XWIN to the absolute xwin splat path")
-    elif TARGET == "android":
-        deps += ["javac", "keytool", "zip"]
-        sdk = Path(os.getenv("ANDROID_HOME") or os.getenv("ANDROID_SDK_ROOT") or Path.home() / "android-sdk")
-        for name in ("platforms/android-35/android.jar", "build-tools/35.0.0/d8"):
-            if not (sdk / name).is_file():
-                missing.append(f"install {sdk / name}")
-        if not Path(os.getenv("ANDROID_NDK_HOME", sdk / "ndk/29.0.14206865")).is_dir():
-            missing.append("install Android NDK 29.0.14206865")
-    for dep in deps:
-        if not shutil.which(dep):
-            missing.append(f"install {dep}")
-    if missing:
-        raise Failure("; ".join(missing), 3)
-    if announce:
-        print(f"Blood 0.0.24 · {machine} → {TARGET}")
 
 
 def run(cmd, cwd=ROOT):
@@ -102,6 +59,8 @@ def build(mode):
     artifact = app / ("view.apk" if TARGET == "android" else d["name"] + ext)
     if mode == "release" and TARGET in ("macos", "ios"):
         artifact = app / (d["name"] + (".dmg" if TARGET == "macos" else ".xcarchive"))
+    if mode == "release" and TARGET == "windows":
+        artifact = app / (d["name"] + "-Setup.exe")
     if "--package" in OPTIONS and TARGET == "linux":
         icon = str(SRC / d["icon"]) if d.get("icon") else ""
         run(["bash", "hosts/linux/package.sh", folder, app, d["name"], icon])
@@ -171,8 +130,6 @@ def watch():
 
 
 def main():
-    if VERB == "doctor":
-        return doctor()
     if VERB in ("ui", "record", "replay", "mcp"):
         metadata()
         if OPTIONS and OPTIONS[0] != "-" and (CALLER / OPTIONS[0]).is_file():
@@ -181,13 +138,10 @@ def main():
             i = OPTIONS.index("--out") + 1
             OPTIONS[i] = str(CALLER / OPTIONS[i])
         os.execv(sys.executable, [sys.executable, "agent/ui.py", VERB, *OPTIONS])
-    doctor(announce=False)
     if VERB == "dev":
         return watch()
     if VERB in ("check", "test"):
         return check()
-    if TARGET not in ("headless", "linux", "windows", "android", "macos", "ios"):
-        raise Failure(f"Unknown target {TARGET}", 4)
     if "--package" in OPTIONS and (TARGET != "linux" or OPTIONS[0] != "release"):
         raise Failure("--package requires Linux release; other hosts package automatically", 4)
     print(build(OPTIONS[0]))

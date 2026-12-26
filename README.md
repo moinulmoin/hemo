@@ -13,7 +13,7 @@ adjacent `std-store`. The CLI requires Bash, Python 3.10+ and the compiler.
 Ubuntu 24.04 build and test dependencies:
 
 ```sh
-sudo apt-get install clang-19 lld-19 patchelf squashfs-tools pkg-config libcurl4-openssl-dev libwayland-dev wayland-protocols libxcb1-dev 'libxcb-*-dev' libxkbcommon-dev libxkbcommon-x11-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev mesa-vulkan-drivers xvfb xauth openbox dbus-x11 ibus ibus-hangul libibus-1.0-dev libatk-bridge2.0-dev python3-pyatspi at-spi2-core xdotool fonts-noto-cjk imagemagick unzip zip patch curl
+sudo apt-get install clang-19 lld-19 patchelf squashfs-tools pkg-config libcurl4-openssl-dev libwayland-dev wayland-protocols libxcb1-dev 'libxcb-*-dev' libxkbcommon-dev libxkbcommon-x11-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev mesa-vulkan-drivers xvfb xauth openbox dbus-x11 ibus ibus-hangul libibus-1.0-dev libatk-bridge2.0-dev python3-pyatspi at-spi2-core xdotool xclip fonts-noto-cjk imagemagick unzip zip patch curl
 curl -fL https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-linux-x86_64-release.zip -o /tmp/wgpu.zip
 echo '95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a  /tmp/wgpu.zip' | sha256sum -c -
 sudo unzip -o /tmp/wgpu.zip 'include/*' 'lib/*.so' -d /usr/local

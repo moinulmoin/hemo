@@ -19,7 +19,7 @@ if ! blood --version 2>/dev/null | grep -q '^blood 0\.0\.24 '; then
     echo '{"error":"Toolchain","fix":"Install Blood 0.0.24 in ~/.blood/bin"}'
     exit 3
 fi
-if [[ ! -x $bin || tools/command/main.blood -nt $bin || tools/command/package.blood -nt $bin ]]; then
+if [[ ! -x $bin || tools/command/main.blood -nt $bin || tools/command/doctor.blood -nt $bin || tools/command/package.blood -nt $bin ]]; then
     (cd tools/command && blood build command.main -o "$bin.$$") >&2
     mv "$bin.$$" "$bin"
 fi

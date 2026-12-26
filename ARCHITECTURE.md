@@ -19,6 +19,10 @@ workspace under `.<slug>/TARGET/MODE`. The slug comes from `tools/name`.
   reverse-DNS `id`. A local PNG `icon` and `editors` are optional.
   `session`, `status`, `focus` optionally name State fields. Without them
   session binding and focus updates do nothing and status is empty.
+- Optional `launchFiles` selects a nonempty prefix of file keys. Before
+  `init`, the runtime synchronously enumerates matching UTF-8 files into
+  `Launch.files`. Each is capped at 65,536 bytes; the whole set must fit
+  in memory. Omit it for ordinary apps. See the runtime's `services.md`.
 - Headless uses the Linux editor. Windows replaces the file service.
   Apple and Android builds skip the shared desktop runner. Each native
   platform has its own build hook and agent adapter; see [README](README.md).
@@ -52,6 +56,12 @@ Only opt into Escape/Back when `can_back` is true.
    a 65,536-byte cap. Do not overwrite unreadable data. Pause is not a commit.
    Linux live restart requests a draft only after a successful rebuild;
    ordinary reopen uses durable storage.
+
+Apps with a larger durable library can add `restore(mut s: State, draft: State)`
+to merge a draft into freshly initialized state rather than replacing it.
+`started(mut s: State, mut out: Vec<Request>)` optionally queues work after
+session rebinding, only on a successful launch read. Keep this idempotent:
+development restarts can create a replacement before closing the old process.
 
 ## Editor port
 

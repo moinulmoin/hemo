@@ -1,0 +1,64 @@
+namespace command
+
+fn installed(path: str) -> bool needs { std.sys.Fs } {
+    (try std.sys.Fs.exists(path)).ok() ?? false
+}
+
+fn doctor(o: Options) -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Fs } {
+    let host = std.sys.Env.var("APP_SYSTEM") ?? ""
+    let t = o.target.clone()
+    let deps: Vec<str> = ["python3", "bash", "tar", "curl", "patch"]
+    let missing: Vec<str> = []
+    if host == "Linux" && (t == "linux" || t == "headless") {
+        deps.push("clang-19")
+        deps.push("ld.lld-19")
+        deps.push("wayland-scanner")
+        deps.push("patchelf")
+        deps.push("pkg-config")
+        if o.package_app { deps.push("mksquashfs") }
+        if !installed("/usr/local/lib/libwgpu_native.so") {
+            missing.push("run hosts/linux/install-wgpu.sh")
+        }
+        let libs: Vec<str> = ["libcurl", "ibus-1.0", "atk-bridge-2.0", "wayland-client", "xkbcommon-x11", "harfbuzz"]
+        for lib in libs {
+            let cmd = std.sys.argv_command(["pkg-config", "--exists", lib.clone()])
+            let result: Option<std.sys.Output> = try std.sys.Process.run(cmd)
+            if result is .None {
+                missing.push("install the development package for $lib (see README.md)")
+            }
+        }
+    } else if host == "Darwin" && (t == "ios" || t == "macos") {
+        deps.push("xcodebuild")
+        deps.push("xcrun")
+    } else if t == "windows" && host == "Linux" {
+        deps.push("clang-19")
+        deps.push("lld-link-19")
+        deps.push("llvm-rc")
+        deps.push("makensis")
+        deps.push("convert")
+        let splat = std.sys.Env.var("XWIN") ?? ""
+        if !std.path.is_abs(splat) || !installed("$splat/sdk/include/um") {
+            missing.push("set XWIN to the absolute xwin splat path")
+        }
+    } else if t == "android" && (host == "Linux" || host == "Darwin") {
+        deps.push("javac")
+        deps.push("keytool")
+        deps.push("zip")
+        let home = std.sys.Env.var("HOME") ?? ""
+        let sdk = std.sys.Env.var_non_empty("ANDROID_HOME") ?? (std.sys.Env.var_non_empty("ANDROID_SDK_ROOT") ?? "$home/android-sdk")
+        let ndk = std.sys.Env.var_non_empty("ANDROID_NDK_HOME") ?? "$sdk/ndk/29.0.14206865"
+        if !installed("$sdk/platforms/android-35/android.jar") { missing.push("install Android SDK platform 35 in $sdk") }
+        if !installed("$sdk/build-tools/35.0.0/d8") { missing.push("install Android build-tools 35.0.0 in $sdk") }
+        if !installed("$ndk/source.properties") { missing.push("install Android NDK 29.0.14206865") }
+    } else {
+        return report(o, 4, "Unsupported", "No $t build on $host", "Use a supported build host listed in docs packaging")
+    }
+    for dep in deps {
+        if std.sys.which(dep, .AllowScripts) is .None { missing.push("install $dep") }
+    }
+    if missing.len() > 0 {
+        return report(o, 3, "Toolchain", "Missing prerequisites for $t", std.text.join(missing, "; "))
+    }
+    if o.verb == "doctor" { return report(o, 0, "", "Blood 0.0.24 · $host → $t", "") }
+    0u8
+}
