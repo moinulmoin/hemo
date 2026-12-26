@@ -1,7 +1,7 @@
 namespace notes
 
 struct Editor { native: ui.android.Editor }
-enum Edit { Changed }
+enum Edit { Native(ui.android.Editor) }
 fn editor(text: str, anchor: u64, caret: u64) -> Editor {
     let native = ui.android.Editor {
         keyboard: .Message, action: .Newline, height: 144.0, max_height: 144.0,
@@ -11,8 +11,16 @@ fn editor(text: str, anchor: u64, caret: u64) -> Editor {
     Editor { native: move native }
 }
 fn editor_text(e: Editor) -> str { e.native.value.clone() }
+fn editor_revision(e: Editor) -> u64 { e.native.revision }
+fn set_editor_revision(mut e: Editor, rev: u64) { e.native.revision = rev }
 fn editor_selection(e: Editor) -> ui.FieldSelection { e.native.selection }
 fn show_editor(e: Editor, mut v: ui.View<Msg>, key: str, label: str) {
     e.native.declare(mut v, key, label, ui.Style {})
 }
-fn apply_edit(mut _e: Editor, _change: Edit, mut _cmds: ui.Cmds<Msg>) -> bool { true }
+fn apply_edit(mut e: Editor, change: Edit, mut _cmds: ui.Cmds<Msg>) -> bool {
+    let .Native(next) = change else { return false }
+    if next.revision != e.native.revision { return false }
+    let changed = e.native.value != next.value
+    e.native = next.clone()
+    changed
+}

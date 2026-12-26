@@ -12,6 +12,7 @@ import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
+OUTPUT = ROOT / ("." + (ROOT / "tools/name").read_text().strip())
 SOURCE = "examples/notes/app.blood"
 LINES = (ROOT / SOURCE).read_text().splitlines()
 ROLES = {5: "heading", 6: "label", 7: "button", 8: "editor"}
@@ -37,7 +38,7 @@ class Host:
         self.generation = secrets.token_hex(8)
 
     def open(self):
-        binary = ROOT / ".hemo" / self.target / "dev/notes/Notes"
+        binary = OUTPUT / self.target / "dev/notes/Notes"
         token = secrets.token_hex(32)
         self.proc = sp.Popen([binary], cwd=self.directory, stdin=sp.PIPE, stdout=sp.PIPE,
                              env={**os.environ, "APP_AGENT_TOKEN": token, "APP_FILES_DIR": self.directory})
@@ -68,7 +69,7 @@ class Host:
         frame = json.loads(data)
         for node in frame["nodes"]:
             node["role"] = ROLES.get(node["role"], "other")
-            node["ref"] = f"{self.generation}:{node['uid']}"
+            node["ref"] = f"{self.generation}:{node.pop('uid')}"
             node["source"] = source(node["id"])
         return frame
 
@@ -96,6 +97,7 @@ class Host:
         time.sleep(.075)
 
     def step(self, step):
+        self.source = None
         op = step["op"]
         if op == "wait":
             expect = step["until"]
@@ -105,7 +107,12 @@ class Host:
             deadline = time.monotonic() + limit / 1000
             frame = {}
             while time.monotonic() < deadline:
-                frame = self.send(timeout=max(0, deadline - time.monotonic()))
+                try:
+                    frame = self.send(timeout=max(0, deadline - time.monotonic()))
+                except ValueError as error:
+                    if str(error) != "host timeout":
+                        raise
+                    break
                 if all(frame[k] == v for k, v in expect.items()):
                     return frame
                 time.sleep(.015)
@@ -130,8 +137,12 @@ class Host:
         if len(matches) != 1:
             raise ValueError("stale or ambiguous target")
         node = matches[0]
+        self.source = node["source"]
+        node["uid"] = int(node["ref"].split(":")[1])
         if op == "type":
-            if node["role"] != "editor" or not any(n["focused"] and n["role"] == "editor" for n in frame["nodes"]):
+            focused = node["focused"] or (node["id"] == "text" and any(
+                n["focused"] and n["role"] == "editor" for n in frame["nodes"]))
+            if node["role"] != "editor" or not focused:
                 raise ValueError("tap the editor before typing")
             left = step.get("left", 0)
             if type(left) is not int or not 0 <= left <= 4096:
@@ -177,7 +188,7 @@ def run(trace, target, record=False):
             except Exception as e:
                 control = step.get("target")
                 raise ValueError(dict(host=target, step=index, action=step, error=str(e),
-                                      source=source(control if isinstance(control, str) else None))) from e
+                                      source=host.source or source(control if isinstance(control, str) else None))) from e
 
 
 def main():
@@ -188,6 +199,8 @@ def main():
     parser.add_argument("--out", type=Path)
     args = parser.parse_args()
     trace = json.loads(args.trace.read_text())
+    if args.command == "replay" and not all("expect" in step for step in trace["steps"]):
+        raise ValueError("replay requires a recorded trace")
     recording = args.command == "record"
     if recording and (not args.out or args.on == "all"):
         raise ValueError("record requires one host and --out")

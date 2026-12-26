@@ -10,6 +10,12 @@ struct Env {
     reduced_motion: bool = false
 }
 struct Launch { session: u64, text: str = "", read_error: bool = false }
+fn editor_id() -> ui.Id { ui.key("root").child("text") }
+fn replace_editor(mut e: Editor, text: str, selection: ui.FieldSelection) {
+    let revision = editor_revision(e) + 1
+    e = editor(text, selection.anchor, selection.caret)
+    set_editor_revision(mut e, revision)
+}
 @derive(Copy, Eq)
 struct Ticket { session: u64, id: u64 }
 enum Failure { Cancelled, InvalidId, TooLarge, Io, Unsupported }

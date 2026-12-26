@@ -10,6 +10,8 @@ fn editor(text: str, anchor: u64, caret: u64) -> Editor {
     Editor { value: text.clone(), selection: ui.FieldSelection { anchor, caret } }
 }
 fn editor_text(e: Editor) -> str { e.value.clone() }
+fn editor_revision(e: Editor) -> u64 { e.revision }
+fn set_editor_revision(mut e: Editor, rev: u64) { e.revision = rev }
 fn editor_selection(e: Editor) -> ui.FieldSelection { e.selection }
 fn show_editor(e: Editor, mut v: ui.View<Msg>, key: str, label: str) {
     v.platform_field(key, label, e.value, e.selection, e.revision, true, ui.FieldSpec { h: .Fill })

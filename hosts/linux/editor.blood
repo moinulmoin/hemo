@@ -1,6 +1,7 @@
 namespace notes
 
 struct Editor {
+    revision: u64 = 1
     lines: Vec<ui.TextField> = []
     current: u64 = 0
     split: Option<u64> = .None
@@ -33,7 +34,21 @@ fn editor_selection(e: Editor) -> ui.FieldSelection {
     let s = e.lines[e.current].selection
     ui.FieldSelection { anchor: pos + s.anchor, caret: pos + s.caret }
 }
-fn line_id(i: u64) -> ui.Id { ui.key("root").child("text").child("line${i}") }
+fn editor_revision(e: Editor) -> u64 { e.revision }
+fn set_editor_revision(mut e: Editor, rev: u64) { e.revision = rev }
+fn line_id(i: u64) -> ui.Id { editor_id().child("line${i}") }
+fn join_lines(mut e: Editor, i: u64, mut cmds: ui.Cmds<Msg>) -> bool {
+    if i == 0 || i >= e.lines.len() { return false }
+    let j = i - 1
+    let at = e.lines[j].value.len
+    let joined = "${e.lines[j].value}${e.lines[i].value}"
+    if !(try e.lines.remove(i)).is_ok() { return false }
+    e.lines[j].set(joined)
+    e.lines[j].select(at, at)
+    e.current = j
+    cmds.focus(line_id(j))
+    true
+}
 fn show_editor(e: Editor, mut v: ui.View<Msg>, key: str, label: str) {
     v.scroll(key, ui.Box { h: .Fill, gap: 3.0 }) { mut v =>
         for i in 0..e.lines.len() {
@@ -53,6 +68,13 @@ fn apply_edit(mut e: Editor, change: Edit, mut cmds: ui.Cmds<Msg>) -> bool {
         .Line(i, c) => {
             if i >= e.lines.len() { return false }
             e.current = i
+            if c.basis is .Some(rev) && rev != e.lines[i].rev { return false }
+            if c.selection.empty() {
+                if c.operation is .Backspace && c.selection.caret == 0 { return join_lines(mut e, i, mut cmds) }
+                if c.operation is .ForwardDelete && c.selection.caret == e.lines[i].value.len {
+                    return join_lines(mut e, i + 1, mut cmds)
+                }
+            }
             e.lines[i].apply_change(c) is .Changed
         }
         .Split(i) => { e.split = .Some(i); false }
@@ -73,18 +95,7 @@ fn apply_edit(mut e: Editor, change: Edit, mut cmds: ui.Cmds<Msg>) -> bool {
             if i < e.lines.len() { e.current = i; cmds.focus(line_id(i)) }
             false
         }
-        .Join(i) => {
-            if i == 0 || i >= e.lines.len() { return false }
-            let j = i - 1
-            let at = e.lines[j].value.len
-            let joined = "${e.lines[j].value}${e.lines[i].value}"
-            if !(try e.lines.remove(i)).is_ok() { return false }
-            e.lines[j].set(joined)
-            e.lines[j].select(at, at)
-            e.current = j
-            cmds.focus(line_id(j))
-            true
-        }
+        .Join(i) => join_lines(mut e, i, mut cmds)
     }
 }
 fn sync_editor(mut rt: ui.app.Runner<ui.app.Main, Msg>, mut r: Runtime) needs { ui.WindowHost } {

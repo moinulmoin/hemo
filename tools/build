@@ -2,6 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 root=$PWD
+name=$(<tools/name)
 target=${1:?linux, headless, windows or android}
 case "$target" in linux|headless|windows|android) ;; *) echo "unsupported target" >&2; exit 2;; esac
 mode=${2:-release}
@@ -10,8 +11,8 @@ export PATH="$HOME/.blood/bin:/usr/lib/llvm-19/bin:$PATH"
 blood --version | grep '^blood 0\.0\.24 '
 sha256sum -c patches/SHA256SUMS
 rev=41b020de0f8213cccfbd1d538d937ca0eb4b9c1a
-archive=.hemo/$rev.tar.gz
-dest="$root/.hemo/$target/$mode"
+archive=.$name/$rev.tar.gz
+dest="$root/.$name/$target/$mode"
 mkdir -p "$dest"
 if [[ ! -f $archive ]]; then
     curl -fsSL "https://codeload.github.com/anomalyco/blood/tar.gz/$rev" -o "$archive.$$"
@@ -23,10 +24,13 @@ tar xzf "$archive" -C "$dest" --strip-components=1 --wildcards '*/pkg/*'
 echo 'Workspace { members: ["notes", "pkg/**"] }' > "$dest/workspace.blood"
 app="$dest/notes"
 mkdir "$app"
-cp examples/notes/app.blood pkg/hemo/runtime.blood "$app/"
-if [[ $target != windows ]]; then cp pkg/hemo/storage.c "$app/"; fi
+cp examples/notes/app.blood pkg/"$name"/*.blood "$app/"
+if [[ $target != windows ]]; then cp pkg/"$name"/storage.c "$app/"; fi
 if [[ $target == android ]]; then
     cp hosts/android/* "$app/"
+    if [[ $mode == release ]]; then
+        sed -i 's/android:debuggable="true"/android:debuggable="false"/' "$app/AndroidManifest.xml"
+    fi
     exec bash "$app/buildview.sh" "$dest/pkg/ui"
 fi
 export BLOOD_CC=clang-19

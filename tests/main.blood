@@ -6,6 +6,10 @@ pub fn main() -> u8 {
     assert data.len() > 0
     let restored = start(Launch { session: 18 }, r.env, data.view_of())
     assert restored.state.session == 18 && editor_text(restored.state.entry) == "red\nblue"
+    let rev = editor_revision(restored.state.entry)
+    replace_editor(mut restored.state.entry, "next\n", ui.FieldSelection {})
+    assert editor_revision(restored.state.entry) == rev + 1
+    assert editor_text(restored.state.entry) == "next\n"
     assert load(std.bytes.of_str("bad")) is .None
     let big: Vec<u8> = []
     big.resize_u8(65537, 65u8)
