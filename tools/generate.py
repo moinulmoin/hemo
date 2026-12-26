@@ -13,6 +13,11 @@ def require(ok, message):
         raise ValueError(message)
 
 
+def app_sources(src):
+    return [src / "app.blood", *(p for p in sorted(src.glob("*.blood"))
+            if p.name not in ("app.blood", "test.blood") and p.is_file())]
+
+
 def descriptor(src):
     file = src / "app.json"
     d = json.loads(file.read_text())
@@ -118,7 +123,10 @@ def assemble(src, dest, target, mode):
             if not out.is_file() or out.read_bytes() != file.read_bytes():
                 file.replace(out)
         manifest.write_text("\n".join(names))
-    (dest / "sources.json").write_text(json.dumps({str(app / "app.blood"): str(src / "app.blood")}))
+    sources = {str(app / p.name): str(p) for p in app_sources(src)}
+    if target == "headless" and mode == "release" and (src / "test.blood").exists():
+        sources[str(app / "main.blood")] = str(src / "test.blood")
+    (dest / "sources.json").write_text(json.dumps(sources))
     return env
 
 
@@ -200,7 +208,14 @@ def generate(src, app, target, mode, d, runtime):
             code = code.replace(f'name: "{template}"', f'name: "{ns}"')
             code = code.replace('"device_close"', '"device_close", "device_scan", "device_next", "device_end"')
         file.write_text(code)
-    shutil.copy2(src / "app.blood", app)
+    reserved = {"bindings.blood", "agent_ids.blood", "meta.blood", "entry_reload.blood",
+                "linux_reload.blood", "macos_reload.blood", "main.blood", "package.blood"}
+    reserved.update(p.name.casefold() for p in app.glob("*.blood"))
+    for source in app_sources(src):
+        require(source.name.casefold() not in reserved, f"{source.name} conflicts with another source or the host")
+        require(not source.name.startswith(("-", ".")) and "\n" not in source.name, f"invalid source name: {source.name}")
+        reserved.add(source.name.casefold())
+        shutil.copy2(source, app)
     generated = bindings(d, (app / "app.blood").read_text())
     (app / "bindings.blood").write_text("\n".join(generated) + "\n")
     if mode == "dev":

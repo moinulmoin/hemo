@@ -7,7 +7,7 @@ import sys
 import tempfile
 import time
 
-from generate import descriptor
+from generate import app_sources, descriptor
 from preview import preview, instrument
 
 ROOT = Path.cwd()
@@ -38,10 +38,9 @@ def run(cmd, cwd=ROOT):
     if result.returncode:
         log = "\n".join(line for line in result.stdout.splitlines() if not
                         re.match(r"^(blood 0\.0\.24 |patching file |pkg: \d+ verified|ok: built |.*: OK$)", line))
-        for file in ("app.blood", "test.blood"):
-            original = SRC / file
+        for original in [*app_sources(SRC), SRC / "test.blood"]:
             if original.exists():
-                generated = "main.blood" if file == "test.blood" else file
+                generated = "main.blood" if original.name == "test.blood" else original.name
                 log = re.sub(rf'(?<![\w.])(?:[^\s:`"(]+/)?{re.escape(generated)}(?=[:\s"`)]|$)',
                              lambda _: str(original), log)
         raise Failure(log.strip() or f"{cmd[0]} exited {result.returncode}")
@@ -74,11 +73,12 @@ def build(mode):
 def check():
     binary = build("release")
     if VERB == "check":
-        run(["blood", "lint", "app.blood"], binary.parent)
-        source = (SRC / "app.blood").read_text()
-        for n, line in enumerate(source.splitlines(), 1):
-            if re.search(r'\bv\.\w+\(\s*""|\b(?:w|h):\s*\.Px\(\s*-', line.split("//")[0]):
-                raise Failure(f"{SRC / 'app.blood'}:{n}: Layout: use a stable nonempty key and nonnegative dimensions")
+        sources = app_sources(SRC)
+        run(["blood", "lint", *(p.name for p in sources)], binary.parent)
+        for source in sources:
+            for n, line in enumerate(source.read_text().splitlines(), 1):
+                if re.search(r'\bv\.\w+\(\s*""|\b(?:w|h):\s*\.Px\(\s*-', line.split("//")[0]):
+                    raise Failure(f"{source}:{n}: Layout: use a stable nonempty key and nonnegative dimensions")
     with tempfile.TemporaryDirectory() as tmp:
         run([binary], Path(tmp))
 
@@ -102,6 +102,7 @@ def watch(data=None):
     active = None
     generation = 0
     compiled = None
+    companions = None
     with tempfile.TemporaryDirectory() as tmp:
         draft = Path(tmp) / "draft"
         if data is None:
@@ -126,10 +127,11 @@ def watch(data=None):
                 showing = False
                 try:
                     hot = TARGET in ("linux", "macos") and metadata()["namespace"] != "hemo_host"
-                    config = [f for f in files if f[0] != "app.blood"]
+                    config = [f for f in files if not f[0].endswith(".blood")]
                     if hot:
                         source = (SRC / "app.blood").read_text()
-                        if host and config == active and compiled is not None:
+                        helpers = [f for f in files if f[0].endswith(".blood") and f[0] != "app.blood"]
+                        if host and config == active and helpers == companions and compiled is not None:
                             change = preview(compiled, source)
                             if change and host.request("reload", {}, change)["result"] == 1:
                                 showing = True
@@ -145,6 +147,7 @@ def watch(data=None):
                             result = host.request("reload", {}, str(library))["result"]
                             if result == 1:
                                 compiled = built
+                                companions = helpers
                                 yield host, "swapped", dict(pid=host.proc.pid)
                                 library.unlink()
                                 continue
@@ -176,6 +179,7 @@ def watch(data=None):
                     active = config
                     if hot:
                         compiled = built
+                        companions = helpers
                         library.unlink()
                     yield host, "running", dict(pid=host.proc.pid, draft_bytes=draft.stat().st_size if draft.exists() else 0)
                 except HostFailure as e:
