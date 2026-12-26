@@ -2,6 +2,7 @@
   "namespace": "notes",
   "name": "Notes",
   "id": "app.notes",
+  "launchFiles": "note-",
   "editors": [{"field": "entry", "path": "root/detail/text"}],
   "session": "session",
   "focus": "focus",
