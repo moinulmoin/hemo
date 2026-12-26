@@ -4,6 +4,7 @@
 #include <stdatomic.h>
 
 extern int32_t blood_android_register_view(uint64_t);
+extern int device_android_init(JavaVM *, JNIEnv *);
 
 static JavaVM *jvm;
 static jclass activity;
@@ -33,6 +34,7 @@ int32_t register_host(uint64_t handle) {
     JavaVM *vm = (JavaVM *)(uintptr_t)handle;
     JNIEnv *env = NULL;
     if ((*vm)->GetEnv(vm, (void **)&env, JNI_VERSION_1_6) != JNI_OK) return JNI_ERR;
+    if (!device_android_init(vm, env)) return JNI_ERR;
     jclass cls = (*env)->FindClass(env, "app/notes/Main");
     JNINativeMethod method = {"files", "(Ljava/lang/String;Z)Z", files};
     if (!cls || (*env)->RegisterNatives(env, cls, &method, 1) != JNI_OK) return JNI_ERR;
