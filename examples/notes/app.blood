@@ -19,7 +19,7 @@ struct State {
     deleting: bool = false
     dirty: bool = false
 }
-enum Msg { Save, New, Select(u64), Browse, Find, Search(ui.FieldChange), Theme, Delete, Confirm, Cancel, EditFocus, Host(Event) }
+enum Msg { Save, New(ui.Id), Select(u64, ui.Id), Browse, Find, Search(ui.FieldChange), Theme, Delete, Confirm, Cancel, EditFocus(ui.Id), Host(Event) }
 @derive(std.Json)
 struct Snapshot { version: u64, book: Book, anchor: u64, caret: u64, focus: bool, query: str, browsing: bool, flipped: bool, dirty: bool }
 const HEADER: str = "NOTES/1\n"
@@ -30,6 +30,7 @@ fn read_book(text: str) -> Option<Book> {
         if !valid(book) { return .None }
         return .Some(move book)
     }
+    if std.text.starts_with(text, "NOTES/") { return .None }
     let book = Book {}
     for i in 1u64..1001u64 {
         book.rows.push(Note { id: i, body: if i == 1 { text.clone() } else { "" } })
@@ -51,7 +52,7 @@ fn valid(book: Book) -> bool {
 }
 fn document(book: Book) -> str {
     if book.serial == 1000 && book.current == 0 && book.rows.len() == 1000 &&
-        !std.text.starts_with(book.rows[0].body, HEADER) {
+        !std.text.starts_with(book.rows[0].body, "NOTES/") {
         let plain = true
         for i in 1..book.rows.len() { if book.rows[i].body.len > 0 { plain = false; break } }
         if plain { return book.rows[0].body.clone() }
@@ -69,15 +70,15 @@ fn init(launch: Launch) -> State {
     }
     State { session: launch.session, entry: editor("", 0, 0), book: Book {}, blocked: true, status: "Read failed" }
 }
+fn note_number(id: u64) -> str {
+    if id < 10 { return "Note 000${id}" }
+    if id < 100 { return "Note 00${id}" }
+    if id < 1000 { return "Note 0${id}" }
+    "Note ${id}"
+}
 fn note_title(note: Note) -> str {
-    let id = note.id
     let text = std.text.trim_view(note.body)
-    if text.len == 0 {
-        if id < 10 { return "Note 000${id}" }
-        if id < 100 { return "Note 00${id}" }
-        if id < 1000 { return "Note 0${id}" }
-        return "Note ${id}"
-    }
+    if text.len == 0 { return note_number(note.id) }
     let end = 0u64
     for _i in 0..21 {
         if end == text.len || text.byte(end) == 10u8 { break }
@@ -86,7 +87,7 @@ fn note_title(note: Note) -> str {
     if end < text.len && text.byte(end) != 10u8 { return "${text[0..end]}…" }
     text[0..end].clone()
 }
-fn can_back(s: State) -> bool { s.confirming || !s.browsing || s.query.value.len > 0 }
+fn can_back(s: State) -> bool { !s.blocked && (s.confirming || !s.browsing || s.query.value.len > 0) }
 fn dynamic_id(s: State, id: ui.Id) -> str {
     let list = ui.key("root").child("sidebar").child("list")
     for row in s.book.rows {
@@ -95,26 +96,28 @@ fn dynamic_id(s: State, id: ui.Id) -> str {
     }
     ""
 }
-fn sidebar(s: State, mut v: ui.View<Msg>, p: Paper, wide: bool) {
-    let rail = v.style(ui.Style { bg: .Some(p.rail), pad: ui.Insets.all(16.0) })
+fn sidebar(s: State, mut v: ui.View<Msg>, p: Paper, env: Env, field: ui.Id) {
+    let wide = env.size is .Regular
+    let top = if env.platform is .MacOS { 28.0 } else { 16.0 }
+    let rail = v.style(ui.Style { bg: .Some(p.rail), pad: ui.Insets { top, left: 16.0, right: 16.0, bottom: 16.0 } })
     let width: ui.Sizing = if wide { .Fixed(264.0) } else { .Fill }
     v.col("sidebar", ui.Box { w: width, h: .Fill, gap: 12.0, style: rail }) { mut v =>
         v.row("top", ui.Box { align: .Center }) { mut v =>
             let heading = type_style(mut v, p.ink, 27.0, ui.FACE_BOLD)
             v.text_box("heading", "Notes", .Fill, .Hug, heading)
             v.describe_heading()
-            kit_button(mut v, "new", "+ New", .New, p, .Primary)
+            kit_button(mut v, "new", "+ New", .New(field), p, .Primary)
         }
         let query = std.text.trim_view(s.query.value)
         let matches: Vec<u64> = []
         for i in 0..s.book.rows.len() {
             let row = s.book.rows[i]
             if query.len == 0 || (try std.text.find_fold_from(row.body, query, 0)).is_ok() ||
-                (try std.text.find_fold_from(note_title(row), query, 0)).is_ok() { matches.push(i) }
+                (try std.text.find_fold_from(note_number(row.id), query, 0)).is_ok() { matches.push(i) }
         }
         kit_search(mut v, "search", s.query, p, |move change| .Search(move change))
         if matches.len() > 0 {
-            v.on_key(.Enter, ui.Mods {}, .Select(matches[0]))
+            v.on_key(.Enter, ui.Mods {}, .Select(matches[0], field))
         }
         if matches.len() == 0 {
             notice(mut v, "empty", if query.len > 0 { "No matches" } else { "No notes" },
@@ -124,7 +127,7 @@ fn sidebar(s: State, mut v: ui.View<Msg>, p: Paper, wide: bool) {
             v.scroll("list", ui.Box { h: .Fill, gap: 2.0 }) { mut v =>
                 for i in matches {
                     let row = s.book.rows[i]
-                    kit_item(mut v, "note-${row.id}", note_title(row), i == s.book.current, .Select(i), p)
+                    kit_item(mut v, "note-${row.id}", note_title(row), i == s.book.current, .Select(i, field), p)
                 }
             }
         }
@@ -149,9 +152,22 @@ fn detail(s: State, mut v: ui.View<Msg>, p: Paper, wide: bool) {
                 kit_button(mut v, "save", "Save", .Save, p, .Primary)
             }
             ui.kit.divider_h(mut v, "rule", p.theme)
-            let heading = type_style(mut v, p.ink, 24.0, ui.FACE_BOLD)
-            v.text_box("title", note_title(s.book.rows[s.book.current]), .Fill, .Hug, heading)
-            v.describe_heading()
+            let row = s.book.rows[s.book.current]
+            v.row("meta", ui.Box { align: .Center, h: .Fixed(34.0), gap: 10.0 }) { mut v =>
+                let stripe = v.style(ui.Style { bg: .Some(p.accent), radius: 2.0 })
+                v.rect("stripe", ui.Box { w: .Fixed(4.0), h: .Fixed(22.0), style: stripe })
+                v.decorative()
+                let heading = type_style(mut v, p.ink, 21.0, ui.FACE_SEMIBOLD)
+                v.text_box("title", note_number(row.id), .Fill, .Hug, heading)
+                v.describe_heading()
+                let count = if row.body.len == 0 { 0u64 } else { std.text.count(row.body, "\n") + 1 }
+                let info = type_style(mut v, p.quiet, 13.0, ui.FACE_REGULAR)
+                v.text("lines", if count == 1 { "1 line" } else { "${count} lines" }, info)
+            }
+            if s.status == "Save failed" || s.status == "Too large" {
+                ui.kit.callout(mut v, "save-error", .Danger, s.status,
+                    if s.status == "Too large" { "The notebook exceeds 64 KiB." } else { "Check storage and try again." }, p.theme)
+            }
             show_editor(s.entry, mut v, "text", "Note")
         }
     }
@@ -159,6 +175,7 @@ fn detail(s: State, mut v: ui.View<Msg>, p: Paper, wide: bool) {
 fn draw(s: State, env: Env, mut v: ui.View<Msg>) {
     let p = paper(env.dark != s.flipped)
     let wide = env.size is .Regular
+    let field = if env.platform is .Linux || env.platform is .Headless { editor_id().child("line0") } else { editor_id() }
     let page = v.style(ui.Style { bg: .Some(p.page), color: .Some(p.ink) })
     v.row("root", ui.Box { h: .Fill, style: page }) { mut v =>
         if s.blocked {
@@ -170,14 +187,14 @@ fn draw(s: State, env: Env, mut v: ui.View<Msg>) {
             }
         } else {
             kit_navigation(mut v, wide, s.browsing || s.book.rows.len() == 0,
-                |mut v| sidebar(s, mut v, p, wide), |mut v| detail(s, mut v, p, wide))
+                |mut v| sidebar(s, mut v, p, env, field), |mut v| detail(s, mut v, p, wide))
             let mods = ui.Mods { cmd: true }
             v.key(.Char { ch: 115 }, mods, .Save)
-            v.key(.Char { ch: 110 }, mods, .New)
+            v.key(.Char { ch: 110 }, mods, .New(field))
             v.key(.Char { ch: 102 }, mods, .Find)
             v.key(.Char { ch: 116 }, mods, .Theme)
             if s.book.rows.len() > 0 {
-                v.key(.Char { ch: 101 }, mods, .EditFocus)
+                v.key(.Char { ch: 101 }, mods, .EditFocus(field))
                 v.key(.Char { ch: 100 }, ui.Mods { cmd: true, shift: true }, .Delete)
             }
         }
@@ -199,10 +216,6 @@ fn remove_current(mut book: Book) {
     let _ = try book.rows.remove(book.current)
     book.current = 0
 }
-fn focus_entry(mut cmds: ui.Cmds<Msg>) {
-    cmds.focus(editor_id())
-    cmds.focus(editor_id().child("line0"))
-}
 fn on(mut s: State, msg: Msg, mut cmds: ui.Cmds<Msg>, mut out: Vec<Request>) {
     if s.blocked || (s.deleting && !(msg is .Host(.Result(_, _)))) { return }
     match msg {
@@ -213,12 +226,13 @@ fn on(mut s: State, msg: Msg, mut cmds: ui.Cmds<Msg>, mut out: Vec<Request>) {
                 s.dirty = true
             }
         }
-        .New => {
+        .New(field) => {
+            if s.book.serial == 999999999 { s.status = "Too large"; return }
             s.book.serial += 1
             if !(try s.book.rows.insert(0, Note { id: s.book.serial, body: "" })).is_ok() { return }
             s.query.set("")
             select_note(mut s, 0)
-            focus_entry(mut cmds)
+            cmds.focus(field)
             s.status = "Edited"
             s.dirty = true
         }
@@ -228,12 +242,12 @@ fn on(mut s: State, msg: Msg, mut cmds: ui.Cmds<Msg>, mut out: Vec<Request>) {
             s.focus = false
             cmds.focus(ui.key("root").child("sidebar").child("search"))
         }
-        .EditFocus => { s.browsing = false; focus_entry(mut cmds) }
+        .EditFocus(field) => { s.browsing = false; cmds.focus(field) }
         .Search(change) => { let _ = s.query.apply_change(change) }
-        .Select(i) => {
+        .Select(i, field) => {
             if i < s.book.rows.len() {
                 select_note(mut s, i)
-                focus_entry(mut cmds)
+                cmds.focus(field)
             }
         }
         .Theme => { s.flipped = !s.flipped }
