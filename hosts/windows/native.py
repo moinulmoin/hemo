@@ -84,11 +84,12 @@ def main():
     if (dest / "pkg").exists():
         shutil.rmtree(dest / "pkg")
     run("tar.exe", "xzf", source, "-C", dest, "--strip-components=1", f"blood-{rev}/pkg")
-    patch = Path("patches/composition.patch")
-    data = patch.read_bytes().replace(b"\r\n", b"\n")
-    if f"{hashlib.sha256(data).hexdigest()}  {patch.as_posix()}" not in Path("patches/SHA256SUMS").read_text().splitlines():
-        raise SystemExit("Invalid Windows host patch checksum")
-    run("git.exe", "apply", "--directory=" + dest.relative_to(ROOT).as_posix(), "-", input=data)
+    checksums = Path("patches/SHA256SUMS").read_text().splitlines()
+    for patch in (Path("patches/composition.patch"), Path("patches/windows-atlas.patch")):
+        data = patch.read_bytes().replace(b"\r\n", b"\n")
+        if f"{hashlib.sha256(data).hexdigest()}  {patch.as_posix()}" not in checksums:
+            raise SystemExit(f"Invalid Windows host patch checksum: {patch}")
+        run("git.exe", "apply", "--directory=" + dest.relative_to(ROOT).as_posix(), "-", input=data)
     env = assemble(src, dest, "windows", args.mode)
     app = Path(env["APP_DEST"])
     compiler = app / "clang-native.exe"

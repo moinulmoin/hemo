@@ -91,3 +91,9 @@ buttons; upstream semantic ValuePattern is read-only. Use native editing to
 change text. The app follows Windows app theme; the system scrollbar may
 remain light. The composition host workaround is pinned in
 `patches/SHA256SUMS`; remove with upstream multiline support (blood#2249).
+
+`patches/windows-atlas.patch` keeps the 2048 × 2048 GPU textures and
+triple buffering. The CPU copies of the grayscale and ClearType glyph
+atlases start at 128 rows and grow with the glyphs. D3D12 upload buffers
+grow to fit the dirty rows only, after the previous upload fence completes.
+Retire this patch when the pinned renderer grows these buffers on demand.
