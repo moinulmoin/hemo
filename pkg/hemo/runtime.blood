@@ -17,10 +17,11 @@ fn replace_editor(mut e: Editor, text: str, selection: ui.FieldSelection) {
 }
 @derive(Copy, Eq)
 struct Ticket { session: u64, id: u64 }
-enum Failure { Cancelled, InvalidId, TooLarge, Io, Unsupported }
-enum Outcome { Saved, Failed(Failure) }
-enum Request { Write { ticket: Ticket, text: str }, Cancel(Ticket), Unsupported(Ticket) }
+enum Failure { Cancelled, InvalidId, TooLarge, Io, Unsupported, InvalidKey, InvalidUrl, NotFound, Network, Denied, InvalidText }
+enum Outcome { Saved, Failed(Failure), Text(str), Files(Vec<str>), Response(i32, str) }
+enum Request { Write { ticket: Ticket, text: str }, Device(Ticket, DeviceAction), Cancel(Ticket), Unsupported(Ticket) }
 enum Event {
+    ServiceTick
     Result(Ticket, Outcome)
     Back
     Paused
@@ -37,6 +38,8 @@ struct Runtime {
     high: u64 = 0
     pending: Option<Ticket> = .None
     job: u64 = 0
+    memory: Option<Memory> = .None
+    reply: Vec<u8> = []
     out: Vec<Request> = []
 }
 fn start(launch: Launch, env: Env, snapshot: [u8]) -> Runtime {
@@ -77,34 +80,40 @@ fn service_close(mut r: Runtime) needs { Storage } {
 fn service_step(mut r: Runtime) -> Option<Msg> needs { Storage } {
     if r.pending is .Some(p) {
         let t = p
-        let buf: Vec<u8> = []
-        buf.resize_u8(65536, 0u8)
-        let code = Storage.poll(r.job, mut buf)
+        if r.reply.len() == 0 { r.reply.resize_u8(65536, 0u8) }
+        let code = Storage.poll(r.job, mut r.reply)
         if code == 0 { return .None }
         Storage.close(r.job)
         r.job = 0
         let result: Outcome = if cancelled(r.out, t) { .Failed(.Cancelled) }
-            else if code == 1 { .Saved } else { .Failed(.Io) }
+            else { decode_reply(code, r.reply.view_of()) }
         return complete(mut r, t, result)
     }
     let req = try { r.out.remove(0u64)? } catch { std.NotFound {} => return .None }
     let t = match req {
         .Cancel(_) => return .None
         .Unsupported(x) => x
+        .Device(x, _) => x
         .Write { ticket, .. } => ticket
     }
     if t.session != r.session { return .None }
     if !admit(mut r, t) { return .Some(.Host(.Result(t, .Failed(.InvalidId)))) }
-    let result: Outcome = if cancelled(r.out, t) { .Failed(.Cancelled) }
-        else if req is .Write { text, .. } {
-            if text.len > 65536 { .Failed(.TooLarge) }
-            else {
-                r.job = Storage.start(1, [], std.bytes.of_str(text))
-                if r.job != 0 { return .None }
-                .Failed(.Io)
-            }
-        } else { .Failed(.Unsupported) }
-    complete(mut r, t, result)
+    if cancelled(r.out, t) { return complete(mut r, t, .Failed(.Cancelled)) }
+    let call = match req {
+        .Write { text, .. } => DeviceCall { op: 1, data: text.clone() }
+        .Device(_, action) => device_call(action)
+        _ => return complete(mut r, t, .Failed(.Unsupported))
+    }
+    if validate_call(call) is .Some(err) { return complete(mut r, t, .Failed(err.clone())) }
+    if r.memory is .Some(mem) {
+        let m = mem.clone()
+        let result = memory_call(mut m, call)
+        r.memory = .Some(move m)
+        return complete(mut r, t, result)
+    }
+    r.job = Storage.start(call.op, std.bytes.of_str(call.key), std.bytes.of_str(call.data))
+    if r.job == 0 { return complete(mut r, t, .Failed(.Io)) }
+    .None
 }
 impl ui.App<Msg> for Runtime {
     fn draw(r: Runtime, mut v: ui.View<Msg>) {
@@ -112,6 +121,7 @@ impl ui.App<Msg> for Runtime {
         if can_back(r.state) { v.key(.Escape, ui.Mods {}, .Host(.Back)) }
     }
     fn on(mut r: Runtime, msg: Msg, mut cmds: ui.Cmds<Msg>) {
+        if msg is .Host(.ServiceTick) { return }
         if msg is .Host(.Window(w, focused)) {
             r.env.size = if w < 600.0 { .Compact } else { .Regular }
             if r.active == focused { return }

@@ -18,6 +18,14 @@ typedef struct {
 } DeviceJob;
 
 extern int32_t note_write(const uint8_t *, uint64_t);
+static int device_files(DeviceJob *);
+static int device_platform(DeviceJob *);
+
+static int device_key(const char *key) {
+    size_t n = strlen(key);
+    return n && n <= 96 && key[n - 1] != '.' &&
+           strspn(key, "abcdefghijklmnopqrstuvwxyz0123456789_.-") == n;
+}
 
 void device_close(uint64_t handle) {
     DeviceJob *j = (DeviceJob *)(uintptr_t)handle;
@@ -26,7 +34,14 @@ void device_close(uint64_t handle) {
 
 static int run_device(DeviceJob *j) {
     if (j->op == 1) return note_write(j->data, j->n) ? 1 : -1;
-    return -2;
+    if (j->op >= 2 && j->op <= 8) {
+        if (j->op != 5 && !device_key(j->key)) return -1;
+        return device_files(j);
+    }
+    if (j->op == 9 || j->op == 10 || j->op == 13) {
+        if (strncmp(j->key, "https://", 8) || !j->key[8]) return -7;
+    }
+    return device_platform(j);
 }
 
 #ifdef _WIN32

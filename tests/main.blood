@@ -1,5 +1,45 @@
 namespace notes
 
+fn exercise(mut r: Runtime, action: DeviceAction) -> Outcome needs { Storage } {
+    let ticket = Ticket { session: r.session, id: r.high + 1 }
+    r.out.push(.Device(ticket, action.clone()))
+    if service_step(mut r) is .Some(.Host(.Result(t, result))) && t == ticket { return result.clone() }
+    .Failed(.Io)
+}
+
+fn test_devices(mut r: Runtime) needs { Storage } {
+    r.memory = .Some(Memory { responses: [.Response(201, "created")] })
+    assert exercise(mut r, .WriteFile("../bad", "x")) is .Failed(.InvalidKey)
+    assert exercise(mut r, .WriteFile("b", "second")) is .Saved
+    assert exercise(mut r, .WriteFile("a", "first")) is .Saved
+    assert exercise(mut r, .ListFiles) is .Files(names) && names.len() == 2 && names[0] == "a"
+    assert exercise(mut r, .SetSetting("a", "dark")) is .Saved
+    assert exercise(mut r, .ReadFile("a")) is .Text(v) && v == "first"
+    assert exercise(mut r, .DeleteFile("a")) is .Saved
+    assert exercise(mut r, .ReadFile("a")) is .Failed(.NotFound)
+    assert exercise(mut r, .GetSetting("a")) is .Text(v) && v == "dark"
+    assert exercise(mut r, .DeleteSetting("a")) is .Saved
+    assert exercise(mut r, .GetSetting("a")) is .Failed(.NotFound)
+    assert exercise(mut r, .WriteClipboard("hi\n🌏")) is .Saved
+    assert exercise(mut r, .ReadClipboard) is .Text(v) && v == "hi\n🌏"
+    assert exercise(mut r, .Get("http://example.org")) is .Failed(.InvalidUrl)
+    assert exercise(mut r, .Post("https://example.org", "body")) is .Response(status, text) && status == 201 && text == "created"
+    assert exercise(mut r, .Get("https://example.org")) is .Failed(.Network)
+    assert exercise(mut r, .OpenLink("file:///tmp")) is .Failed(.InvalidUrl)
+    assert exercise(mut r, .OpenLink("https://example.org")) is .Saved
+    assert r.memory is .Some(m) && m.links.len() == 1 && m.requests.len() == 2
+    let a = Ticket { session: r.session, id: r.high + 1 }
+    let b = Ticket { session: r.session, id: r.high + 2 }
+    r.out = [.Write { ticket: a, text: "first" }, .Write { ticket: b, text: "second" }, .Cancel(b)]
+    assert service_step(mut r) is .Some(.Host(.Result(_, .Saved)))
+    assert service_step(mut r) is .Some(.Host(.Result(_, .Failed(.Cancelled))))
+    assert service_step(mut r) is .None
+    assert r.memory is .Some(m) && m.document == "first"
+    assert decode_reply(20000004, std.bytes.of_str("ok")) is .Response(status, text) && status == 200 && text == "ok"
+    assert decode_reply(3, [255u8]) is .Failed(.InvalidText)
+    r.memory = .None
+}
+
 pub fn main() -> u8 {
     let r = start(Launch { session: 17, text: "red\nblue" }, Env { platform: .Headless }, [])
     let data = draft_bytes(r.state)
@@ -29,6 +69,7 @@ pub fn main() -> u8 {
         assert service_step(mut r) is .Some(.Host(.Result(_, .Failed(.Cancelled))))
         assert service_step(mut r) is .None
         assert pending_count(r) == 0
+        test_devices(mut r)
         let rt = ui.app.Runner.open_headless<ui.app.Main, Msg>()
         defer rt.close()
         assert rt.next(mut r, shell, desktop_draw, update)
