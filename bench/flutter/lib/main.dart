@@ -7,7 +7,10 @@ import 'package:path_provider/path_provider.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   try {
-    final dir = await getApplicationSupportDirectory();
+    final portable = Platform.environment['NOTES_PORTABLE_DIR'];
+    final dir = portable == null
+        ? await getApplicationSupportDirectory()
+        : Directory(portable);
     final file = File('${dir.path}/notes.json');
     final notes = await file.exists()
         ? List<String>.from(jsonDecode(await file.readAsString()))
