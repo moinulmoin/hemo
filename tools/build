@@ -43,6 +43,7 @@ prefix="$dest/pkg/ui/linux/third_party/text-input-unstable-v3"
 xml=/usr/share/wayland-protocols/unstable/text-input/text-input-unstable-v3.xml
 wayland-scanner client-header "$xml" "$prefix-client-protocol.h"
 wayland-scanner private-code "$xml" "$prefix-protocol.c"
+if [[ -x $root/hosts/linux/clang-19 ]]; then export BLOOD_CC="$root/hosts/linux/clang-19"; fi
 if [[ -f hosts/linux/prepare.sh ]]; then bash hosts/linux/prepare.sh "$dest"; fi
 cd "$app"
 blood pkg lock
