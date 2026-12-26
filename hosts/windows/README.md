@@ -28,7 +28,8 @@ empty folder on a disposable Windows account. Run in PowerShell:
 It refuses an existing installation, tests the installed program and removes
 it in `finally`. Alternatively, copy only `Notes.exe` and `check.ps1`, and run
 `.\check.ps1` without `-Install`. The script writes a note and captures PNGs
-in that folder. It targets the app HWND, not the keyboard of the foreground
+in that folder. It checks `file-note-1` and `file-note-index` rather than
+the legacy import file `note.txt`. It targets the app HWND, not the keyboard of the foreground
 user. It checks multiline input, insertion, click save, process kill/reload,
 UI Automation Invoke, theme, selection replacement and resize.
 
@@ -49,7 +50,9 @@ CRLF; the runtime's separate 65536-byte durable document cap still applies.
 Known limits: unsigned x64 only; no Windows-native build or live-restart path.
 Tested on an existing Windows 11 system, not a pristine VM or Windows 10.
 Only a US keyboard was available. Non-English IME, Narrator and transitions
-between monitors with different DPI are unverified. UIA supports invoking
+between monitors with different DPI are unverified. The device probe's
+clipboard read/write returned access denied while Windows was locked;
+the unlocked case needs retesting. UIA supports invoking
 buttons; upstream semantic ValuePattern is read-only. Use native editing to
 change text. The app follows Windows app theme; the system scrollbar may
 remain light. The composition host workaround is pinned in

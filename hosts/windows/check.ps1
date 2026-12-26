@@ -51,9 +51,9 @@ function Named($name) {
     $root.FindFirst([Windows.Automation.TreeScope]::Descendants,$cond)
 }
 function ReadNote {
-    [IO.File]::ReadAllText("$PSScriptRoot\note.txt").Replace("`n","`r`n")
+    [IO.File]::ReadAllText("$PSScriptRoot\file-note-1").Replace("`n","`r`n")
 }
-if (Test-Path note.txt) { throw 'Run in a fresh directory' }
+if ((Test-Path note.txt) -or (Test-Path 'file-note-*')) { throw 'Run in a fresh directory' }
 $exe="$PSScriptRoot\Notes.exe"
 $folder="$env:LOCALAPPDATA\Programs\app.notes"
 $key="HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\app.notes"
@@ -103,9 +103,10 @@ foreach ($pass in 1,2) {
             $pt=($p.Y -shl 16) + $p.X
             [void][Native]::SendMessage($hw,513,1,$pt)
             [void][Native]::SendMessage($hw,514,0,$pt)
-            Await { Test-Path note.txt }
+            Await { Test-Path file-note-1 }
             if ((ReadNote) -cne $expected) { throw 'disk mismatch' }
             Await { $null -ne (Named 'Saved') }
+            if (!(Test-Path file-note-index) -or (Test-Path note.txt)) { throw 'unexpected storage layout' }
             Shot 'saved'
             $proc.Kill()
             $proc.WaitForExit()
@@ -130,6 +131,7 @@ foreach ($pass in 1,2) {
             $oldName=$theme.Current.Name
             $theme.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
             Await { $null -eq (Named $oldName) }
+            Start-Sleep -Milliseconds 350
             Shot 'theme'
             [void][Native]::SendMessage($ed,177,0,7)
             TypeText 'Select'
@@ -138,7 +140,12 @@ foreach ($pass in 1,2) {
             $old=$child.Current.BoundingRectangle.Width
             $r=$root.Current.BoundingRectangle
             [void][Native]::MoveWindow($hw,$r.X,$r.Y,540,400,$true)
-            Await { $child.Current.BoundingRectangle.Width -ne $old }
+            Await {
+                $bounds=$child.Current.BoundingRectangle
+                $bounds.Width -ne $old -and $bounds.Width -gt 380 -and $bounds.Width -lt 540 -and
+                    $bounds.Left -lt $r.Left+100
+            }
+            Start-Sleep -Milliseconds 350
             if ([Native]::Read($ed) -cne $updated) { throw 'resize lost edit' }
             Shot 'compact'
         }
