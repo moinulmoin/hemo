@@ -1,7 +1,9 @@
 #!/bin/sh
+prefix=${WGPU_PREFIX:-/usr/local}
 for arg in "$@"; do
     case "$arg" in
-        -c|-E|-S|--version|-dumpmachine|-v) exec clang-19 "$@" ;;
+        -c|-E|-S) exec clang-19 "-I$prefix/include" "$@" ;;
+        --version|-dumpmachine|-v) exec clang-19 "$@" ;;
     esac
 done
-exec clang-19 "$@" -Wl,-z,nopack-relative-relocs
+exec clang-19 "-L$prefix/lib" "$@" -Wl,-z,nopack-relative-relocs
