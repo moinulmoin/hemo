@@ -1,0 +1,24 @@
+namespace hello
+
+@derive(std.Json)
+struct State { version: u64 = 1, count: u64 = 0 }
+enum Msg { Increment, Host(Event) }
+
+fn init(_launch: Launch) -> State { State {} }
+fn can_back(_s: State) -> bool { false }
+fn draw(s: State, _env: Env, mut v: ui.View<Msg>) {
+    v.col("root", ui.Box { gap: 12.0 }) { mut v =>
+        v.text("value", "Count: ${s.count}", ui.StyleId.none())
+        v.button("increment", "Increment", .Increment)
+    }
+}
+fn on(mut s: State, msg: Msg, mut _cmds: ui.Cmds<Msg>, mut _out: Vec<Request>) {
+    if msg is .Increment { s.count += 1 }
+}
+fn save(s: State) -> Vec<u8> { std.bytes.of_str(std.json.encode(s)) }
+fn load(bytes: [u8]) -> Option<State> {
+    let t = try { std.text.from_utf8_slice(bytes)? } catch { std.Malformed => return .None }
+    let s = (try std.json.decode<State>(t)).ok()?
+    if s.version != 1 { return .None }
+    .Some(s.clone())
+}

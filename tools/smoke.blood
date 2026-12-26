@@ -1,0 +1,9 @@
+namespace notes
+
+pub fn main() -> u8 {
+    let s = init(Launch { session: 1 })
+    let data = save(s)
+    if data.len() > 65536 { return 1u8 }
+    if data.len() > 0 && load(data) is .None { return 1u8 }
+    0u8
+}
