@@ -39,13 +39,6 @@ if [[ $target == windows ]]; then
     exec bash "$app/package.sh" "$mode" "$APP_NAMESPACE" "$APP_NAME" "$APP_ID" "$APP_ICON"
 fi
 patch -d "$dest" -p1 < patches/linux-host.patch
-if [[ $WGPU_PREFIX != /usr/local ]]; then
-    python3 - "$dest/pkg/ui/package.blood" <<'PY'
-import json, os, pathlib, sys
-path = pathlib.Path(sys.argv[1])
-path.write_text(path.read_text().replace("/usr/local", json.dumps(os.environ["WGPU_PREFIX"])[1:-1]))
-PY
-fi
 prefix="$dest/pkg/ui/linux/third_party/text-input-unstable-v3"
 xml=/usr/share/wayland-protocols/unstable/text-input/text-input-unstable-v3.xml
 wayland-scanner client-header "$xml" "$prefix-client-protocol.h"

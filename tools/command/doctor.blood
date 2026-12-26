@@ -4,6 +4,25 @@ fn installed(path: str) -> bool needs { std.sys.Fs } {
     (try std.sys.Fs.exists(path)).ok() ?? false
 }
 
+fn works(args: Vec<str>) -> bool needs { std.sys.Process } {
+    let cmd = std.sys.argv_command(args)
+    cmd.stdout = .Null
+    cmd.stderr = .Null
+    let result: Option<std.sys.Output> = try std.sys.Process.run(cmd)
+    result is .Some(_)
+}
+
+fn package_name(dep: str) -> str {
+    if dep == "ld.lld-19" || dep == "lld-link-19" { return "lld-19" }
+    if dep == "llvm-rc" { return "llvm-19" }
+    if dep == "wayland-scanner" { return "libwayland-bin" }
+    if dep == "makensis" { return "nsis" }
+    if dep == "convert" || dep == "import" { return "imagemagick" }
+    if dep == "mksquashfs" { return "squashfs-tools" }
+    if dep == "javac" || dep == "keytool" { return "openjdk-21-jdk" }
+    dep.clone()
+}
+
 fn doctor(o: Options) -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Fs } {
     let host = std.sys.Env.var("APP_SYSTEM") ?? ""
     let t = o.target.clone()
@@ -16,29 +35,66 @@ fn doctor(o: Options) -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Process,
         deps.push("patchelf")
         deps.push("pkg-config")
         if o.package_app { deps.push("mksquashfs") }
-        if !installed("/usr/local/lib/libwgpu_native.so") {
-            missing.push("run hosts/linux/install-wgpu.sh")
+        let wgpu = std.sys.Env.var("WGPU_PREFIX") ?? "/usr/local"
+        let root = std.sys.Env.var("APP_ROOT") ?? "."
+        if !installed("$wgpu/lib/libwgpu_native.so") || !installed("$wgpu/include/webgpu/wgpu.h") {
+            missing.push("bash \"$root/install\"")
         }
-        let libs: Vec<str> = ["libcurl", "ibus-1.0", "atk-bridge-2.0", "wayland-client", "xkbcommon-x11", "harfbuzz"]
-        for lib in libs {
-            let cmd = std.sys.argv_command(["pkg-config", "--exists", lib.clone()])
-            let result: Option<std.sys.Output> = try std.sys.Process.run(cmd)
-            if result is .None {
-                missing.push("install the development package for $lib (see README.md)")
+        if !installed("/usr/share/wayland-protocols/unstable/text-input/text-input-unstable-v3.xml") {
+            missing.push("sudo apt-get install wayland-protocols")
+        }
+        let libs: Vec<(str, str)> = [
+            ("libcurl", "libcurl4-openssl-dev"), ("ibus-1.0", "libibus-1.0-dev"),
+            ("atk-bridge-2.0", "libatk-bridge2.0-dev"), ("wayland-client", "libwayland-dev"),
+            ("xkbcommon-x11", "libxkbcommon-x11-dev"), ("harfbuzz", "libharfbuzz-dev"),
+            ("fontconfig", "libfontconfig-dev"), ("freetype2", "libfreetype-dev"),
+            ("xcb", "libxcb1-dev"), ("xcb-xkb", "libxcb-xkb-dev")
+        ]
+        for (lib, pkg) in libs {
+            if !works(["pkg-config", "--exists", lib.clone()]) {
+                missing.push("sudo apt-get install $pkg")
+            }
+        }
+        if t == "linux" && o.verb == "doctor" {
+            deps.push("xdotool")
+            deps.push("import")
+            if !works(["python3", "-c", "import pyatspi"]) {
+                missing.push("sudo apt-get install python3-pyatspi at-spi2-core")
             }
         }
     } else if host == "Darwin" && (t == "ios" || t == "macos" || t == "headless") {
-        deps.push("xcodebuild")
-        deps.push("xcrun")
-    } else if t == "windows" && host == "Linux" {
-        deps.push("clang-19")
-        deps.push("lld-link-19")
-        deps.push("llvm-rc")
-        deps.push("makensis")
-        deps.push("convert")
+        if !works(["xcrun", "--sdk", "macosx", "--find", "clang"]) { missing.push("xcode-select --install") }
+        if t == "ios" {
+            if !works(["xcrun", "--sdk", "iphonesimulator", "--show-sdk-path"]) {
+                missing.push("open 'macappstore://itunes.apple.com/app/id497799835'; sudo xcode-select -s /Applications/Xcode.app/Contents/Developer")
+            }
+            if o.verb == "dev" && !works(["xcrun", "simctl", "getenv", std.sys.Env.var("APP_SIMULATOR") ?? "booted", "HOME"]) {
+                missing.push("xcodebuild -downloadPlatform iOS && open -a Simulator")
+            }
+        }
+    } else if t == "windows" && (host == "Linux" || host == "Darwin") {
+        if host == "Darwin" {
+            if std.sys.which("brew", .AllowScripts) is .None {
+                missing.push("open https://brew.sh")
+            }
+            if !works(["brew", "list", "--versions", "llvm", "lld", "makensis", "imagemagick"]) ||
+                std.sys.which("magick", .AllowScripts) is .None || std.sys.which("makensis", .AllowScripts) is .None {
+                missing.push("brew install xwin llvm lld makensis imagemagick")
+            }
+        } else {
+            deps.push("clang-19")
+            deps.push("lld-link-19")
+            deps.push("llvm-rc")
+            deps.push("makensis")
+            deps.push("convert")
+        }
         let splat = std.sys.Env.var("XWIN") ?? ""
         if !std.path.is_abs(splat) || !installed("$splat/sdk/include/um") {
-            missing.push("set XWIN to the absolute xwin splat path")
+            if std.sys.which("xwin", .AllowScripts) is .None {
+                missing.push(if host == "Darwin" { "brew install xwin" } else { "cargo install xwin --version 0.10.0" })
+            }
+            let flags = if host == "Darwin" { "--disable-symlinks " } else { "" }
+            missing.push("export XWIN=~/.xwin/splat && xwin --arch x86_64 splat ${flags}--output ~/.xwin/splat")
         }
     } else if t == "android" && (host == "Linux" || host == "Darwin") {
         deps.push("javac")
@@ -47,17 +103,28 @@ fn doctor(o: Options) -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Process,
         let home = std.sys.Env.var("HOME") ?? ""
         let sdk = std.sys.Env.var_non_empty("ANDROID_HOME") ?? (std.sys.Env.var_non_empty("ANDROID_SDK_ROOT") ?? "$home/android-sdk")
         let ndk = std.sys.Env.var_non_empty("ANDROID_NDK_HOME") ?? "$sdk/ndk/29.0.14206865"
-        if !installed("$sdk/platforms/android-35/android.jar") { missing.push("install Android SDK platform 35 in $sdk") }
-        if !installed("$sdk/build-tools/35.0.0/d8") { missing.push("install Android build-tools 35.0.0 in $sdk") }
-        if !installed("$ndk/source.properties") { missing.push("install Android NDK 29.0.14206865") }
+        let manager = std.sys.which("sdkmanager", .AllowScripts) ?? "$sdk/cmdline-tools/latest/bin/sdkmanager"
+        let exe = if installed(manager) { manager.clone() } else { "sdkmanager" }
+        let sdk_cmd = "\"$exe\" --sdk_root=\"$sdk\""
+        let sdk_missing = !installed("$sdk/platforms/android-35/android.jar") || !installed("$sdk/build-tools/35.0.0/d8") || !installed("$ndk/source.properties")
+        let adb_missing = (o.verb == "dev" || o.verb == "doctor") && !installed("$sdk/platform-tools/adb") && std.sys.which("adb", .AllowScripts) is .None
+        if (sdk_missing || adb_missing) && !installed(manager) {
+            missing.push(if host == "Darwin" { "brew install --cask android-commandlinetools" } else { "sudo apt-get install sdkmanager" })
+        }
+        if sdk_missing { missing.push("$sdk_cmd 'platforms;android-35' 'build-tools;35.0.0' 'ndk;29.0.14206865'") }
+        if adb_missing { missing.push("$sdk_cmd platform-tools") }
     } else {
         return report(o, 4, "Unsupported", "No $t build on $host", "Use a supported build host listed in docs packaging")
     }
     for dep in deps {
-        if std.sys.which(dep, .AllowScripts) is .None { missing.push("install $dep") }
+        if std.sys.which(dep, .AllowScripts) is .None {
+            if host == "Linux" { missing.push("sudo apt-get install ${package_name(dep)}") }
+            else if dep == "javac" || dep == "keytool" { missing.push("brew install --cask temurin@21") }
+            else { missing.push("brew install $dep") }
+        }
     }
     if missing.len() > 0 {
-        return report(o, 3, "Toolchain", "Missing prerequisites for $t", std.text.join(missing, "; "))
+        return report(o, 3, "Toolchain", "Missing prerequisites for $t", std.text.join(missing, "\n"))
     }
     if o.verb == "doctor" { return report(o, 0, "", "Blood 0.0.24 · $host → $t", "") }
     0u8

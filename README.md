@@ -6,42 +6,79 @@ rewrite your app, embed a browser, or fork the renderer. Start with the counter
 or [Notes](examples/notes/app.blood). [Architecture](ARCHITECTURE.md) describes
 the generator and host contract. Platform coverage is **not** uniform.
 
+## Start on an Apple Silicon Mac
+
+Use Xcode with the macOS SDK and Python 3.10 or newer. On a fresh Mac run
+`xcode-select --install` for the command-line tools. Install full Xcode from
+the App Store for iOS. The checkout is the SDK: keep it where you install it.
+No public download URL is required. From the checkout:
+
+```sh
+bash install
+export PATH="$HOME/.local/bin:$PATH"
+app=$(<tools/name)
+"$app" doctor --json
+"$app" new ../counter
+cd ../counter
+"$app" check
+"$app" test
+"$app" build --target headless --dev
+"$app" ui see --on headless --json
+"$app" dev --target macos
+```
+
+Edit `app.blood` while the app is running. Stop the watcher with Ctrl+C.
+For a phone simulator, install an iOS runtime in Xcode and boot a simulator:
+
+```sh
+open -a Simulator
+"$app" doctor --target ios
+"$app" dev --target ios
+```
+
+If several simulators are running, set `APP_SIMULATOR` to a booted UDID.
+For Android on either build host use JDK 21, Android SDK command-line tools
+and an unlocked arm64-capable Vulkan emulator or device. Use `ANDROID_HOME`
+to select your SDK, and `ANDROID_SERIAL` to select among connected devices.
+
+```sh
+"$app" doctor --target android
+"$app" dev --target android
+```
+
 ## Start on Linux x86-64
 
-Install the official Blood **0.0.24** release in `~/.blood/bin`, including its
-adjacent `std-store`. The CLI requires Bash, Python 3.10+ and the compiler.
-Ubuntu 24.04 build and test dependencies:
+Use Ubuntu 24.04, Bash, Python 3.10+, curl and tar. Install the native build
+and end-to-end test dependencies separately if your machine lacks them:
 
 ```sh
 sudo apt-get install clang-19 lld-19 patchelf squashfs-tools pkg-config libcurl4-openssl-dev libwayland-dev wayland-protocols libxcb1-dev 'libxcb-*-dev' libxkbcommon-dev libxkbcommon-x11-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev mesa-vulkan-drivers xvfb xauth openbox dbus-x11 ibus ibus-hangul libibus-1.0-dev libatk-bridge2.0-dev python3-pyatspi at-spi2-core xdotool xclip fonts-noto-cjk imagemagick unzip zip patch curl
-curl -fL https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-linux-x86_64-release.zip -o /tmp/wgpu.zip
-echo '95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a  /tmp/wgpu.zip' | sha256sum -c -
-sudo unzip -o /tmp/wgpu.zip 'include/*' 'lib/*.so' -d /usr/local
-sudo ldconfig
+bash install
+export PATH="$HOME/.local/bin:$PATH"
+app=$(<tools/name)
+"$app" doctor --json
+"$app" new ../journal --template notes
+cd ../journal
+"$app" check
+"$app" dev --target linux
 ```
 
-Alternatively, `hosts/linux/install-wgpu.sh` builds the smaller Vulkan-only
-library with Cargo. The first framework build downloads and verifies the pinned
-Blood sources. Subsequent builds reuse the archive. From the framework checkout:
+## What the installer changes
 
-```sh
-export PATH="$PWD/tools:$PATH"
-cli doctor --json
-cli new ../counter --template blank
-cd ../counter
-cli check --json
-cli build --target headless --dev
-cli ui see --on headless --json
-cli dev --target linux
-```
+`bash install` needs no sudo. It verifies a pinned Blood **0.0.24** archive,
+installs it in `~/.local/share/<slug>`, and symlinks the product command into
+`~/.local/bin`. If necessary it adds that directory to Bash or Zsh startup
+files once. Use the export above for the current shell. It leaves existing
+Blood installations alone. On Linux it also installs the pinned wgpu-native
+library locally if absent. For a smaller release build see the
+[Linux guide](hosts/linux/README.md). Toolchain URLs and hashes live in
+`tools/downloads`; the product slug lives in `tools/name`. Run the installer
+again after moving the checkout. The first build downloads and verifies Blood
+sources; subsequent builds reuse that archive.
 
-`tools/cli` bootstraps the Blood command in `tools/command`. To use the product
-slug shown in generated guidance after first run, add the generated launcher
-to PATH from the checkout: `export PATH="$PWD/.$(<tools/name)/bin:$PATH"`.
-The slug lives in `tools/name`. Programs and agents can always call the
-absolute `tools/cli` path instead. The default app
-is the current directory if it contains `app.json`, otherwise the bundled Notes.
-Pass `--app DIR` to select one explicitly. Relative paths use the caller's cwd.
+The default app is the current directory if it contains `app.json`, otherwise
+the bundled Notes. Pass `--app DIR` to override it. Relative paths use the
+caller's cwd. The absolute path to `tools/cli` also works without a PATH entry.
 
 ## Commands
 
@@ -50,9 +87,9 @@ Pass `--app DIR` to select one explicitly. Relative paths use the caller's cwd.
 | `new DIR [--template blank\|notes]` | Create a new directory, source, descriptor, `AGENTS.md` and `.agents/skills/blood-app/SKILL.md`. Never overwrite. |
 | `doctor [--target TARGET]` | Check compiler, host and core prerequisites. It does not attest signing, graphics or a connected device. |
 | `build [--target TARGET] [--dev]` | Default is release for the current host. `--package` also produces the Linux AppImage. Returns the artifact path. |
-| `dev` | Watch app files on Linux. Recompile while the old process runs. On success, transfer the private draft, wait for the replacement's first frame, then close the old app. `--target headless` uses the same loop. |
+| `dev` | Watch on Mac or Linux. Recompile while the old process runs. On success, snapshot the draft and restart. Android and iOS simulator adapters reinstall before restoring. `--target headless` uses the same loop. |
 | `test` | Build and run headless assertions. Projects can add `test.blood` with `pub fn main() -> u8` in the app namespace. Otherwise checks draft round-trip or opt-out. The bundled Notes runs runtime tests. |
-| `check` | As above plus Blood lint and a basic layout check for empty literal keys and negative fixed sizes. Quiet on success. Both require the Linux headless build dependencies. |
+| `check` | As above plus Blood lint and a basic layout check for empty literal keys and negative fixed sizes. Quiet on success. Both use the host's headless build. |
 | `docs QUERY` | Search local guides and code declarations without network access. Try `docs state`, `docs api`, `docs testing`. |
 | `ui see\|tap\|type\|activate\|wait\|back\|shot` | Run a dev action, or pass a [JSON trace](tests/notes.json) or `-` for stdin. Each invocation starts a fresh host. |
 | `record TRACE --out FILE` | Capture expectations for scripted actions, not arbitrary human input. |
@@ -73,8 +110,10 @@ also carry protocol-specific codes. Never check signing material into a project.
   `libwgpu_native.so` beside the Linux executable. X11 automation requires
   an isolated desktop, AT-SPI and system Python with `pyatspi`. Neither
   Wayland input automation nor headless screenshots are equivalent.
-- Windows cross-build: LLVM 19, NSIS, ImageMagick and `XWIN` pointing to
-  an absolute x64 xwin SDK/CRT splat. No Windows-native build or signing path.
+- Windows cross-build: LLVM 19 on Linux, or `brew install xwin llvm lld makensis imagemagick`
+  on Mac. Set `XWIN` to an absolute x64 SDK/CRT splat. Review the Microsoft
+  terms in xwin before downloading. See [Windows](hosts/windows/README.md).
+  No Windows-native build or signing path.
 - macOS and iOS require Apple Silicon with Xcode. Release builds create a
   disk image or archive. An archive is not a signed device IPA. Physical
   iPhone control and notarization are outside this preview.
