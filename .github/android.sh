@@ -20,6 +20,7 @@ for _ in {1..180}; do
         adb shell wm dismiss-keyguard
         hosts/android/check
         tools/cli replay "$RUNNER_TEMP/notes.json" --on android --json
+        hosts/android/check-watch
         exit 0
     fi
     sleep 2
