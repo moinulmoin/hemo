@@ -10,7 +10,6 @@ struct Env {
     reduced_motion: bool = false
 }
 struct Launch { session: u64, text: str = "", read_error: bool = false }
-fn editor_id() -> ui.Id { ui.key("root").child("text") }
 fn replace_editor(mut e: Editor, text: str, selection: ui.FieldSelection) {
     let revision = editor_revision(e) + 1
     e = editor(text, selection.anchor, selection.caret)
@@ -28,6 +27,7 @@ enum Event {
     Resumed
     Window(f32, bool)
     Edit(Edit)
+    Field(u64, Edit)
 }
 struct Runtime {
     state: State
@@ -36,12 +36,13 @@ struct Runtime {
     active: bool = false
     high: u64 = 0
     pending: Option<Ticket> = .None
+    job: u64 = 0
     out: Vec<Request> = []
 }
 fn start(launch: Launch, env: Env, snapshot: [u8]) -> Runtime {
     let s = init(launch)
     if !launch.read_error && snapshot.len > 0 && snapshot.len <= 65536 {
-        if load(snapshot) is .Some(draft) { s = draft.clone(); s.session = launch.session }
+        if load(snapshot) is .Some(draft) { s = draft.clone(); bind_session(mut s, launch.session) }
     }
     Runtime { state: move s, session: launch.session, env: env.clone() }
 }
@@ -61,26 +62,47 @@ fn complete(mut r: Runtime, t: Ticket, result: Outcome) -> Option<Msg> {
     r.pending = .None
     .Some(.Host(.Result(t, result.clone())))
 }
-fn next_batch(mut r: Runtime) -> Vec<Request> {
-    std.mem.replace(mut r.out, [])
+fn pending_count(r: Runtime) -> u64 {
+    r.out.len() + (if r.pending is .Some(_) { 1u64 } else { 0u64 })
 }
 fn cancelled(batch: Vec<Request>, t: Ticket) -> bool {
     for q in batch { if q is .Cancel(x) && x == t { return true } }
     false
 }
-fn dispatch_request(mut r: Runtime, batch: Vec<Request>, req: Request) -> Option<Msg> needs { Storage } {
+fn service_close(mut r: Runtime) needs { Storage } {
+    if r.job != 0 { Storage.close(r.job); r.job = 0 }
+    r.pending = .None
+    r.out = []
+}
+fn service_step(mut r: Runtime) -> Option<Msg> needs { Storage } {
+    if r.pending is .Some(p) {
+        let t = p
+        let buf: Vec<u8> = []
+        buf.resize_u8(65536, 0u8)
+        let code = Storage.poll(r.job, mut buf)
+        if code == 0 { return .None }
+        Storage.close(r.job)
+        r.job = 0
+        let result: Outcome = if cancelled(r.out, t) { .Failed(.Cancelled) }
+            else if code == 1 { .Saved } else { .Failed(.Io) }
+        return complete(mut r, t, result)
+    }
+    let req = try { r.out.remove(0u64)? } catch { std.NotFound {} => return .None }
     let t = match req {
-        .Cancel(x) => return complete(mut r, x, .Failed(.Cancelled))
+        .Cancel(_) => return .None
         .Unsupported(x) => x
         .Write { ticket, .. } => ticket
     }
     if t.session != r.session { return .None }
     if !admit(mut r, t) { return .Some(.Host(.Result(t, .Failed(.InvalidId)))) }
-    let result: Outcome = if cancelled(batch, t) { .Failed(.Cancelled) }
+    let result: Outcome = if cancelled(r.out, t) { .Failed(.Cancelled) }
         else if req is .Write { text, .. } {
             if text.len > 65536 { .Failed(.TooLarge) }
-            else if Storage.write(std.bytes.of_str(text)) == 1 { .Saved }
-            else { .Failed(.Io) }
+            else {
+                r.job = Storage.start(1, [], std.bytes.of_str(text))
+                if r.job != 0 { return .None }
+                .Failed(.Io)
+            }
         } else { .Failed(.Unsupported) }
     complete(mut r, t, result)
 }
@@ -105,7 +127,9 @@ impl ui.App<Msg> for Runtime {
 extern service Storage {
     fn session() -> u64 = "app_session";
     fn read(mut out: [u8]) -> u64 = "note_read";
-    fn write(data: [u8]) -> i32 = "note_write";
+    fn start(op: i32, key: [u8], data: [u8]) -> u64 = "device_start";
+    fn poll(job: u64, mut out: [u8]) -> i32 = "device_poll";
+    fn close(job: u64) = "device_close";
 }
 fn launch_data() -> Launch needs { Storage } {
     let buf: Vec<u8> = []

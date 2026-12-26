@@ -57,3 +57,5 @@ int32_t note_write(const uint8_t *data, uint64_t n) {
     close(d);
     return ok;
 }
+
+#include "device.h"

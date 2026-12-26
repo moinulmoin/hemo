@@ -25,9 +25,10 @@ pub fn main() -> u8 {
     assert !admit(mut r, first)
     assert !admit(mut r, Ticket { session: 16, id: 3 })
     provide { ui.WindowHost, Storage } {
-        let batch: Vec<Request> = [.Write { ticket: second, text: "never" }, .Cancel(second)]
-        assert dispatch_request(mut r, batch, batch[0]) is .Some(.Host(.Result(_, .Failed(.Cancelled))))
-        assert dispatch_request(mut r, batch, batch[1]) is .None
+        r.out = [.Write { ticket: second, text: "never" }, .Cancel(second)]
+        assert service_step(mut r) is .Some(.Host(.Result(_, .Failed(.Cancelled))))
+        assert service_step(mut r) is .None
+        assert pending_count(r) == 0
         let rt = ui.app.Runner.open_headless<ui.app.Main, Msg>()
         defer rt.close()
         assert rt.next(mut r, shell, desktop_draw, update)
