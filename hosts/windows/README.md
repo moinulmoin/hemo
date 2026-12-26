@@ -1,5 +1,26 @@
 # Windows x64
 
+## Build on Windows
+
+From the repository root on Windows x64, using Python 3.10+, Git for Windows,
+Visual Studio 2022 with C++ desktop tools and the Windows SDK, LLVM and
+ImageMagick 7:
+
+```powershell
+python -X utf8 hosts/windows/native.py release
+```
+
+This is the Windows Server 2025 CI path. It uses the installed x64 development
+environment and downloads checksum-pinned Windows Blood and package sources.
+It does not use xwin. The portable executable is in the generated
+`windows/release/notes` directory under the hidden build root.
+Use `--app DIR` for another app. Use `dev` instead of `release` for agent
+control, or add `--installer` with NSIS 3 installed to package a release.
+The hosted Windows check verifies the portable release's x64 GUI headers;
+it does not run a desktop or test the installer.
+
+## Cross-build
+
 Cross-build with Blood 0.0.24 and an xwin 0.10.0 x86_64 SDK/CRT splat.
 Linux requires LLVM 19 (clang, lld, llvm-rc), ImageMagick and NSIS 3.
 On Apple Silicon macOS, install the Homebrew tools and prepare the SDK
@@ -60,7 +81,7 @@ for UI Automation Invoke and PrintWindow. Only dev links `dev.c`. There is no
 network listener. The native editor accepts up to 131072 UTF-16 units including
 CRLF; the runtime's separate 65536-byte durable document cap still applies.
 
-Known limits: unsigned x64 only; no Windows-native build or live-restart path.
+Known limits: unsigned x64 only; no Windows live-restart path.
 Tested on an existing Windows 11 system, not a pristine VM or Windows 10.
 Only a US keyboard was available. Non-English IME, Narrator and transitions
 between monitors with different DPI are unverified. The device probe's
