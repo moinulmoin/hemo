@@ -1,0 +1,114 @@
+namespace command
+
+@derive(std.Json)
+struct Report { ok: bool, command: str, error: str, message: str, fix: str }
+
+struct Options {
+    verb: str = ""
+    app: str = ""
+    target: str = ""
+    template: str = "blank"
+    json: bool = false
+    dev: bool = false
+    package_app: bool = false
+    rest: Vec<str> = []
+}
+
+fn report(o: Options, code: u8, error: str, message: str, fix: str) -> u8 needs { std.sys.Stdio } {
+    let r = Report { ok: code == 0, command: o.verb.clone(), error: error.clone(), message: message.clone(), fix: fix.clone() }
+    if o.json {
+        let _ = try std.sys.Stdio.write_out("${std.json.encode(r)}\n")
+    } else if code != 0 {
+        std.sys.Stdio.eprintln("$error: $message\n$fix")
+    } else if message != "" {
+        let _ = try std.sys.Stdio.write_out("$message\n")
+    }
+    code
+}
+
+fn parse(args: Vec<str>, mut o: Options) -> bool {
+    for arg in args { if arg == "--json" { o.json = true } }
+    let i = 0u64
+    while i < args.len() {
+        let a = args[i].clone()
+        i += 1
+        if a == "--json" { continue }
+        if o.verb == "" { o.verb = a.clone(); continue }
+        if a == "--app" || a == "--target" || a == "--template" {
+            if i == args.len() || std.text.starts_with(args[i], "--") { return false }
+            if a == "--app" { o.app = args[i].clone() }
+            if a == "--target" { o.target = args[i].clone() }
+            if a == "--template" { o.template = args[i].clone() }
+            i += 1
+        } else if a == "--dev" { o.dev = true }
+        else if a == "--package" { o.package_app = true }
+        else { o.rest.push(move a) }
+    }
+    true
+}
+
+fn run(o: Options, args: Vec<str>, stream: bool) -> u8 needs { std.sys.Process, std.sys.Stdio } {
+    let cmd = std.sys.argv_command(args)
+    cmd.stdout = if stream { .Inherit } else { .Capture }
+    cmd.stderr = if stream { .Inherit } else { .Capture }
+    let .Some(out) = (try std.sys.Process.run_status(cmd)).ok() else {
+        return report(o, 3, "Toolchain", "Could not run ${args[0]}", "Install ${args[0]} and check PATH")
+    }
+    let .Code { code } = out.status else { return report(o, 1, "Interrupted", o.verb, "") }
+    if stream { return code }
+    if code != 0 {
+        let kind = if code == 3 { "Toolchain" } else if code == 4 { "Unsupported" }
+            else if code == 2 { "Usage" } else { "Failed" }
+        let fix = if code == 3 { std.text.trim(out.stderr) }
+            else if code == 4 { "Choose a supported host and target" }
+            else if o.verb == "new" { "Choose an unused directory" }
+            else { "Correct the reported failure and retry ${o.verb}" }
+        return report(o, code, kind, std.text.trim("${out.stdout}${out.stderr}"), fix)
+    }
+    report(o, 0, "", std.text.trim(out.stdout), "")
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Fs } {
+    let o = Options {}
+    let usage = "new DIR [--template blank|notes] | doctor | build [--dev] [--package] | dev | check | test | ui | record | replay | docs | mcp  [--app DIR] [--target TARGET] [--json]"
+    if !parse(std.os.args(), mut o) { return report(o, 2, "Usage", "Missing value", usage) }
+    let v = o.verb.clone()
+    if v == "help" || v == "--help" || v == "" { return report(o, 0, "", usage, "") }
+    let caller = std.sys.Env.var("APP_CALLER") ?? "."
+    if o.app == "" {
+        o.app = if (try std.sys.Fs.exists("$caller/app.json")).ok() ?? false { caller.clone() } else { "examples/notes" }
+    } else if !std.text.starts_with(o.app, "/") { o.app = "$caller/${o.app}" }
+    if o.target == "" {
+        let host = std.sys.Env.var("APP_SYSTEM") ?? ""
+        o.target = if v == "check" || v == "test" { "headless" } else if host == "Darwin" { "macos" }
+            else if host == "Linux" { "linux" } else { "windows" }
+    }
+    let args: Vec<str> = ["python3", "tools/tasks.py", v.clone(), o.app.clone(), o.target.clone()]
+    if v == "docs" || v == "ui" || v == "record" || v == "replay" || v == "mcp" {
+        if v == "docs" { args = ["python3", "docs/search.py"] }
+        for a in o.rest { args.push(a.clone()) }
+        if o.json { args.push("--json") }
+        return run(o, args, true)
+    }
+    if v == "new" {
+        if o.rest.len() != 1 || (o.template != "blank" && o.template != "notes") {
+            return report(o, 2, "Usage", "Expected a new directory and a valid template", usage)
+        }
+        args.push(o.rest[0].clone())
+        args.push(o.template.clone())
+    } else {
+        if o.rest.len() != 0 || !(v == "doctor" || v == "dev" || v == "build" || v == "check" || v == "test") {
+            return report(o, 2, "Usage", "Unknown command or argument", usage)
+        }
+        if (v == "check" || v == "test") && o.target != "headless" {
+            return report(o, 4, "Unsupported", "Tests require headless", "Use replay --on ${o.target} for native traces")
+        }
+        if v == "dev" {
+            if o.json { args.push("--json") }
+            return run(o, args, true)
+        }
+        args.push(if o.dev { "dev" } else { "release" })
+        if o.package_app { args.push("--package") }
+    }
+    run(o, args, false)
+}

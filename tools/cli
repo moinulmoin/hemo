@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+set -eu
+export APP_CALLER="$PWD"
+cd "$(dirname "$0")/.."
+export APP_ROOT="$PWD"
+export PATH="$HOME/.blood/bin:/usr/lib/llvm-19/bin:$PATH"
+export APP_SYSTEM=$(uname -s)
+slug=$(<tools/name)
+bin="$PWD/.$slug/bin/$slug"
+mkdir -p "$(dirname "$bin")"
+if ! blood --version 2>/dev/null | grep -q '^blood 0\.0\.24 '; then
+    echo '{"error":"Toolchain","fix":"Install Blood 0.0.24 in ~/.blood/bin"}'
+    exit 3
+fi
+if [[ ! -x $bin || tools/command/main.blood -nt $bin ]]; then
+    (cd tools/command && blood build command.main -o "$bin.$$") >&2
+    mv "$bin.$$" "$bin"
+fi
+exec "$bin" "$@"
