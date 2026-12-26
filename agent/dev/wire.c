@@ -5,6 +5,17 @@
 #include <string.h>
 #include <unistd.h>
 
+uint64_t agent_draft(uint8_t *out, uint64_t cap) {
+    const char *path = getenv("APP_DRAFT_FILE");
+    if (!path || path[0] != '/') return 0;
+    FILE *file = fopen(path, "rb");
+    if (!file) return 0;
+    size_t n = fread(out, 1, cap, file);
+    int valid = fgetc(file) == EOF && !ferror(file);
+    fclose(file);
+    return valid ? n : 0;
+}
+
 uint64_t agent_read(uint8_t *out, uint64_t cap, int32_t block) {
     static int authenticated;
     if (!authenticated) {
