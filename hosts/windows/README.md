@@ -84,9 +84,9 @@ CRLF; the runtime's separate 65536-byte durable document cap still applies.
 Known limits: unsigned x64 only; no Windows live-restart path.
 Tested on an existing Windows 11 system, not a pristine VM or Windows 10.
 Only a US keyboard was available. Non-English IME, Narrator and transitions
-between monitors with different DPI are unverified. The device probe's
-clipboard read/write returned access denied while Windows was locked;
-the unlocked case needs retesting. UIA supports invoking
+between monitors with different DPI are unverified. Clipboard read/write
+passed on an unlocked desktop but returned access denied while Windows
+was locked. UIA supports invoking
 buttons; upstream semantic ValuePattern is read-only. Use native editing to
 change text. The app follows Windows app theme; the system scrollbar may
 remain light. The composition host workaround is pinned in
