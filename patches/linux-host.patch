@@ -1,9 +1,9 @@
 diff --git a/pkg/ui/linux/desktop_bridge.h b/pkg/ui/linux/desktop_bridge.h
 new file mode 100644
-index 0000000..8a11599
+index 0000000..02b635e
 --- /dev/null
 +++ b/pkg/ui/linux/desktop_bridge.h
-@@ -0,0 +1,119 @@
+@@ -0,0 +1,361 @@
 +#include <ibus.h>
 +#include <atk/atk.h>
 +#include <atk-bridge.h>
@@ -64,67 +64,309 @@ index 0000000..8a11599
 +    return used;
 +}
 +
-+typedef struct { AtkObject base; uint64_t host, id; } BloodAccess;
-+typedef AtkObjectClass BloodAccessClass;
-+static BloodAccess *application, *button;
-+static AtkObject *root_access(void) { return ATK_OBJECT(application); }
-+static int children(AtkObject *o) { return o == root_access() && button != NULL; }
++typedef struct {
++    AtkObject base;
++    UiA11yNode node;
++    uint64_t host, generation, revision;
++    bool focused, managed, pending;
++    char *text;
++    int anchor, caret;
++} Access;
++typedef AtkObjectClass AccessClass;
++static AtkObject *application;
++static GPtrArray *controls;
++static GPtrArray *shown, *next_shown;
++static AtkObject *root_access(void) { return application; }
++static int children(AtkObject *o) { return o == application ? shown->len : 0; }
 +static AtkObject *child(AtkObject *o, int i) {
-+    return !i && children(o) ? ATK_OBJECT(g_object_ref(button)) : NULL;
++    return i >= 0 && i < children(o) ? g_object_ref(shown->pdata[i]) : NULL;
 +}
-+static int actions(AtkAction *o) { return (BloodAccess *)o == button; }
++static Access *lookup_access(uint64_t id) {
++    for (guint i = 0; controls && i < controls->len; i++) {
++        Access *a = controls->pdata[i];
++        if (a->node.id == id) return a;
++    }
++    return NULL;
++}
++void linux_editor_show(uint64_t id, float x, float y, float w, float h) {
++    Access *a = lookup_access(id);
++    if (!a) return;
++    a->node.x = x; a->node.y = y; a->node.w = w; a->node.h = h;
++    if (!g_ptr_array_find(next_shown, a, NULL)) g_ptr_array_add(next_shown, g_object_ref(a));
++}
++void linux_editor_present(void) {
++    if (!application) return;
++    for (guint i = shown->len; i > 0; --i) {
++        Access *a = shown->pdata[i-1];
++        if (!g_ptr_array_find(next_shown, a, NULL)) {
++            g_signal_emit_by_name(application, "children-changed::remove", i-1, a, NULL);
++            g_ptr_array_remove_index(shown, i-1);
++        }
++    }
++    for (guint i = 0; i < next_shown->len; i++) {
++        Access *a = next_shown->pdata[i];
++        if (!g_ptr_array_find(shown, a, NULL)) {
++            g_ptr_array_insert(shown, i, g_object_ref(a));
++            g_signal_emit_by_name(application, "children-changed::add", i, a, NULL);
++        }
++    }
++    g_ptr_array_set_size(next_shown, 0);
++}
++static gboolean dispatch_access(Access *a, int action) {
++    if (!a->host || a->node.flags & UI_A11Y_FLAG_DISABLED) return FALSE;
++    BORROW_SHELL(s, a->host);
++    if (!s || s->dead) return FALSE;
++    push(s, (HostEvent){.kind = UI_EV_A11Y_ACTION, .mods = action,
++        .a = (int32_t)a->node.id, .b = (int32_t)(a->node.id >> 32), .t_ns = mono_ns()});
++    return TRUE;
++}
++static int actions(AtkAction *o) {
++    int role = ((Access *)o)->node.role;
++    return role == UI_A11Y_ROLE_BUTTON || role == UI_A11Y_ROLE_RADIO_BUTTON ||
++        role == UI_A11Y_ROLE_SWITCH || role == UI_A11Y_ROLE_LIST_ITEM;
++}
 +static const char *action_name(AtkAction *o, int i) { return !i && actions(o) ? "press" : NULL; }
 +static gboolean press(AtkAction *o, int i) {
-+    if (i || !actions(o)) return FALSE;
-+    BORROW_SHELL(s, button->host);
-+    if (!s || s->dead) return FALSE;
-+    push(s, (HostEvent){.kind = UI_EV_A11Y_ACTION, .mods = UI_A11Y_ACT_PRESS,
-+        .a = (int32_t)button->id, .b = (int32_t)(button->id >> 32), .t_ns = mono_ns()});
-+    return TRUE;
++    return !i && actions(o) && dispatch_access((Access *)o, UI_A11Y_ACT_PRESS);
 +}
 +static void action_init(AtkActionIface *a) {
 +    a->get_n_actions = actions;
 +    a->get_name = action_name;
 +    a->do_action = press;
 +}
-+G_DEFINE_TYPE_WITH_CODE(BloodAccess, blood_access, ATK_TYPE_OBJECT, G_IMPLEMENT_INTERFACE(ATK_TYPE_ACTION, action_init))
-+static void blood_access_init(BloodAccess *a) {}
-+static void blood_access_class_init(BloodAccessClass *c) {
++static gboolean grab_focus(AtkComponent *o) { return dispatch_access((Access *)o, UI_A11Y_ACT_FOCUS); }
++static void extents(AtkComponent *o, int *x, int *y, int *w, int *h, AtkCoordType mode) {
++    Access *a = (Access *)o;
++    *x = a->node.x; *y = a->node.y; *w = a->node.w; *h = a->node.h;
++    if (mode != ATK_XY_SCREEN || !a->host) return;
++    BORROW_SHELL(s, a->host);
++    if (!s || s->dead || s->kind != UI_SURFACE_XCB) return;
++    xcb_window_t root = xcb_setup_roots_iterator(xcb_get_setup(s->xcb)).data->root;
++    xcb_translate_coordinates_reply_t *p = xcb_translate_coordinates_reply(s->xcb,
++        xcb_translate_coordinates(s->xcb, s->xwin, root, 0, 0), NULL);
++    if (p) { *x += p->dst_x; *y += p->dst_y; free(p); }
++}
++static void component_init(AtkComponentIface *c) {
++    c->get_extents = extents;
++    c->grab_focus = grab_focus;
++}
++static AtkStateSet *states(AtkObject *o) {
++    Access *a = (Access *)o;
++    AtkStateSet *s = atk_state_set_new();
++    if (o != application && !a->host) { atk_state_set_add_state(s, ATK_STATE_DEFUNCT); return s; }
++    atk_state_set_add_state(s, ATK_STATE_VISIBLE);
++    atk_state_set_add_state(s, ATK_STATE_SHOWING);
++    if (!(a->node.flags & UI_A11Y_FLAG_DISABLED)) {
++        atk_state_set_add_state(s, ATK_STATE_ENABLED);
++        atk_state_set_add_state(s, ATK_STATE_SENSITIVE);
++    }
++    if (actions((AtkAction *)a) || ATK_IS_TEXT(a)) atk_state_set_add_state(s, ATK_STATE_FOCUSABLE);
++    if (a->focused) atk_state_set_add_state(s, ATK_STATE_FOCUSED);
++    if (a->node.flags & UI_A11Y_FLAG_CHECKED) atk_state_set_add_state(s, ATK_STATE_CHECKED);
++    if (a->node.flags & UI_A11Y_FLAG_SELECTED) atk_state_set_add_state(s, ATK_STATE_SELECTED);
++    if (a->managed) {
++        atk_state_set_add_state(s, ATK_STATE_MULTI_LINE);
++        if (!(a->node.flags & (UI_A11Y_FLAG_READ_ONLY | UI_A11Y_FLAG_DISABLED))) atk_state_set_add_state(s, ATK_STATE_EDITABLE);
++    }
++    return s;
++}
++G_DEFINE_TYPE_WITH_CODE(Access, blood_access, ATK_TYPE_OBJECT,
++    G_IMPLEMENT_INTERFACE(ATK_TYPE_ACTION, action_init)
++    G_IMPLEMENT_INTERFACE(ATK_TYPE_COMPONENT, component_init))
++static void free_access(GObject *o) {
++    g_free(((Access *)o)->text);
++    G_OBJECT_CLASS(blood_access_parent_class)->finalize(o);
++}
++static void blood_access_init(Access *a) { a->text = g_strdup(""); }
++static void blood_access_class_init(AccessClass *c) {
 +    c->get_n_children = children;
 +    c->ref_child = child;
++    c->ref_state_set = states;
++    G_OBJECT_CLASS(c)->finalize = free_access;
 +}
-+static bool bridge_update(uint64_t host, const char *title, const UiA11yNode *nodes,
-+    uint64_t count, const uint64_t *removed, uint64_t n_removed, const uint8_t *bytes, uint64_t len) {
-+    for (uint64_t i = 0; i < n_removed; ++i)
-+        if (button && removed[i] == button->id) g_clear_object(&button);
-+    for (uint64_t i = 0; i < count; ++i) {
++static int count_chars(AtkText *t) { return g_utf8_strlen(((Access *)t)->text, -1); }
++static char *get_text(AtkText *t, int start, int end) {
++    int n = count_chars(t);
++    start = CLAMP(start, 0, n);
++    return g_utf8_substring(((Access *)t)->text, start, end < 0 ? n : CLAMP(end, start, n));
++}
++static gunichar get_char(AtkText *t, int at) {
++    if (at < 0 || at >= count_chars(t)) return 0;
++    return g_utf8_get_char(g_utf8_offset_to_pointer(((Access *)t)->text, at));
++}
++static int get_caret(AtkText *t) { return ((Access *)t)->caret; }
++static int selection_count(AtkText *t) { return ((Access *)t)->anchor != get_caret(t); }
++static char *get_selection(AtkText *t, int i, int *start, int *end) {
++    Access *a = (Access *)t;
++    if (i || !selection_count(t)) return NULL;
++    *start = MIN(a->anchor, a->caret); *end = MAX(a->anchor, a->caret);
++    return get_text(t, *start, *end);
++}
++static gboolean writable(Access *a) {
++    return a->managed && a->host && !(a->node.flags & (UI_A11Y_FLAG_DISABLED | UI_A11Y_FLAG_READ_ONLY));
++}
++static gboolean select_range(AtkText *t, int start, int end) {
++    Access *a = (Access *)t;
++    if (!writable(a) || MIN(start, end) < 0 || MAX(start, end) > count_chars(t)) return FALSE;
++    a->anchor = start; a->caret = end; a->pending = true;
++    return dispatch_access(a, UI_A11Y_ACT_FOCUS);
++}
++static gboolean set_selection(AtkText *t, int i, int start, int end) {
++    return !i && select_range(t, start, end);
++}
++static gboolean set_caret(AtkText *t, int at) { return select_range(t, at, at); }
++static gboolean clear_selection(AtkText *t, int i) { return !i && set_caret(t, get_caret(t)); }
++static void text_init(AtkTextIface *t) {
++    t->get_text = get_text;
++    t->get_character_count = count_chars;
++    t->get_character_at_offset = get_char;
++    t->get_caret_offset = get_caret;
++    t->set_caret_offset = set_caret;
++    t->get_n_selections = selection_count;
++    t->get_selection = get_selection;
++    t->add_selection = select_range;
++    t->set_selection = set_selection;
++    t->remove_selection = clear_selection;
++}
++static void set_contents(AtkEditableText *t, const char *s) {
++    Access *a = (Access *)t;
++    if (!writable(a) || !s || strlen(s) > 65536 || !g_utf8_validate(s, -1, NULL)) return;
++    g_free(a->text); a->text = g_strdup(s);
++    set_caret((AtkText *)t, count_chars((AtkText *)t));
++}
++static void insert_contents(AtkEditableText *t, const char *s, int len, int *at) {
++    AtkText *text = (AtkText *)t;
++    if (!s || !writable((Access *)t) || *at < 0 || *at > count_chars(text)) return;
++    g_autofree char *left = get_text(text, 0, *at);
++    g_autofree char *right = get_text(text, *at, -1);
++    g_autofree char *part = len < 0 ? g_strdup(s) : g_strndup(s, len);
++    g_autofree char *value = g_strconcat(left, part, right, NULL);
++    if (strlen(value) > 65536 || !g_utf8_validate(value, -1, NULL)) return;
++    set_contents(t, value);
++    *at += g_utf8_strlen(part, -1);
++    set_caret(text, *at);
++}
++static void delete_contents(AtkEditableText *t, int start, int end) {
++    AtkText *text = (AtkText *)t;
++    if (!writable((Access *)t) || start < 0 || end < start || end > count_chars(text)) return;
++    g_autofree char *left = get_text(text, 0, start);
++    g_autofree char *right = get_text(text, end, -1);
++    g_autofree char *value = g_strconcat(left, right, NULL);
++    set_contents(t, value);
++    set_caret(text, start);
++}
++static void editable_init(AtkEditableTextIface *t) {
++    t->set_text_contents = set_contents;
++    t->insert_text = insert_contents;
++    t->delete_text = delete_contents;
++}
++typedef Access DocumentAccess;
++typedef AccessClass DocumentAccessClass;
++G_DEFINE_TYPE_WITH_CODE(DocumentAccess, document_access, blood_access_get_type(),
++    G_IMPLEMENT_INTERFACE(ATK_TYPE_TEXT, text_init)
++    G_IMPLEMENT_INTERFACE(ATK_TYPE_EDITABLE_TEXT, editable_init))
++static void document_access_init(DocumentAccess *a) {}
++static void document_access_class_init(DocumentAccessClass *c) {}
++
++uint64_t linux_editor_sync(uint64_t id, uint64_t generation, uint64_t revision, const char *text,
++    uint64_t len, uint64_t anchor, uint64_t caret, uint64_t focus) {
++    Access *a = lookup_access(id);
++    if (!a || !ATK_IS_TEXT(a) || anchor > len || caret > len) return 0;
++    if (a->pending && a->generation == generation && a->revision == revision) return strlen(a->text) + 1;
++    a->pending = false; a->managed = true;
++    a->generation = generation; a->revision = revision;
++    if (strlen(a->text) != len || (len && memcmp(a->text, text, len))) {
++        int n = count_chars((AtkText *)a);
++        g_free(a->text); a->text = len ? g_strndup(text, len) : g_strdup("");
++        if (n) g_signal_emit_by_name(a, "text-changed::delete", 0, n);
++        if (len) g_signal_emit_by_name(a, "text-changed::insert", 0, count_chars((AtkText *)a));
++    }
++    int pos = g_utf8_pointer_to_offset(a->text, a->text + caret);
++    a->anchor = g_utf8_pointer_to_offset(a->text, a->text + anchor);
++    if (a->caret != pos) { a->caret = pos; g_signal_emit_by_name(a, "text-caret-moved", pos); }
++    if (a->focused != !!focus) {
++        a->focused = !!focus;
++        atk_object_notify_state_change(ATK_OBJECT(a), ATK_STATE_FOCUSED, a->focused);
++    }
++    return 0;
++}
++uint64_t linux_editor_take(uint64_t id, char *buf, uint64_t cap) {
++    Access *a = lookup_access(id);
++    if (!a || !a->pending || cap != strlen(a->text) + 1) return 0;
++    memcpy(buf, a->text, cap);
++    a->pending = false;
++    uint64_t anchor = g_utf8_offset_to_pointer(a->text, a->anchor) - a->text;
++    uint64_t caret = g_utf8_offset_to_pointer(a->text, a->caret) - a->text;
++    return (anchor << 32) | caret;
++}
++int32_t linux_editor_dark(void) {
++    static GSettings *settings;
++    if (!settings) {
++        GSettingsSchemaSource *src = g_settings_schema_source_get_default();
++        if (!src) return 0;
++        g_autoptr(GSettingsSchema) schema = g_settings_schema_source_lookup(src, "org.gnome.desktop.interface", TRUE);
++        if (!schema || !g_settings_schema_has_key(schema, "color-scheme")) return 0;
++        settings = g_settings_new_full(schema, NULL, NULL);
++    }
++    g_autofree char *scheme = g_settings_get_string(settings, "color-scheme");
++    return !strcmp(scheme, "prefer-dark");
++}
++static bool bridge_update(uint64_t host, const char *title, const UiA11yNode *nodes, uint64_t count,
++    const uint64_t *removed, uint64_t n_removed, const uint8_t *bytes, uint64_t len, uint64_t focus, bool changed) {
++    if (!application) {
++        controls = g_ptr_array_new_with_free_func(g_object_unref);
++        shown = g_ptr_array_new_with_free_func(g_object_unref);
++        next_shown = g_ptr_array_new_with_free_func(g_object_unref);
++        application = g_object_new(blood_access_get_type(), NULL);
++        atk_object_set_role(application, ATK_ROLE_APPLICATION);
++        atk_object_set_name(application, title);
++        ATK_UTIL_CLASS(g_type_class_ref(ATK_TYPE_UTIL))->get_root = root_access;
++        atk_bridge_adaptor_init(NULL, NULL);
++    }
++    for (uint64_t i = 0; i < n_removed; i++) {
++        Access *a = lookup_access(removed[i]);
++        if (!a) continue;
++        guint index;
++        g_ptr_array_find(controls, a, &index);
++        a->host = 0;
++        atk_object_set_parent(ATK_OBJECT(a), NULL);
++        g_ptr_array_remove_index(controls, index);
++    }
++    static const AtkRole roles[] = { ATK_ROLE_PANEL, ATK_ROLE_TABLE, ATK_ROLE_SCROLL_PANE, ATK_ROLE_LIST,
++        ATK_ROLE_LIST_ITEM, ATK_ROLE_HEADING, ATK_ROLE_LABEL, ATK_ROLE_PUSH_BUTTON, ATK_ROLE_ENTRY,
++        ATK_ROLE_TOGGLE_BUTTON, ATK_ROLE_DIALOG, ATK_ROLE_EMBEDDED, ATK_ROLE_RADIO_BUTTON, ATK_ROLE_IMAGE };
++    for (uint64_t i = 0; i < count; i++) {
 +        const UiA11yNode *n = nodes + i;
-+        if (n->role != UI_A11Y_ROLE_BUTTON || (uint64_t)n->label_at + n->label_len > len) continue;
-+        if (n->flags & UI_A11Y_FLAG_DISABLED) { g_clear_object(&button); continue; }
-+        if (!application) {
-+            application = g_object_new(blood_access_get_type(), NULL);
-+            atk_object_set_role(root_access(), ATK_ROLE_APPLICATION);
-+            atk_object_set_name(root_access(), title);
-+            ATK_UTIL_CLASS(g_type_class_ref(ATK_TYPE_UTIL))->get_root = root_access;
++        if (n->role >= G_N_ELEMENTS(roles) || (uint64_t)n->label_at + n->label_len > len ||
++            (uint64_t)n->value_at + n->value_len > len) continue;
++        if (!n->label_len && n->role != UI_A11Y_ROLE_TEXT_FIELD) continue;
++        Access *a = lookup_access(n->id);
++        bool fresh = !a;
++        if (fresh) {
++            a = g_object_new(n->role == UI_A11Y_ROLE_TEXT_FIELD ? document_access_get_type() : blood_access_get_type(), NULL);
++            atk_object_set_parent(ATK_OBJECT(a), application);
++            g_ptr_array_add(controls, a);
 +        }
-+        if (!button) {
-+            button = g_object_new(blood_access_get_type(), NULL);
-+            atk_object_set_role(ATK_OBJECT(button), ATK_ROLE_PUSH_BUTTON);
-+            atk_object_set_parent(ATK_OBJECT(button), root_access());
++        a->node = *n; a->host = host;
++        atk_object_set_role(ATK_OBJECT(a), roles[n->role]);
++        g_autofree char *name = n->label_len ? g_strndup((const char *)bytes + n->label_at, n->label_len) : g_strdup("");
++        atk_object_set_name(ATK_OBJECT(a), name);
++        if (!a->managed && ATK_IS_TEXT(a)) {
++            g_free(a->text);
++            a->text = n->value_len ? g_strndup((const char *)bytes + n->value_at, n->value_len) : g_strdup("");
 +        }
-+        button->host = host;
-+        button->id = n->id;
-+        char *name = g_strndup((const char *)bytes + n->label_at, n->label_len);
-+        atk_object_set_name(ATK_OBJECT(button), name);
-+        g_free(name);
-+        static bool started;
-+        if (!started) started = atk_bridge_adaptor_init(NULL, NULL) == 0;
-+        return started;
++    }
++    for (guint i = 0; changed && i < controls->len; i++) {
++        Access *a = controls->pdata[i];
++        if (!a->managed && a->focused != (focus == a->node.id)) {
++            a->focused = !a->focused;
++            atk_object_notify_state_change(ATK_OBJECT(a), ATK_STATE_FOCUSED, a->focused);
++        }
 +    }
 +    return true;
 +}
 diff --git a/pkg/ui/linux/shell_linux.c b/pkg/ui/linux/shell_linux.c
-index f79f072..522c3b9 100644
+index f79f072..3909282 100644
 --- a/pkg/ui/linux/shell_linux.c
 +++ b/pkg/ui/linux/shell_linux.c
 @@ -695,6 +695,7 @@ UI_LINUX_INTERNAL void key_down(LinuxShell *s, uint32_t key) {
@@ -147,17 +389,20 @@ index f79f072..522c3b9 100644
      }
      if (!ok) {
          destroy_shell(s, false);
-@@ -1192,6 +1196,7 @@ uint64_t blood_linux_poll(uint64_t host, uint64_t wait_ms, HostEvent *ev_buf, ui
+@@ -1191,6 +1195,7 @@ uint64_t blood_linux_poll(uint64_t host, uint64_t wait_ms, HostEvent *ev_buf, ui
+         return drain_events(s, host, ev_buf, ev_cap);
      }
      if (ui_shell_core_is_closing(&s->core)) return 0;
++    while (g_main_context_iteration(NULL, FALSE)) {}
      if (!s->dead && s->kind == UI_SURFACE_XCB) {
-+        while (g_main_context_iteration(NULL, FALSE)) {}
          pump_x11(s);
          if (xcb_connection_has_error(s->xcb)) shell_die(s);
-     }
-@@ -1223,7 +1228,7 @@ uint64_t blood_linux_poll(uint64_t host, uint64_t wait_ms, HostEvent *ev_buf, ui
+@@ -1221,9 +1226,9 @@ uint64_t blood_linux_poll(uint64_t host, uint64_t wait_ms, HostEvent *ev_buf, ui
+             // Its fd would report hangup at once on every read: sleep out the wait, never spin.
+             (void)ui_linux_poll_fds(s, host, NULL, timeout);
          } else if (s->kind == UI_SURFACE_WAYLAND) {
-             if (!wayland_wait(s, host, timeout)) shell_die(s);
+-            if (!wayland_wait(s, host, timeout)) shell_die(s);
++            if (!wayland_wait(s, host, timeout > 25 ? 25 : timeout)) shell_die(s);
          } else {
 -            x11_wait(s, host, timeout);
 +            x11_wait(s, host, timeout > 25 ? 25 : timeout);
@@ -184,7 +429,7 @@ index f79f072..522c3b9 100644
 -#if UI_LINUX_HAS_ATSPI && UI_LINUX_A11Y_ENABLED
 -    caps |= UI_CAP_A11Y;
 -#endif
-+    if (x && *x && !(wl && *wl)) caps |= UI_CAP_A11Y;
++    if ((x && *x) || (wl && *wl)) caps |= UI_CAP_A11Y;
  #if UI_LINUX_HAS_TEXT_INPUT
      caps |= UI_CAP_IME;
  #endif
@@ -197,8 +442,8 @@ index f79f072..522c3b9 100644
 -    errno = ENOSYS;
 -    return 0u;
 +    BORROW_SHELL(s, host);
-+    if (!s || s->dead || s->kind != UI_SURFACE_XCB) return 0;
-+    return bridge_update(host, s->title, nodes, node_count, removed, removed_count, text_bytes, text_len);
++    if (!s || s->dead || s->kind == UI_SURFACE_HEADLESS) return 0;
++    return bridge_update(host, s->title, nodes, node_count, removed, removed_count, text_bytes, text_len, focus_id, focus_changed);
  #endif
  }
  uint64_t blood_ui_a11y_announce(uint64_t host, const uint8_t *text, uint64_t text_len, uint64_t polite) {
@@ -283,7 +528,7 @@ index 2ac47ef..8263031 100644
  }
  
 diff --git a/pkg/ui/package.blood b/pkg/ui/package.blood
-index 23e78f2..f371812 100644
+index 23e78f2..cf5ae33 100644
 --- a/pkg/ui/package.blood
 +++ b/pkg/ui/package.blood
 @@ -33,8 +33,9 @@ Package {
@@ -293,7 +538,20 @@ index 23e78f2..f371812 100644
 -            c_flags: ["-std=c23", "-I/usr/include/freetype2", "-I/usr/include/harfbuzz", "-I/usr/local/include"]
 +            c_flags: ["-std=c23", "-I/usr/include/freetype2", "-I/usr/include/harfbuzz", "-I/usr/local/include", "-I/usr/include/ibus-1.0", "-I/usr/include/glib-2.0", "-I/usr/lib/x86_64-linux-gnu/glib-2.0/include", "-I/usr/include/atk-1.0", "-I/usr/include/at-spi2-atk/2.0"]
              libs: [
-+                "ibus-1.0", "atk-bridge-2.0", "atk-1.0", "gobject-2.0", "glib-2.0",
++                "ibus-1.0", "atk-bridge-2.0", "atk-1.0", "gobject-2.0", "glib-2.0", "gio-2.0",
                  "optional=wayland-client",
                  "optional=xkbcommon",
                  "optional=xcb",
+diff --git a/pkg/ui/slab/field.blood b/pkg/ui/slab/field.blood
+index 2a9aef2..4247a46 100644
+--- a/pkg/ui/slab/field.blood
++++ b/pkg/ui/slab/field.blood
+@@ -856,7 +856,7 @@ fn field_paste<Msg>(mut w: ui.Scene<Msg>, field: ui.Id) -> Option<PendingField>
+     let gate = w.host_clip
+     w.host_clip = .Local
+     if gate is .Rejected || w.clipboard.len == 0 { return .None }
+-    let clean = ui.field_single_line(w.clipboard)
++    let clean = w.clipboard.clone()
+     if clean.len == 0u64 { return .None }
+     field_change(mut w, field, ui.FieldOperation.Paste, move clean)
+ }
