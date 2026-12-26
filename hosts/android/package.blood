@@ -6,7 +6,7 @@ Package {
         Dep { name: "ui.android", source: .Path { path: "../pkg/ui/android" }, allow_ffi: true },
     ]
     ffi: Ffi {
-        symbols: ["app_session", "note_read", "note_write", "blood_android_open", "blood_android_close", "blood_android_event", "blood_android_snapshot", "blood_android_reader", "blood_android_editor", "JNI_OnLoad", "register_host"]
+        symbols: ["app_session", "note_read", "note_write", "device_start", "device_poll", "device_close", "blood_android_open", "blood_android_close", "blood_android_event", "blood_android_snapshot", "blood_android_reader", "blood_android_editor", "JNI_OnLoad", "register_host", "android_dark", "android_preview"]
         common: Link {
             c_sources: ["storage.c", "files.c",
                 "android/host/native_activity.c",

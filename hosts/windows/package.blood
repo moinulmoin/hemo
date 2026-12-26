@@ -6,7 +6,8 @@ Package {
         Dep { name: "ui.app", source: .Path { path: "../pkg/ui/app" }, allow_ffi: true }
     ]
     ffi: Ffi {
-        symbols: ["app_session", "note_read", "note_write", "notes_editor", "notes_modified", "notes_read"]
-        windows: Link { c_sources: ["editor.c", "storage.c"] }
+        symbols: ["app_session", "note_read", "note_write", "device_start", "device_poll", "device_close",
+            "win_begin", "win_mount", "win_read", "win_end", "win_close", "win_dark", "win_focus"]
+        windows: Link { c_sources: ["editor.c", "storage.c", "win_device.c"], libs: ["advapi32", "winhttp", "shell32"] }
     }
 }
