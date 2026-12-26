@@ -15,8 +15,8 @@ workspace under `.<slug>/TARGET/MODE`. The slug comes from `tools/name`.
   platform sources and generated bindings. The native package lives in
   `NAMESPACE/`. Never edit this output. The CLI maps compiler positions to
   the original app; the workspace also contains `sources.json`.
-  Keep UI key declarations and optional hooks in `app.blood`; their source
-  lookup is file-local. `test.blood` is only a headless test entry point.
+  Keep the optional `restore` and `started` hooks in `app.blood`. UI key
+  lookup also scans helpers. `test.blood` is only a headless test entry point.
   `check` and `test` share an incremental headless test workspace, with no
   agent sources or release link-time optimization. They never replace the
   dev or release executable.
