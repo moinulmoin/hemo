@@ -175,3 +175,7 @@ agent authentication, recording and replay, docs examples and the Linux
 editor/IME/save/reopen/accessibility trace. It does not certify other hosts.
 Run `python3 examples/notes/storage.py headless linux` in the same session
 to test 1,000 nonempty notes, legacy import and the per-note limit.
+
+## License
+
+[MIT](LICENSE). Blood and other third-party work: [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
