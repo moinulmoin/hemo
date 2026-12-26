@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "steps": [
+    {"op":"tap","target":"search"},
+    {"op":"type","target":"search","text":"1000"},
+    {"op":"tap","target":{"role":"button","name":"Note 1000"}},
+    {"op":"tap","target":"text"},
+    {"op":"type","target":"text","text":"Last page"},
+    {"op":"tap","target":"save"},
+    {"op":"wait","until":{"text":"Last page","status":"Saved"},"timeout_ms":3000},
+    {"op":"tap","target":"new"},
+    {"op":"tap","target":"text"},
+    {"op":"type","target":"text","text":"Field notes\nVisit the coast"},
+    {"op":"tap","target":"save"},
+    {"op":"wait","until":{"status":"Saved"},"timeout_ms":3000},
+    {"op":"reopen"},
+    {"op":"wait","until":{"text":"Field notes\nVisit the coast","status":"Ready"},"timeout_ms":3000},
+    {"op":"tap","target":"delete"},
+    {"op":"tap","target":"cancel"},
+    {"op":"tap","target":"delete"},
+    {"op":"tap","target":"confirm"},
+    {"op":"wait","until":{"status":"Saved"},"timeout_ms":3000},
+    {"op":"reopen"},
+    {"op":"tap","target":"search"},
+    {"op":"type","target":"search","text":"PAGE"},
+    {"op":"tap","target":{"role":"button","name":"Last page"}},
+    {"op":"wait","until":{"text":"Last page"},"timeout_ms":3000}
+  ]
+}
