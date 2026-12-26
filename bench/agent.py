@@ -11,16 +11,19 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 FILES = {
-    "blood": ["../examples/notes/app.blood"],
+    "blood": ["../examples/notes/app.blood", "../kit/paper.blood"],
     "flutter": ["flutter/lib/main.dart"],
-    "electron": ["web/index.html", "web/notes.js"],
-    "tauri": ["web/index.html", "web/notes.js"],
+    "electron": ["web/index.html", "web/notes.js", "web/style.css"],
+    "tauri": ["web/index.html", "web/notes.js", "web/style.css"],
     "expo": ["expo/App.tsx"],
     "vein": ["vein/notes.blood"],
 }
 TASKS = {
     "save": "Rename the Save button to Commit, including its accessible label. Preserve its action, identifiers and all other text.",
     "title": "Change only the generated blank-note title prefix from Note to Memo for all row numbers. Keep padding and editor labels.",
+    "search": "Set the search field's visible hint and any explicit accessible label to Filter notes. Preserve its behavior and identifiers.",
+    "editor": "Rename the body editor's existing Note label, accessibility label and placeholder to Body, wherever present. Do not add new attributes or change titles.",
+    "height": "Increase each note list row's height from 48 to 56 logical units, including explicit size and virtualized item offset calculations. Keep all other layout unchanged.",
 }
 
 
@@ -31,10 +34,10 @@ def request(app, task, model):
         "task": task,
         "model": model,
         "turns": 1,
-        "max_tokens": 32000,
+        "max_tokens": 40000,
         "timeout_s": 90,
         "prompt": TASKS[task]
-        + " Return only a JSON array of changed lines as [filename, 1-based line number, entire new line including indentation]. No tools.",
+        + " Make literal replacements only. Return only a JSON array of changed lines as [filename, 1-based line number, entire new line including indentation]. No tools.",
         "files": files,
     }
 
@@ -45,6 +48,14 @@ def grade(req, answer):
         for number, line in enumerate(source.splitlines(), 1):
             if req["task"] == "title":
                 new = re.sub(r"""(["'`])Note (?=0*\$)""", r"\1Memo ", line)
+            elif req["task"] == "search":
+                new = re.sub(
+                    r"""(["'])Search(?: notes)?(?=["'])""", r"\1Filter notes", line
+                )
+            elif req["task"] == "editor":
+                new = re.sub(r"""(["'])Note(?=["'])""", r"\1Body", line)
+            elif req["task"] == "height":
+                new = re.sub(r"\b48(?=\b|px)", "56", line)
             else:
                 new = re.sub(r"""(["'>])Save(?=["'<])""", r"\1Commit", line)
             if line != new:
@@ -96,11 +107,17 @@ def main():
         "--driver", help="fresh process; JSON request on stdin, JSON result on stdout"
     )
     p.add_argument("--seed", type=int, default=42)
+    p.add_argument("--runs", type=int, default=3)
     args = p.parse_args()
-    jobs = [(a, t) for a in args.apps for t in args.tasks]
-    random.Random(args.seed).shuffle(jobs)
-    for app, task in jobs:
+    rng = random.Random(args.seed)
+    jobs = []
+    for trial in range(1, args.runs + 1):
+        group = [(a, t, trial) for a in args.apps for t in args.tasks]
+        rng.shuffle(group)
+        jobs.extend(group)
+    for app, task, trial in jobs:
         req = request(app, task, args.model)
+        req["trial"] = trial
         if not args.driver:
             print(json.dumps(req))
             continue
@@ -136,7 +153,7 @@ def main():
                     "message": "Driver failed or usage unavailable",
                 },
             }
-        print(json.dumps(row), flush=True)
+        print(json.dumps(dict(row, trial=trial)), flush=True)
 
 
 if __name__ == "__main__":
