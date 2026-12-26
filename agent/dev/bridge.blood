@@ -40,7 +40,7 @@ fn simulate(mut w: ui.Scene<Msg>, mut r: Runtime, a: Action) {
     else if a.op == "end" { w.input(mut r, .Key { key: .End }) }
     else if a.op == "back" { w.input(mut r, .Key { key: .Escape }) }
 }
-fn serve(mut rt: ui.app.Runner<ui.app.Main, Msg>, headless: bool) needs { ui.WindowHost, Storage, Wire } {
+fn serve(mut rt: ui.app.Runner<ui.app.Main, Msg>, headless: bool) needs { ui.WindowHost, Storage, Wire, LinuxEditor } {
     let buf: Vec<u8> = []
     buf.resize_u8(65536, 0u8)
     let size = Wire.draft(mut buf)
