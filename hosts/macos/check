@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+tools/build macos dev
+python3 agent/ui.py ui tests/notes.json --on macos
+tools/build macos release
+source ".$(<tools/name)/macos/release/app.env"
+codesign --verify --strict "$APP_DEST/$APP_NAME.app"
+hdiutil verify "$APP_DEST/$APP_NAME.dmg"

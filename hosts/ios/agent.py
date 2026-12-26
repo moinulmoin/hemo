@@ -4,7 +4,6 @@ import os
 from pathlib import Path
 import plistlib
 import secrets
-import shutil
 import subprocess as sp
 import sys
 import time
@@ -39,7 +38,10 @@ def run(target):
         for line in sys.stdin:
             q = json.loads(line)
             if target == "ios" and q["op"] == "shot":
-                data = sp.check_output(sim + ["io", device, "screenshot", "--type=png", "-"])
+                image = store / "screen.png"
+                sp.check_call(sim + ["io", device, "screenshot", "--type=png", image], stdout=sys.stderr)
+                data = image.read_bytes()
+                image.unlink()
                 print(json.dumps(dict(png=base64.b64encode(data).decode())))
                 continue
             temp = folder / "posting"

@@ -14,7 +14,7 @@ fn editor_revision(e: Editor) -> u64 { e.revision }
 fn set_editor_revision(mut e: Editor, rev: u64) { e.revision = rev }
 fn editor_selection(e: Editor) -> ui.FieldSelection { e.selection }
 fn show_editor(e: Editor, mut v: ui.View<Msg>, key: str, label: str) {
-    v.platform_field(key, label, e.value, e.selection, e.revision, true, ui.FieldSpec { h: .Fill })
+    v.platform_field(key, label, e.value, e.selection, e.revision, true, ui.FieldSpec { h: .Fill, style: kit_editor_style(mut v) })
 }
 fn apply_edit(mut e: Editor, change: Edit, mut _cmds: ui.Cmds<Msg>) -> bool {
     let .Native(next) = change else { return false }
@@ -28,7 +28,7 @@ extern service Apple {
     fn dark() -> bool = "apple_dark"
     fn reduced() -> bool = "apple_reduced"
     fn scale() -> f32 = "apple_scale"
-    fn begin(session: u64) = "apple_begin"
+    fn begin(session: u64, dark: bool) = "apple_begin"
     fn node(uid: u64, id: [u8], label: [u8], role: u8, x: f32, y: f32, w: f32, h: f32, focused: bool) = "apple_node"
     fn field(uid: u64, revision: u64, text: [u8], anchor: u64, caret: u64, focus: bool) = "apple_field"
     fn finish(text: [u8], status: [u8], pending: u64) = "apple_finish"
@@ -57,22 +57,29 @@ fn receive_edit(mut r: Runtime, i: u64) -> Option<Msg> needs { Apple } {
     next.revision = e.revision
     .Some(editor_message(i, .Native(move next)))
 }
-fn project(w: ui.Scene<Msg>, r: Runtime) needs { Apple } {
-    Apple.begin(r.session)
+fn project(w: ui.Scene<Msg>, r: Runtime) -> u32 needs { Apple } {
+    let dark = r.env.dark
+    if w.slab.v.decl.len() > 0 && w.slab.v.decl.style_of(0).bg is .Some(c) { dark = c.r < 0.5 }
+    Apple.begin(r.session, dark)
+    let keyboard = 0u32
     let nodes: Vec<ui.engine.A11yNode> = []
     ui.ios.visible(w, mut nodes)
     let raw = w.a11y.curr.name_bytes()
     for n in nodes {
         let at = n.label_at.to_u64()
-        let id = agent_id(ui.Id { bits: n.id })
+        let id = agent_resolve(r.state, ui.Id { bits: n.id })
         Apple.node(n.id, std.bytes.of_str(id), raw[at..at + n.label_len.to_u64()], n.role,
             n.x, n.y, n.w, n.h, w.focused().bits == n.id)
+        if n.role != 8u8 { continue }
+        if w.focused().bits == n.id { keyboard = 65536u32 }
         for i in 0..editor_count() {
             if n.id != field_id(i).bits { continue }
+            if w.focused().bits == n.id { keyboard = 0u32 }
             let e = field_editor(r.state, i)
             Apple.field(n.id, e.revision, std.bytes.of_str(e.value), e.selection.anchor, e.selection.caret,
                 i == 0 && app_focus(r.state))
         }
     }
     Apple.finish(std.bytes.of_str(app_text(r.state)), std.bytes.of_str(app_status(r.state)), pending_count(r))
+    keyboard
 }

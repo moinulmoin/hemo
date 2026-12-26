@@ -72,7 +72,26 @@ static NSDictionary *command(NSDictionary *q) {
 #endif
         return ok;
     }
-    if (!t || !apple_focused(uid.unsignedLongLongValue)) return failure(@"Editor does not have focus");
+    if (!t) {
+        for (NSDictionary *node in nodes) {
+            if (![node[@"uid"] isEqual:uid] || ![node[@"focused"] boolValue] || ![node[@"role"] isEqual:@8]) continue;
+#if TARGET_OS_IOS
+            if (!surface.input.isFirstResponder) break;
+            if ([op isEqual:@"type"]) [surface.input insertText:q[@"text"]];
+            else if ([op isEqual:@"enter"]) [surface.input insertText:@"\n"];
+            else return failure(@"Unsupported single-line action");
+#else
+            id responder = window().firstResponder;
+            if (![responder isKindOfClass:NSClassFromString(@"UiMetalView")]) break;
+            if (![op isEqual:@"type"]) return failure(@"Unsupported single-line action");
+            [responder insertText:q[@"text"] replacementRange:NSMakeRange(NSNotFound,0)];
+            wake();
+#endif
+            return ok;
+        }
+        return failure(@"No editable field");
+    }
+    if (!apple_focused(uid.unsignedLongLongValue)) return failure(@"Editor does not have focus");
     if ([op isEqual:@"left"]) {
         NSRange r = t.selectedRange;
         if (!r.length && r.location) r = [value(t) rangeOfComposedCharacterSequenceAtIndex:r.location-1];

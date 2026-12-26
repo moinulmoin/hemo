@@ -20,8 +20,9 @@ pub fn ios_close(handle: u64) -> bool needs { Storage } {
     std.hot.try_box_drop<Host>(handle)
 }
 @export("blood_ios_event")
-pub fn ios_event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: u64, reduce_motion: bool, _text: [u8]) -> u32 needs { Storage, Apple, ui.WindowHost } {
+pub fn ios_event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: u64, reduce_motion: bool, text: [u8]) -> u32 needs { Storage, Apple, ui.WindowHost } {
     let .Some(h) = std.hot.try_box_take<Host>(handle) else { return 0 }
+    if h.app.env.dark != Apple.dark() || h.app.env.text_scale != Apple.scale() { h.surface.window.invalidate() }
     h.app.env.dark = Apple.dark()
     h.app.env.text_scale = Apple.scale()
     h.app.env.reduced_motion = reduce_motion
@@ -33,7 +34,11 @@ pub fn ios_event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: u64,
     if kind == ui.engine.EV_RESIZE {
         ui.dispatch(mut h.surface.window, mut h.app, .Host(.Window(a.to_f32() / 16.0, true)))
     }
-    if kind == 257u32 {
+    if kind == ui.engine.EV_COMMIT {
+        ui.ios.route(mut h.surface.window, mut h.app, ui.engine.HostEvent { kind: ui.ios.EV_SELECT, mods: 0, a: 0, b: 2147483647, t_ns: now_ns })
+        if text.len == 0 { h.surface.window.input(mut h.app, .Key { key: .Backspace }) }
+        else { h.surface.window.input(mut h.app, .Commit { text: std.text.from_utf8_lossy(text) }) }
+    } else if kind == 257u32 {
         ui.dispatch(mut h.surface.window, mut h.app, .Host(.Paused))
     } else if kind == 258u32 {
         if can_back(h.app.state) { ui.dispatch(mut h.surface.window, mut h.app, .Host(.Back)) }
@@ -42,8 +47,8 @@ pub fn ios_event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: u64,
     }
     if service_step(mut h.app) is .Some(msg) { ui.dispatch(mut h.surface.window, mut h.app, msg) }
     h.surface.frame(h.app, handle)
-    project(h.surface.window, h.app)
-    let reply = h.surface.requests(0, kind == 257u32)
+    let keyboard = project(h.surface.window, h.app)
+    let reply = h.surface.requests(keyboard, kind == 257u32)
     if pending_count(h.app) > 0 { reply = reply | ui.ios.REQ_WANTS_FRAME }
     let _ = std.hot.try_box_put<Host>(handle, move h)
     reply

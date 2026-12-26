@@ -3,6 +3,7 @@
 #import <UIKit/UIKit.h>
 #import "ios/BloodViewController.h"
 @interface BloodSurface : UIView
+@property(nonatomic,readonly) UITextField *input;
 - (BOOL)send:(uint32_t)kind mods:(uint32_t)mods a:(int32_t)a b:(int32_t)b text:(NSData *)text;
 @end
 static __weak BloodSurface *surface;
@@ -100,9 +101,14 @@ static void wake(void) {
 
 static NSMutableDictionary<NSNumber *, Field *> *fields;
 static uint64_t current;
+static bool isDark;
 static CGRect bounds;
 static NSString *label;
 static NSString *draft;
+static bool sceneFocused;
+bool apple_has_editor(uint64_t uid) {
+    return fields[@(uid)] != nil;
+}
 #ifdef APP_DEV
 static NSMutableArray *nodes;
 static NSDictionary *frame;
@@ -158,7 +164,8 @@ void apple_save(const uint8_t *bytes, uint64_t n) {
     if (n && n <= 65536) [[NSData dataWithBytes:bytes length:n] writeToFile:draft atomically:YES];
     else [NSFileManager.defaultManager removeItemAtPath:draft error:nil];
 }
-void apple_begin(uint64_t session) {
+void apple_begin(uint64_t session, bool dark) {
+    isDark = dark;
     if (session != current || !fields) {
         for (Field *f in fields.allValues) [f.box removeFromSuperview];
         current = session;
@@ -181,6 +188,7 @@ void apple_node(uint64_t uid, const uint8_t *key, uint64_t k, const uint8_t *p, 
                 uint8_t role, float x, float y, float w, float h, bool focused) {
     bounds = CGRectMake(x,y,w,h);
     label = string(p,n);
+    sceneFocused = focused;
 #ifdef APP_DEV
     [nodes addObject:[@{@"id":string(key,k), @"uid":@(uid), @"name":label, @"role":@(role),
         @"x":@(CGRectGetMidX(bounds)), @"y":@(CGRectGetMidY(bounds)), @"focused":@(focused)} mutableCopy]];
@@ -197,8 +205,6 @@ void apple_field(uint64_t uid, uint64_t revision, const uint8_t *p, uint64_t n, 
         f.box = f.text;
         f.text.adjustsFontForContentSizeCategory = YES;
         f.text.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
-        f.text.backgroundColor = UIColor.secondarySystemBackgroundColor;
-        f.text.textColor = UIColor.labelColor;
         f.text.autocorrectionType = UITextAutocorrectionTypeNo;
         f.text.autocapitalizationType = UITextAutocapitalizationTypeNone;
         f.text.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
@@ -211,8 +217,6 @@ void apple_field(uint64_t uid, uint64_t revision, const uint8_t *p, uint64_t n, 
         f.text.automaticQuoteSubstitutionEnabled = NO;
         f.text.automaticDashSubstitutionEnabled = NO;
         f.text.textContainerInset = NSMakeSize(6,8);
-        f.text.textColor = NSColor.textColor;
-        f.text.backgroundColor = NSColor.textBackgroundColor;
         [window().contentView addSubview:f.box];
 #endif
         f.text.delegate = f;
@@ -222,6 +226,10 @@ void apple_field(uint64_t uid, uint64_t revision, const uint8_t *p, uint64_t n, 
     f.text.accessibilityLabel = label;
 #if TARGET_OS_IOS
     f.box.frame = bounds;
+    f.text.overrideUserInterfaceStyle = isDark ? UIUserInterfaceStyleDark : UIUserInterfaceStyleLight;
+    f.text.backgroundColor = isDark ? [UIColor colorWithRed:25/255.0 green:29/255.0 blue:35/255.0 alpha:1]
+        : [UIColor colorWithRed:1 green:254/255.0 blue:250/255.0 alpha:1];
+    f.text.textColor = UIColor.labelColor;
     NSMutableArray *ax = [surface.accessibilityElements mutableCopy];
     for (NSUInteger i = 0; i < ax.count; i++) {
         if ([ax[i] respondsToSelector:@selector(node)] && [[ax[i] valueForKey:@"node"] isEqual:@(uid)]) ax[i] = f.text;
@@ -232,6 +240,10 @@ void apple_field(uint64_t uid, uint64_t revision, const uint8_t *p, uint64_t n, 
     CGRect rect = bounds;
     if (!root.isFlipped) rect.origin.y = NSHeight(root.bounds) - NSMaxY(rect);
     f.box.frame = rect;
+    f.box.appearance = [NSAppearance appearanceNamed:isDark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
+    f.text.backgroundColor = isDark ? [NSColor colorWithSRGBRed:25/255.0 green:29/255.0 blue:35/255.0 alpha:1]
+        : [NSColor colorWithSRGBRed:1 green:254/255.0 blue:250/255.0 alpha:1];
+    f.text.textColor = NSColor.textColor;
     if (f.text.font.pointSize != 15 * apple_scale()) f.text.font = [NSFont systemFontOfSize:15 * apple_scale()];
 #endif
     if (fresh || revision != f.revision) {
@@ -248,13 +260,20 @@ void apple_field(uint64_t uid, uint64_t revision, const uint8_t *p, uint64_t n, 
 #endif
         [f.text.undoManager removeAllActionsWithTarget:f.text];
         f.text.selectedRange = NSMakeRange(lo,hi >= lo ? hi-lo : 0);
-        if (fresh && focus) {
+        if (focus || sceneFocused) {
 #if TARGET_OS_IOS
             [f.text becomeFirstResponder];
 #else
             [f.text.window makeFirstResponder:f.text];
 #endif
         }
+    }
+    if (sceneFocused && !apple_focused(uid) && !f.dirty) {
+#if TARGET_OS_IOS
+        [f.text becomeFirstResponder];
+#else
+        [f.text.window makeFirstResponder:f.text];
+#endif
     }
     f.syncing = NO;
 #ifdef APP_DEV
@@ -268,6 +287,12 @@ void apple_finish(const uint8_t *p, uint64_t n, const uint8_t *s, uint64_t m, ui
             f.text.delegate = nil;
             [f.box removeFromSuperview];
             [fields removeObjectForKey:uid];
+#if TARGET_OS_IOS
+            dispatch_async(dispatch_get_main_queue(), ^{
+                CGSize size = surface.bounds.size;
+                [surface send:2 mods:0 a:floor(size.width)*16 b:floor(size.height)*16 text:nil];
+            });
+#endif
         }
     }
 #ifdef APP_DEV
@@ -293,7 +318,7 @@ uint64_t apple_read(uint64_t uid, uint8_t *out, uint64_t cap, uint64_t *pos, uin
 
 #if TARGET_OS_IOS
 @interface Scene : UIResponder <UIWindowSceneDelegate>
-@property UIWindow *window;
+@property(nonatomic,strong) UIWindow *window;
 @end
 @implementation Scene
 - (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)session options:(UISceneConnectionOptions *)options {
@@ -303,12 +328,17 @@ uint64_t apple_read(uint64_t uid, uint8_t *out, uint64_t cap, uint64_t *pos, uin
     self.window.rootViewController = vc;
     for (UIView *v in vc.view.subviews) if ([v isKindOfClass:BloodSurface.class]) surface = (BloodSurface *)v;
     [self.window makeKeyAndVisible];
+    [surface registerForTraitChanges:@[UITraitUserInterfaceStyle.class, UITraitPreferredContentSizeCategory.class]
+        withHandler:^(id<UITraitEnvironment> object, UITraitCollection *previous) { wake(); }];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(refresh:)
-        name:UIContentSizeCategoryDidChangeNotification object:nil];
+        name:UIAccessibilityReduceMotionStatusDidChangeNotification object:nil];
 }
 - (void)refresh:(NSNotification *)note { wake(); }
 - (void)sceneWillResignActive:(UIScene *)scene { [surface send:257 mods:0 a:0 b:0 text:nil]; }
-- (void)sceneDidBecomeActive:(UIScene *)scene { wake(); }
+- (void)sceneDidBecomeActive:(UIScene *)scene {
+    if (current) apple_save(NULL,0);
+    wake();
+}
 @end
 @interface App : UIResponder <UIApplicationDelegate>
 @end

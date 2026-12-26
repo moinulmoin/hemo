@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+tools/build ios dev
+python3 agent/ui.py ui tests/notes.json --on ios
+tools/build ios release
+source ".$(<tools/name)/ios/release/app.env"
+codesign --verify --strict "$APP_DEST/$APP_NAME.app"
+archive="$APP_DEST/$APP_NAME.xcarchive"
+plutil -lint "$archive/Info.plist"
+xcrun vtool -show-build "$archive/Products/Applications/$APP_NAME.app/$APP_NAME" | grep 'platform IOS'

@@ -1,0 +1,12 @@
+--- a/pkg/ui/mac/a11y_mac.m
++++ b/pkg/ui/mac/a11y_mac.m
+@@ -118,7 +118,8 @@
+ }
+ 
+ - (BOOL)isAccessibilityElement {
+-    return YES;
++    extern bool apple_has_editor(uint64_t uid);
++    return !apple_has_editor(self.nodeId);
+ }
+ 
+ - (NSAccessibilityRole)accessibilityRole {

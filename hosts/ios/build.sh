@@ -9,17 +9,19 @@ if [[ $APP_MODE == dev ]]; then
     cat Apple.m >> Dev.m
     mv Dev.m Apple.m
 else
-    printf 'fn agent_id(_id: ui.Id) -> str { "" }\n' >> meta.blood
+    printf 'fn agent_resolve(_s: State, _id: ui.Id) -> str { "" }\n' >> meta.blood
 fi
 blood pkg lock
 bundle="$APP_NAME.app"
 if [[ $APP_TARGET == macos ]]; then
+    patch -d .. -p1 < "$root/patches/apple/native-ax.patch"
     export MACOSX_DEPLOYMENT_TARGET=15.0
     mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
     blood build "$APP_NAMESPACE.main" -o "$bundle/Contents/MacOS/$APP_NAME"
     python3 "$root/hosts/ios/plist.py" macos "$bundle/Contents"
     codesign --force --sign - "$bundle"
     if [[ $APP_MODE == release ]]; then
+        if grep -aq APP_AGENT_TOKEN "$bundle/Contents/MacOS/$APP_NAME"; then exit 1; fi
         mkdir disk
         cp -R "$bundle" disk/
         ln -s /Applications disk/Applications
@@ -37,6 +39,7 @@ build_ios() {
         -framework CoreGraphics -framework ImageIO -framework UniformTypeIdentifiers -framework CoreVideo \
         -framework IOSurface -o "$dir/$APP_NAME"
     python3 "$root/hosts/ios/plist.py" "$sdk" "$dir"
+    if [[ $APP_MODE == release ]] && grep -aq APP_AGENT_TOKEN "$dir/$APP_NAME"; then exit 1; fi
 }
 build_ios iphonesimulator ios-sim-arm64 arm64-apple-ios17.4-simulator "$bundle"
 codesign --force --sign - "$bundle"
