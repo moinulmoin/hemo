@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "steps": [
+    {"op":"see"},
+    {"op":"tap","target":"text"},
+    {"op":"type","target":"text","text":"red blue"},
+    {"op":"type","target":"text","left":4,"text":"green "},
+    {"op":"type","target":"text","end":true,"text":"\nnotes"},
+    {"op":"tap","target":"save"},
+    {"op":"wait","until":{"text":"red green blue\nnotes","status":"Saved","pending":0},"timeout_ms":2500},
+    {"op":"reopen"},
+    {"op":"wait","until":{"text":"red green blue\nnotes","status":"Ready"},"timeout_ms":2500},
+    {"op":"activate","target":{"role":"button","name":"Save"}},
+    {"op":"wait","until":{"status":"Saved"},"timeout_ms":2500},
+    {"op":"back"}
+  ]
+}

@@ -1,0 +1,11 @@
+namespace notes
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost, Storage, Wire } {
+        let rt = ui.app.Runner.open_headless<ui.app.Main, Msg>()
+        defer rt.close()
+        rt.set_idle_wait_ms(0)
+        serve(mut rt, true)
+    }
+    0u8
+}

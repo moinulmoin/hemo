@@ -1,0 +1,12 @@
+namespace notes
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost, Storage, Wire } {
+        let rt = ui.app.Runner.open<ui.app.Main, Msg>()
+        defer rt.close()
+        rt.set_idle_wait_ms(10)
+        rt.font(32u8, "Noto Sans CJK KR")
+        serve(mut rt, false)
+    }
+    0u8
+}

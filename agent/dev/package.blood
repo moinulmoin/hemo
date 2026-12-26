@@ -1,0 +1,12 @@
+Package {
+    name: "notes"
+    entry: "notes.main"
+    deps: [
+        Dep { name: "ui", source: .Path { path: "../pkg/ui" }, allow_ffi: true }
+        Dep { name: "ui.app", source: .Path { path: "../pkg/ui/app" }, allow_ffi: true }
+    ]
+    ffi: Ffi {
+        symbols: ["app_session", "note_read", "note_write", "agent_read", "agent_write"]
+        common: Link { c_sources: ["storage.c", "wire.c"] }
+    }
+}

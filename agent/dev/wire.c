@@ -1,0 +1,29 @@
+#include <stdint.h>
+#include <stdlib.h>
+#include <stdio.h>
+#include <poll.h>
+#include <string.h>
+#include <unistd.h>
+
+uint64_t agent_read(uint8_t *out, uint64_t cap, int32_t block) {
+    static int authenticated;
+    if (!authenticated) {
+        setvbuf(stdin, NULL, _IONBF, 0);
+        const char *token = getenv("APP_AGENT_TOKEN");
+        char buf[128];
+        if (!token || strlen(token) != 64 || !fgets(buf, sizeof buf, stdin)
+                || strlen(buf) != 65 || memcmp(buf, token, 64)) return cap + 1;
+        authenticated = 1;
+    }
+    struct pollfd fd = {STDIN_FILENO, POLLIN, 0};
+    if (!block && poll(&fd, 1, 0) == 0) return 0;
+    if (!fgets((char *)out, cap, stdin)) return cap + 1;
+    size_t n = strlen((char *)out);
+    return n && out[n-1] == '\n' ? n : cap + 1;
+}
+
+void agent_write(const uint8_t *data, uint64_t n) {
+    fwrite(data, 1, n, stdout);
+    putchar('\n');
+    fflush(stdout);
+}

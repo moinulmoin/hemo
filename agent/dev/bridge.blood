@@ -1,0 +1,70 @@
+namespace notes
+
+extern service Wire {
+    fn read(mut data: [u8], block: i32) -> u64 = "agent_read";
+    fn write(data: [u8]) = "agent_write";
+}
+@derive(std.Json)
+struct Action { op: str, text: str, x: f32, y: f32, uid: u64 }
+@derive(std.Json)
+struct Node { id: str, uid: u64, name: str, role: u8, x: f32, y: f32, focused: bool }
+@derive(std.Json)
+struct Frame { nodes: Vec<Node>, text: str, status: str, pending: u64 }
+fn inspect_scene(w: ui.Scene<Msg>, r: Runtime) -> Frame {
+    let nodes: Vec<ui.engine.A11yNode> = []
+    ui.ios.visible(w, mut nodes)
+    let raw = w.a11y.curr.name_bytes()
+    let items: Vec<Node> = []
+    let actions = ui.key("root").child("actions")
+    for n in nodes {
+        let at = n.label_at.to_u64()
+        let name = std.text.from_utf8_lossy(raw[at..at + n.label_len.to_u64()])
+        let id = if n.id == actions.child("save").bits { "save" }
+            else if n.id == actions.child("status").bits { "status" }
+            else if n.id == actions.child("title").bits { "title" }
+            else if n.id == line_id(0).bits { "text" } else { "" }
+        items.push(Node { id: id.clone(), uid: n.id, name: move name, role: n.role,
+            x: n.x + n.w / 2.0, y: n.y + n.h / 2.0, focused: w.focused().bits == n.id })
+    }
+    Frame { nodes: move items, text: editor_text(r.state.entry), status: r.state.status.clone(), pending: r.out.len() }
+}
+fn simulate(mut w: ui.Scene<Msg>, mut r: Runtime, a: Action) {
+    if a.op == "tap" {
+        w.input(mut r, .Down { x: a.x, y: a.y })
+        w.input(mut r, .Up { x: a.x, y: a.y })
+    } else if a.op == "activate" {
+        w.input(mut r, .Activate { id: ui.Id { bits: a.uid } })
+    } else if a.op == "type" {
+        w.input(mut r, .Commit { text: a.text.clone() })
+    } else if a.op == "left" { w.input(mut r, .Key { key: .Left }) }
+    else if a.op == "enter" { w.input(mut r, .Key { key: .Enter }) }
+    else if a.op == "end" { w.input(mut r, .Key { key: .End }) }
+    else if a.op == "back" { w.input(mut r, .Key { key: .Escape }) }
+}
+fn serve(mut rt: ui.app.Runner<ui.app.Main, Msg>, headless: bool) needs { ui.WindowHost, Storage, Wire } {
+    let r = start(launch_data(), Env { platform: if headless { .Headless } else { .Linux } }, [])
+    let buf: Vec<u8> = []
+    buf.resize_u8(524288, 0u8)
+    while rt.next(mut r, shell, desktop_draw, update) {
+        sync_editor(mut rt, mut r)
+        drain(mut rt, mut r)
+        let n = Wire.read(mut buf, if headless { 1 } else { 0 })
+        if n == 0 { continue }
+        if n > buf.len() { break }
+        let data = std.text.from_utf8_lossy(buf[0..n])
+        let .Some(a) = (try std.json.decode<Action>(data)).ok() else { break }
+        let .Some(ix) = rt.find_slot(ui.app.MAIN) else { break }
+        let .Some(slot) = rt.take_slot(ix) else { break }
+        if headless && a.op != "see" {
+            simulate(mut slot.session.scene, mut r, a)
+        }
+        let frame = inspect_scene(slot.session.scene, r)
+        rt.restore_slot(ix, move slot)
+        if headless && a.op != "see" {
+            sync_editor(mut rt, mut r)
+            drain(mut rt, mut r)
+            rt.invalidate_all()
+        }
+        Wire.write(std.bytes.of_str(std.json.encode(frame)))
+    }
+}
