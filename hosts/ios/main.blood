@@ -4,6 +4,7 @@ pub fn main() -> u8 { 0u8 }
 priv struct Host {
     priv surface: ui.ios.Surface<Msg>
     priv app: Runtime
+    priv keyboard: u32 = 0u32
 }
 @export("blood_ios_open")
 pub fn ios_open(snapshot: [u8]) -> u64 needs { Storage, Apple } {
@@ -32,6 +33,7 @@ pub fn ios_event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: u64,
         if receive_edit(mut h.app, i) is .Some(msg) { ui.dispatch(mut h.surface.window, mut h.app, msg) }
     }
     if kind == ui.engine.EV_RESIZE {
+        h.app.env.height = b.to_f32() / 16.0
         ui.dispatch(mut h.surface.window, mut h.app, .Host(.Window(a.to_f32() / 16.0, true)))
     }
     if kind == ui.engine.EV_COMMIT {
@@ -48,7 +50,8 @@ pub fn ios_event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: u64,
     if service_step(mut h.app) is .Some(msg) { ui.dispatch(mut h.surface.window, mut h.app, msg) }
     h.surface.frame(h.app, handle)
     let keyboard = project(h.surface.window, h.app)
-    let reply = h.surface.requests(keyboard, kind == 257u32)
+    if kind != ui.engine.EV_DOWN { h.keyboard = keyboard }
+    let reply = h.surface.requests(h.keyboard, kind == 257u32)
     if pending_count(h.app) > 0 { reply = reply | ui.ios.REQ_WANTS_FRAME }
     let _ = std.hot.try_box_put<Host>(handle, move h)
     reply

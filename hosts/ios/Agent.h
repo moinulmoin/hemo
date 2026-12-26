@@ -143,8 +143,18 @@ static void startAgent(void) {
     NSString *base = draft.stringByDeletingLastPathComponent;
     NSString *request = [base stringByAppendingPathComponent:@"request"];
     NSString *response = [base stringByAppendingPathComponent:@"response"];
+#if !TARGET_OS_IOS
+    __block NSDictionary *inspection;
+#endif
     timer = [NSTimer scheduledTimerWithTimeInterval:0.016 repeats:YES block:^(NSTimer *unused) {
         if (!frame || !nodes.count) return;
+#if !TARGET_OS_IOS
+        if (inspection) {
+            reply(response,command(inspection));
+            inspection = nil;
+            return;
+        }
+#endif
         NSData *bytes = [NSData dataWithContentsOfFile:request];
         if (!bytes) return;
         [NSFileManager.defaultManager removeItemAtPath:request error:nil];
@@ -152,6 +162,11 @@ static void startAgent(void) {
         if (![q[@"token"] isEqual:token]) return;
 #if !TARGET_OS_IOS
         if ([q[@"op"] isEqual:@"shot"]) { screenshot(response); return; }
+        if ([q[@"op"] isEqual:@"see"]) {
+            inspection = q;
+            wake();
+            return;
+        }
 #endif
         reply(response,command(q));
     }];
