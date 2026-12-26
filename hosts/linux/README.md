@@ -1,17 +1,22 @@
 # Linux x86-64
 
-Use the Ubuntu 24.04 dependencies in the root README. For smaller releases,
-install rustup, Git, binutils and libclang 19, then run from the SDK checkout:
+Use the Ubuntu 24.04 dependencies in the root README. `bash install` downloads
+the small Vulkan build and its headers and licenses into your user toolchain.
+Its archive checksum is pinned in `tools/downloads`. No Rust installation
+is needed. An explicit `WGPU_PREFIX` overrides the bundled version.
+
+To build the same dependency from source instead, install rustup, Git,
+binutils and `libclang-19-dev`, then run from the SDK checkout:
 
 ```sh
-export WGPU_PREFIX="$HOME/.local/share/hemo/wgpu-release"
-bash hosts/linux/install-wgpu.sh
-bash install
+unset WGPU_PREFIX
+bash install --wgpu-from-source
 tools/build linux release
 ```
 
-Keep `WGPU_PREFIX` set for later builds. It must be absolute; the installer
-defaults to a system-wide install in `/usr/local`. The script installs
+This installs to the same user-local directory as the download. For a custom
+location, set `WGPU_PREFIX` to an absolute path and run
+`bash hosts/linux/install-wgpu.sh`, then keep the variable set. The script installs
 Rust nightly-2026-02-12 with `rust-src` via rustup. It rebuilds std with
 immediate abort and no forced unwind tables for wgpu only. This removes Rust
 panic diagnostics and backtraces, not Vulkan driver errors or warning logs.

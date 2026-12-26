@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")"
+custom_wgpu=${WGPU_PREFIX:-}
 source tools/env
-if [[ $# -gt 1 || ( $# -eq 1 && $1 != --android-tools ) ]]; then
-    echo "usage: bash install [--android-tools]" >&2
+if [[ $# -gt 1 || ( $# -eq 1 && $1 != --android-tools && $1 != --wgpu-from-source ) ]]; then
+    echo "usage: bash install [--android-tools | --wgpu-from-source]" >&2
     exit 2
 fi
 case "$(uname -s)-$(uname -m)" in
@@ -11,6 +12,10 @@ case "$(uname -s)-$(uname -m)" in
     Linux-x86_64) platform=linux-x86_64; digest=$linux_sha ;;
     *) echo "Unsupported: use Apple Silicon macOS or Linux x86-64" >&2; exit 4 ;;
 esac
+if [[ ${1:-} == --wgpu-from-source && ( $platform != linux-* || -n $custom_wgpu ) ]]; then
+    echo "Use --wgpu-from-source on Linux without WGPU_PREFIX set." >&2
+    exit 2
+fi
 for tool in curl tar python3; do
     command -v "$tool" >/dev/null || { echo "Missing $tool: install Xcode Command Line Tools on macOS or apt install curl tar python3 on Ubuntu" >&2; exit 3; }
 done
@@ -23,7 +28,7 @@ fi
 tmp=$(mktemp -d "$user_tools/install.XXXXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 fetch() {
-    curl -fsSL --retry 3 "$1" -o "$tmp/download"
+    curl -fsSL --retry 3 "$1" -o "$tmp/download" || return 1
     (cd "$tmp" && echo "$2  download" | sha256sum -c -)
 }
 compiler="$user_tools/blood-$version"
@@ -36,12 +41,24 @@ if [[ ! -x $compiler/blood || ! -f $compiler/.digest || $(<"$compiler/.digest") 
     if [[ -e $compiler ]]; then mv "$compiler" "$tmp/previous"; fi
     mv "$tmp/compiler" "$compiler"
 fi
-if [[ $platform == linux-* && ( ! -f $WGPU_PREFIX/lib/libwgpu_native.so || ! -f $WGPU_PREFIX/include/webgpu/wgpu.h ) ]]; then
-    fetch "$wgpu_release" "$wgpu_sha"
-    python3 -m zipfile -e "$tmp/download" "$tmp/wgpu"
-    test -f "$tmp/wgpu/lib/libwgpu_native.so"
-    if [[ -e $user_tools/wgpu-$wgpu_sha ]]; then mv "$user_tools/wgpu-$wgpu_sha" "$tmp/previous-wgpu"; fi
-    mv "$tmp/wgpu" "$user_tools/wgpu-$wgpu_sha"
+if [[ $platform == linux-* && -z $custom_wgpu ]]; then
+    dest=$user_tools/wgpu-$wgpu_sha
+    if [[ ${1:-} == --wgpu-from-source || ! -f $dest/lib/libwgpu_native.so || ! -f $dest/lib/hemo-wgpu.a ||
+          ! -f $dest/include/webgpu/wgpu.h || ! -f $dest/include/webgpu/webgpu.h ]]; then
+        if [[ ${1:-} == --wgpu-from-source ]]; then
+            WGPU_PREFIX="$tmp/wgpu" bash hosts/linux/install-wgpu.sh
+        elif fetch "$wgpu_release" "$wgpu_sha"; then
+            mkdir "$tmp/wgpu"
+            tar -xJf "$tmp/download" -C "$tmp/wgpu"
+        else
+            echo 'GPU download or verification failed. For the pinned source build, see hosts/linux/README.md and run bash install --wgpu-from-source.' >&2
+            exit 1
+        fi
+        test -s "$tmp/wgpu/lib/libwgpu_native.so"
+        test -s "$tmp/wgpu/lib/hemo-wgpu.a"
+        if [[ -e $dest ]]; then mv "$dest" "$tmp/previous-wgpu"; fi
+        mv "$tmp/wgpu" "$dest"
+    fi
 fi
 if [[ ${1:-} == --android-tools ]]; then
     sdk=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/android-sdk}}

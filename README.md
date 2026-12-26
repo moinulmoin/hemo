@@ -95,8 +95,9 @@ installs it in `~/.local/share/<slug>`, and symlinks the product command into
 `~/.local/bin`. If necessary it adds that directory to Bash or Zsh startup
 files once. Use the export above for the current shell. It leaves existing
 Blood installations alone. On Linux it also installs the pinned wgpu-native
-library locally if absent. For a smaller release build see the
-[Linux guide](hosts/linux/README.md). Toolchain URLs and hashes live in
+library locally, including the static archive used to shrink release builds.
+The [Linux guide](hosts/linux/README.md) explains how to build it from source
+instead. Toolchain URLs and hashes live in
 `tools/downloads`; the product slug lives in `tools/name`. Run the installer
 again after moving the checkout. The first build downloads and verifies Blood
 sources; subsequent builds reuse that archive.
