@@ -4,6 +4,13 @@ cd "$(dirname "$0")/.."
 out=.$(<tools/name)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
+tools/cli new "$tmp/counter" --json > /dev/null
+cmp tools/blank/app.blood "$tmp/counter/app.blood"
+test -s "$tmp/counter/AGENTS.md"
+test -s "$tmp/counter/.agents/skills/blood-app/SKILL.md"
+printf '%s\n' '{"jsonrpc":"2.0","method":"initialize","params":{},"id":1}' |
+    tools/cli mcp --json |
+    python3 -c 'import json,sys; assert "tools" in json.load(sys.stdin)["result"]["capabilities"]'
 "$out/headless/release/notes/Notes"
 for target in headless linux; do
     bin="$out/$target/release/notes/Notes"

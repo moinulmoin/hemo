@@ -36,9 +36,10 @@ cli dev --target linux
 ```
 
 `tools/cli` bootstraps the Blood command in `tools/command`. To use the product
-slug shown in generated guidance, make a shell alias from the checkout:
-`alias "$(cat tools/name)=cli"`. The slug lives in `tools/name`. Programs and
-agents can always call the absolute `tools/cli` path instead. The default app
+slug shown in generated guidance after first run, add the generated launcher
+to PATH from the checkout: `export PATH="$PWD/.$(<tools/name)/bin:$PATH"`.
+The slug lives in `tools/name`. Programs and agents can always call the
+absolute `tools/cli` path instead. The default app
 is the current directory if it contains `app.json`, otherwise the bundled Notes.
 Pass `--app DIR` to select one explicitly. Relative paths use the caller's cwd.
 

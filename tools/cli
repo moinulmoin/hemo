@@ -1,14 +1,20 @@
 #!/usr/bin/env bash
 set -eu
 export APP_CALLER="$PWD"
-cd "$(dirname "$0")/.."
+script=$0
+while [[ -L $script ]]; do
+    link=$(readlink "$script")
+    if [[ $link == /* ]]; then script=$link; else script="$(dirname "$script")/$link"; fi
+done
+cd "$(dirname "$script")/.."
 export APP_ROOT="$PWD"
 export PATH="$HOME/.blood/bin:/usr/lib/llvm-19/bin:$PATH"
 export APP_SYSTEM=$(uname -s)
 export APP_PYTHON=$(command -v python3 || true)
 slug=$(<tools/name)
-bin="$PWD/.$slug/bin/$slug"
-mkdir -p "$(dirname "$bin")"
+bin="$PWD/.$slug/command"
+mkdir -p ".$slug/bin"
+ln -sfn "$PWD/tools/cli" ".$slug/bin/$slug"
 if ! blood --version 2>/dev/null | grep -q '^blood 0\.0\.24 '; then
     echo '{"error":"Toolchain","fix":"Install Blood 0.0.24 in ~/.blood/bin"}'
     exit 3
