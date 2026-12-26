@@ -76,6 +76,25 @@ int32_t note_write(const uint8_t *data, uint64_t n) {
 
 #include "device.h"
 
+static int scan_open(DeviceScan *s) {
+    int d = directory();
+    if (d < 0) return 0;
+    s->dir = fdopendir(d);
+    if (!s->dir) close(d);
+    return s->dir != NULL;
+}
+
+static int scan_key(DeviceScan *s) {
+    for (;;) {
+        errno = 0;
+        struct dirent *entry = readdir(s->dir);
+        if (!entry) return errno ? -1 : 0;
+        if (strncmp(entry->d_name, "file-", 5) || !device_key(entry->d_name + 5)) continue;
+        strcpy(s->file.key, entry->d_name + 5);
+        return 1;
+    }
+}
+
 static int device_files(DeviceJob *j) {
     char name[112];
     snprintf(name, sizeof name, "%s%.96s", j->op < 6 ? "file-" : "setting-", j->key);

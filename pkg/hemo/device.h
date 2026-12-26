@@ -27,6 +27,59 @@ static int device_key(const char *key) {
            strspn(key, "abcdefghijklmnopqrstuvwxyz0123456789_.-") == n;
 }
 
+typedef struct {
+    char prefix[97];
+    DeviceJob file;
+#ifdef _WIN32
+    HANDLE dir;
+    WIN32_FIND_DATAW entry;
+    int first;
+#else
+    DIR *dir;
+#endif
+} DeviceScan;
+
+static int scan_open(DeviceScan *);
+static int scan_key(DeviceScan *);
+
+uint64_t device_scan(const uint8_t *prefix, uint64_t len) {
+    if (!len || len > 96) return 0;
+    DeviceScan *s = calloc(1, sizeof *s);
+    if (!s) return 0;
+    memcpy(s->prefix, prefix, len);
+    s->file.op = 2;
+    if (!scan_open(s)) { free(s); return 0; }
+    return (uintptr_t)s;
+}
+
+int32_t device_next(uint64_t handle, uint8_t *key, uint64_t kcap, uint8_t *data, uint64_t cap) {
+    DeviceScan *s = (DeviceScan *)(uintptr_t)handle;
+    if (!s) return -1;
+    int found;
+    do {
+        found = scan_key(s);
+        if (found <= 0) return found;
+    } while (strncmp(s->file.key, s->prefix, strlen(s->prefix)));
+    int result = device_files(&s->file);
+    if (result < 2) return -1;
+    size_t len = strlen(s->file.key);
+    if (len > kcap || s->file.n > cap) return -1;
+    memcpy(key, s->file.key, len);
+    memcpy(data, s->file.data, s->file.n);
+    return (int32_t)(len * 100000 + s->file.n);
+}
+
+void device_end(uint64_t handle) {
+    DeviceScan *s = (DeviceScan *)(uintptr_t)handle;
+    if (!s) return;
+#ifdef _WIN32
+    if (s->dir != INVALID_HANDLE_VALUE) FindClose(s->dir);
+#else
+    closedir(s->dir);
+#endif
+    free(s);
+}
+
 void device_close(uint64_t handle) {
     DeviceJob *j = (DeviceJob *)(uintptr_t)handle;
     if (j && atomic_fetch_sub(&j->refs, 1) == 1) free(j);
