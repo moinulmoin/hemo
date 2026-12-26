@@ -2,6 +2,7 @@
 
 Use Blood **0.0.24**. Run `{{name}} docs state` for the app contract,
 `{{name}} docs blood` for syntax, or search by symbol, e.g. `{{name}} docs Ticket`.
+`{{name}} docs api` prints the full app API directly from installed sources.
 All searches work offline. See `.agents/skills/blood-app/SKILL.md`.
 
 Edit `app.blood` and `app.json`, never the generated target directories.

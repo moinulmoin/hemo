@@ -13,10 +13,10 @@ def reference():
         ROOT / "examples/notes/app.blood": "init draw on can_back save load",
         ROOT / "hosts/linux/editor.blood": "editor editor_text editor_selection show_editor apply_edit",
     }
-    runtime = "Launch Env Platform SizeClass Event Ticket Failure Outcome Request replace_editor"
+    runtime = "Launch Env Platform SizeClass Event Ticket Failure Outcome Request Action Memory replace_editor"
     for path in sorted((ROOT / "pkg" / (ROOT / "tools/name").read_text().strip()).glob("*.blood")):
         sources[path] = runtime
-    for path in sorted((ROOT / "kit").rglob("*.blood")):
+    for path in sorted((ROOT / "kit").glob("*.blood")):
         sources[path] = None
     for path, names in sources.items():
         source = path.read_text(encoding="utf-8")
@@ -47,13 +47,16 @@ def guides():
 
 
 def search(query):
+    if query.casefold() == "api":
+        return list(reference())
     terms = set(re.findall(r"\w+", query.casefold()))
     hits = []
     for item in [*guides(), *reference()]:
         title = item["title"].casefold()
         body = title + " " + item["text"].casefold()
         if terms and all(word in body for word in terms):
-            score = (title == query.casefold(), sum(word in title for word in terms),
+            score = (title == query.casefold(), title.startswith(query.casefold()),
+                     sum(word in title for word in terms),
                      sum(body.count(word) for word in terms))
             hits.append((score, item))
     return [item for _, item in sorted(hits, key=lambda pair: pair[0], reverse=True)[:5]]

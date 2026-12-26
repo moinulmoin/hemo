@@ -4,6 +4,13 @@ Start from the blank template. Keep `namespace` identical to app.json.
 The generator puts the runtime beside your code; do not import host modules.
 Look up any callback name offline for its exact signature.
 
+Use `new DIR --template blank` for a counter or `new DIR --template notes`
+for an editor. In app.json use a lowercase namespace starting with a letter,
+a display `name` starting with a letter, and a lowercase reverse-DNS `id`.
+Use only alphanumeric components in the ID. An optional `icon` must point
+to a file inside the project. Changing an identifier can change where the
+installed app finds its data.
+
 1. `init` returns State from Launch. Copy `launch.session` into the session
    field if you issue requests. Preserve any `read_error`.
 2. Give Msg one variant per action plus `Host(Event)`. Store owned, cloneable
