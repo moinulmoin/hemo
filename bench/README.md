@@ -3,8 +3,11 @@
 Use disposable profiles on dedicated machines. Each fixture opens the first of
 1,000 blank notes, numbered Note 0001…1000. Filter on title or body, select a
 row, edit the body (first line becomes the title), Save, force quit and reopen.
-Below 600 logical pixels Notes returns to the list. Save writes the collection,
-not each keystroke. Do not publish VM, simulator or software-rendered numbers.
+Below 600 logical pixels Notes returns to the list. Edit **one** row and Save
+before switching; draft lifecycle and persistence granularity differ (Expo saves
+one SQLite row; the others save a document). Keep the document below 64 KiB.
+Use only this common workload, not extra features like delete, appearance or
+restoration. Do not publish VM, simulator or software-rendered numbers.
 
 ## Release builds (run from `bench/`)
 
@@ -18,3 +21,119 @@ not each keystroke. Do not publish VM, simulator or software-rendered numbers.
   `flutter build linux --release` (or windows, macos, apk, ios). Includes
   Flutter engine. The script creates standard hosts in `generated/`; change
   `lib/main.dart` outside that directory, then rerun the script.
+* [Expo SDK 58](expo/README.md) uses React Native FlatList + SQLite.
+  [Vein](vein/README.md) uses its virtual list and file commands; it has a
+  separate, older Blood compiler pin. Use arm64 release builds, never Expo Go.
+* Build this repo's Notes release via `tools/build TARGET release` from root.
+  Linux needs the packaged Vulkan-only wgpu library, system Vulkan, X11,
+  fonts, curl and accessibility libraries. Do not compare AppImage to a thin
+  binary: desktop size below always uses the installed runtime payload.
+
+## Desktop run
+
+Use Python 3.11+, `pip install mss==10.2.0 psutil==7.2.2 pynput==1.8.2`.
+Run commands below from **repo root**, with all four release toolchains, generated
+hosts and dependency caches prepared. Use an otherwise idle test account, fixed
+window placement and refresh rate, fixed power policy, no other apps, no personal
+data. Run only trusted configs: these execute build commands, edit a source line,
+inject real input and terminate processes. Use a clean disposable checkout.
+
+```sh
+python3 bench/desktop.py bench/linux.json --machine lab-x11 --disposable > linux.jsonl
+python3 bench/report.py linux.jsonl phone.jsonl agent.jsonl > private.md
+```
+
+`linux.json` is for X11, Openbox, 1100×760, 1× scale, 900×600 clients. To smoke
+test in an Xvfb session start Openbox and a session bus first. Redirect stdout
+of **Python only**, not D-Bus logs. For a different machine copy the JSON and
+change platform (`linux`, `macos`, `windows`), graphics description, executable,
+payload and coordinates. `search` is an absolute screen point inside Search;
+`list` is `[left,top,right,bottom]` around **only the first result**, including its
+number, not a cursor, focus ring or overlay. Use a scale where input and capture
+coordinates agree. The runner requires identical pixels after clearing the query.
+Check visually that typing `9` makes Note 0009 the first result before starting.
+
+On macOS allow screen recording and accessibility, pass each complete `.app` as
+payload and its `Contents/MacOS` binary as executable. On Windows use complete
+release folders and their `.exe` (for Tauri the exe, plus any sidecars). Use a
+new account; HOME does not redirect native known folders. Use `--prebuilt` for
+cross-builds or provide local commands per `linux.json` (Windows use `npm.cmd`,
+`flutter.bat`). Paths resolve from repo root; `{out}` reads `tools/name`.
+Only X11 has been exercised. macOS WebKit helper attribution is unsupported, so
+macOS CPU and memory return gaps rather than a misleading parent-only sample.
+
+* Default 20 randomized paired rounds per app per mode. Warm = fresh process
+  directly after a verified priming run. Cold = fresh process after file cache
+  eviction, only on dedicated Linux hosts with explicit `--drop-caches` and
+  existing permission to write the **system-wide** cache control via sudo.
+  Otherwise cold is a typed gap. Profile data persists between runs, edits do not.
+  Clock starts before spawn; stops on the calibrated filtered row after a real
+  click and key. This measures visible response, not window creation.
+* After 30 s idle sum Linux PSS or Windows private bytes across descendants,
+  then sample CPU over 5 s (100% = one core). `--sudo-pss` uses noninteractive
+  `sudo cat` on Linux smaps_rollup for sandboxed webview helpers. Check PID
+  maps against the OS. GPU allocations are **unavailable**, not zero.
+* Scroll: wheel down at ~60 Hz for 2 s; sample changed row pixels, not engine
+  timings. Missed polls, tearing and animations can distort frame intervals.
+  Review traces with the system compositor before making claims.
+* `installed_bytes` = logical payload file sizes, `download_bytes` = common
+  tar.xz preset 6 transport, not store or installer sizes. Clean = local build
+  outputs removed, SDK and downloaded dependencies warm. Change = rebuild after
+  a single Save → Commit label change. Restore and rebuild outside timing. This
+  includes each configured build command's own packaging work (Electron packages,
+  Tauri uses Cargo only). Do not infer compiler speed. Interrupted runs may leave
+  modified files or artifacts: inspect `git diff` and rebuild before retrying.
+* `--rounds 1 --idle-seconds 4 --cpu-seconds 2` is a wiring check only. Always
+  discard partial output after failure. Keep machine IDs unique per configuration.
+  The report never pools machines, prints missing counts, nearest-rank p95 only
+  for n≥20, and names losses without asserting significance. All data is private,
+  including real hardware. Record GPU, CPU, OS, display, power, commit, SDKs,
+  distribution and shared prerequisites alongside raw data before a full run.
+
+## Phones
+
+See [Android](android.md) for its adb command. Both phone configs also accept
+`cwd`, `source`, `edit`, `clean`, `build` per app using the desktop schema to
+build and time locally before install. Leave these out for prebuilt packages.
+For iPhone use a disposable **physical** device and a local Appium server with
+XCUITest, provisioned WebDriverAgent and the appropriate signing team. Install
+`Appium-Python-Client==6.7.12`. Use a fresh device without these bundle IDs,
+signed release IPAs, same device architecture, no permission dialogs. Config
+maps each of `blood`, `expo`, `vein`, `flutter` to an object like
+`{"ipa":"Notes.ipa","editor":"type == 'XCUIElementTypeTextView'"}`. Confirm
+the exact unique editor predicate in Appium Inspector. IPA paths resolve beside
+the config. Installed apps remain on device.
+
+```sh
+python3 bench/ios.py phone.json --machine lab-iphone --udid "$UDID" --physical-disposable > phone.jsonl
+```
+
+The iOS probe measures host time through XCUITest typing, checks a unique token
+in the editor and terminates between launches. It reports IPA and unpacked payload
+separately. Installed size, file-cache control, process memory, CPU, scroll and
+GPU require independent physical-device instrumentation and remain typed gaps.
+Neither phone runner has been validated against a physical device. Do not compare
+Appium time with adb time, or APK sizes with IPA sizes.
+
+## Agent editing pilot
+
+`python3 bench/agent.py --model MODEL` emits JSONL requests, shuffled with a
+fixed seed, for all six UI sources and two identical tasks (Save label, default
+title). Electron and Tauri share UI source. This tests exact source edits only,
+not general agent productivity or end-to-end UI control. Each request requires a
+fresh context, no tools, one response, ≤32k total tokens and ≤90 s. Use the
+same model, reasoning level, tool policy, host and budget. Never include tests
+or expected answers. `--driver bench/local_model.py` runs against an existing
+local Chat Completions server on port 8000 (exact model ID, temperature 0,
+1,024 completion token cap). Or pass a trusted executable reading one request
+from stdin, writing `{"machine":"lab","model":"MODEL","tokens":123,"turns":1,
+"answer":[["file",12,"entire changed line"]]}` to stdout using actual usage.
+Score is exact changed lines, order independent; no generated code executes.
+Malformed answers count as failures; missing driver telemetry is a gap.
+
+`raw/agent-pilot.jsonl` is **one pair**, title task only, at `09e5586`.
+Two isolated concurrent agents on the same VM, same model and medium reasoning,
+no tool use except returning the answer. Total tokens include platform context;
+elapsed wall time from batch submission to completion rounded to seconds,
+including scheduling. Both passed; Blood required four lines rather than one,
+more tokens and more time on this pair. This is not a ranking.

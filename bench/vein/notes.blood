@@ -1,0 +1,106 @@
+namespace notes
+
+const FILE: str = "notes.json"
+const COUNT: u64 = 1000
+
+pub enum Msg { Loaded, Search(str), Open(u64), Back, Edit(str), Save }
+
+pub struct State {
+    bodies: Vec<str>
+    titles: Vec<str>
+    visible: Vec<u64>
+    current: u64 = 0
+    draft: str = ""
+    query: str = ""
+    list: bool = false
+}
+
+priv fn empty() -> State { State { bodies: [], titles: [], visible: [] } }
+
+priv fn title(id: u64, body: str) -> str {
+    if body != "" {
+        let first = body.splitn("\n", 2)[0].trim()
+        if first != "" { return first }
+    }
+    let zeros = if id < 10 { "000" } else if id < 100 { "00" } else if id < 1000 { "0" } else { "" }
+    "Note $zeros$id"
+}
+
+priv fn filter(mut s: State) {
+    let q = s.query.lower()
+    s.visible.clear()
+    for i in 0..COUNT {
+        if q == "" || s.titles[i].lower().contains(q) || s.bodies[i].lower().contains(q) {
+            s.visible.push(i)
+        }
+    }
+}
+
+pub fn init(mut _s: State, mut c: vein.Cmds<Msg>) { c.load(FILE, .Loaded) }
+
+pub fn on(mut s: State, move msg: Msg, mut c: vein.Cmds<Msg>) {
+    match move msg {
+        .Loaded => {
+            if c.reply.status == 0 {
+                if (try std.json.decode<Vec<str>>(c.reply.text())) is .Ok(rows) {
+                    if rows.len() == COUNT { s.bodies = move rows }
+                }
+            }
+            for i in 0..COUNT {
+                if s.bodies.len() == i { s.bodies.push("") }
+                s.titles.push(title(i + 1, s.bodies[i]))
+            }
+            s.draft = s.bodies[0].clone()
+            filter(mut s)
+        }
+        .Search(q) => { s.query = move q; filter(mut s) }
+        .Back => s.list = true
+        .Open(i) => {
+            s.current = i
+            s.draft = s.bodies[i].clone()
+            s.list = false
+        }
+        .Edit(body) => s.draft = move body
+        .Save => {
+            s.bodies[s.current] = s.draft.clone()
+            s.titles[s.current] = title(s.current + 1, s.draft)
+            filter(mut s)
+            c.save(FILE, std.json.encode(s.bodies))
+        }
+    }
+}
+
+pub fn view(s: State, mut v: vein.View<Msg>) {
+    let wide = v.env.w >= 600.0
+    v.row("root", vein.Style { w: .Fill, h: .Fill, bg: vein.WINDOW, pad: v.env.safe }) { mut v =>
+        if s.bodies.len() == 0 { return }
+        if wide || s.list {
+            v.col("sidebar", vein.Style { w: if wide { .Fixed(260.0) } else { .Fill }, h: .Fill, gap: 8.0, pad: vein.xy(12.0, 12.0) }) { mut v =>
+                v.text("Notes", vein.Style { font: vein.font(26.0, 700) })
+                v.field("search", s.query, "Search", vein.Style { w: .Fill, h: .Fixed(44.0) }) { move q => .Search(move q) }
+                v.on_last { mut v => v.access("Search", vein.Access { role: .SearchField }); v.input(vein.Input { correct: false, capitals: .None }) }
+                v.list("rows", s.visible.len(), 48.0, vein.Style { w: .Fill, h: .Fill }) { mut v, row =>
+                    let i = s.visible[row]
+                    v.button("row-$i", s.titles[i], vein.Style { w: .Fill, h: .Fixed(48.0) }, .Open(i))
+                }
+            }
+        }
+        if wide || !s.list {
+            v.col("detail", vein.Style { w: .Fill, h: .Fill, gap: 12.0, pad: vein.xy(12.0, 12.0) }) { mut v =>
+                v.row("toolbar", vein.Style { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+                    if !wide { v.button("back", "Notes", vein.Style {}, .Back) }
+                    v.text(s.titles[s.current], vein.Style { w: .Fill, lines: 1, font: vein.font(17.0, 600) })
+                    v.primary("save", "Save", vein.Style {}, .Save)
+                }
+                v.area("note", s.draft, "Note", vein.Style { w: .Fill, h: .Fill, font: vein.font(17.0, 400) }) { move t => .Edit(move t) }
+                v.on_last { mut v => v.access("Note", vein.Access { role: .TextField }) }
+            }
+        }
+    }
+}
+
+@export("vein_open") pub fn vein_open() -> u64 { vein.open<State, Msg>(empty()) }
+@export("vein_take") pub fn vein_take(app: u64, mut out: [u8]) -> u64 { vein.take<State, Msg>(app, mut out) }
+@export("vein_send") pub fn vein_send(app: u64, events: [u8]) -> u64 {
+    provide { vein.HostText, vein.Measure.Native } { vein.send<State, Msg>(app, events, init, view, on) }
+}

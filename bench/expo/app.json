@@ -1,0 +1,9 @@
+{
+  "expo": {
+    "name": "Notes",
+    "slug": "notes-expo",
+    "version": "1.0.0",
+    "ios": { "bundleIdentifier": "org.notesbench.expo", "supportsTablet": true },
+    "android": { "package": "org.notesbench.expo" }
+  }
+}
