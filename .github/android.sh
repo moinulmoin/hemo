@@ -17,6 +17,11 @@ for _ in {1..180}; do
     kill -0 "$pid"
     if [[ $(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true) == 1 ]]; then
         adb shell getprop ro.product.cpu.abilist
+        adb shell wm size 720x1440
+        adb shell wm density 280
+        for scale in window_animation_scale transition_animation_scale animator_duration_scale; do
+            adb shell settings put global "$scale" 0
+        done
         adb shell wm dismiss-keyguard
         hosts/android/check
         tools/cli replay "$RUNNER_TEMP/notes.json" --on android --json

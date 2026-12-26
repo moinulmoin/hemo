@@ -163,7 +163,7 @@ also carry protocol-specific codes. Never check signing material into a project.
 
 [Native checks](.github/workflows/check.yml) builds on Windows, exercises the
 installed command and Notes on macOS, runs the Linux gate below and replays
-its headless recording on an Android emulator via adb.
+its headless recording on an iPhone simulator and an Android emulator via adb.
 
 Run from the checkout with a private X server. First shell:
 
