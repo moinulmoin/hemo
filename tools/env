@@ -1,0 +1,9 @@
+source tools/downloads
+slug=$(<tools/name)
+user_tools="$HOME/.local/share/$slug"
+export PATH="$user_tools/blood-$version:$HOME/.blood/bin:/usr/lib/llvm-19/bin:$PATH"
+if [[ -z ${WGPU_PREFIX:-} && -f $user_tools/wgpu-$wgpu_sha/lib/libwgpu_native.so ]]; then
+    export WGPU_PREFIX="$user_tools/wgpu-$wgpu_sha"
+fi
+export WGPU_PREFIX=${WGPU_PREFIX:-/usr/local}
+if ! command -v sha256sum >/dev/null; then sha256sum() { shasum -a 256 "$@"; }; fi

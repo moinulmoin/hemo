@@ -4,24 +4,21 @@ src=${3:-}
 if [[ -n $src ]]; then src=$(cd "$src" && pwd); fi
 cd "$(dirname "$0")/.."
 root=$PWD
-name=$(<tools/name)
+source tools/env
 target=${1:?linux, headless, windows, android, macos or ios}
 case "$target" in linux|headless|windows|android|ios|macos) ;; *) echo "Unsupported: $target" >&2; exit 2;; esac
 mode=${2:-release}
 case "$mode" in dev|release) ;; *) exit 2;; esac
-export PATH="$HOME/.blood/bin:/usr/lib/llvm-19/bin:$PATH"
 blood --version | grep '^blood 0\.0\.24 '
-if ! command -v sha256sum >/dev/null; then sha256sum() { shasum -a 256 "$@"; }; fi
 sha256sum -c patches/SHA256SUMS
-rev=41b020de0f8213cccfbd1d538d937ca0eb4b9c1a
-archive=.$name/$rev.tar.gz
-dest="$root/.$name/$target/$mode"
+archive=.$slug/$rev.tar.gz
+dest="$root/.$slug/$target/$mode"
 mkdir -p "$dest"
 if [[ ! -f $archive ]]; then
-    curl -fsSL "https://codeload.github.com/anomalyco/blood/tar.gz/$rev" -o "$archive.$$"
+    curl -fsSL "$source_archive" -o "$archive.$$"
     mv "$archive.$$" "$archive"
 fi
-echo "8e19020cbab9370e42d8beb592cdd8453f30293e68ab4d5a31d6443ec38274bd  $archive" | sha256sum -c -
+echo "$source_sha  $archive" | sha256sum -c -
 rm -rf "$dest/pkg"
 tar xzf "$archive" -C "$dest" --strip-components=1 "blood-$rev/pkg"
 python3 tools/generate.py "${src:-examples/notes}" "$dest" "$target" "$mode" > "$dest/app.env"
@@ -42,6 +39,13 @@ if [[ $target == windows ]]; then
     exec bash "$app/package.sh" "$mode" "$APP_NAMESPACE" "$APP_NAME" "$APP_ID" "$APP_ICON"
 fi
 patch -d "$dest" -p1 < patches/linux-host.patch
+if [[ $WGPU_PREFIX != /usr/local ]]; then
+    python3 - "$dest/pkg/ui/package.blood" <<'PY'
+import json, os, pathlib, sys
+path = pathlib.Path(sys.argv[1])
+path.write_text(path.read_text().replace("/usr/local", json.dumps(os.environ["WGPU_PREFIX"])[1:-1]))
+PY
+fi
 prefix="$dest/pkg/ui/linux/third_party/text-input-unstable-v3"
 xml=/usr/share/wayland-protocols/unstable/text-input/text-input-unstable-v3.xml
 wayland-scanner client-header "$xml" "$prefix-client-protocol.h"

@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")"
+source tools/env
+case "$(uname -s)-$(uname -m)" in
+    Darwin-arm64) platform=macos-arm64; digest=$macos_sha ;;
+    Linux-x86_64) platform=linux-x86_64; digest=$linux_sha ;;
+    *) echo "Unsupported: use Apple Silicon macOS or Linux x86-64" >&2; exit 4 ;;
+esac
+for tool in curl tar python3; do
+    command -v "$tool" >/dev/null || { echo "Missing $tool: install Xcode Command Line Tools on macOS or apt install curl tar python3 on Ubuntu" >&2; exit 3; }
+done
+mkdir -p "$user_tools" "$HOME/.local/bin"
+launcher="$HOME/.local/bin/$slug"
+if [[ -e $launcher && ! -L $launcher ]]; then
+    echo "Refusing to replace $launcher; move it aside and run bash install again" >&2
+    exit 2
+fi
+tmp=$(mktemp -d "$user_tools/install.XXXXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+fetch() {
+    curl -fsSL --retry 3 "$1" -o "$tmp/download"
+    (cd "$tmp" && echo "$2  download" | sha256sum -c -)
+}
+compiler="$user_tools/blood-$version"
+if [[ ! -x $compiler/blood || ! -f $compiler/.digest || $(<"$compiler/.digest") != "$digest" ]]; then
+    fetch "$blood_release/blood-$version-$platform.tar.gz" "$digest"
+    mkdir "$tmp/compiler"
+    tar xzf "$tmp/download" -C "$tmp/compiler"
+    "$tmp/compiler/blood" --version | grep "^blood $version "
+    echo "$digest" > "$tmp/compiler/.digest"
+    if [[ -e $compiler ]]; then mv "$compiler" "$tmp/previous"; fi
+    mv "$tmp/compiler" "$compiler"
+fi
+if [[ $platform == linux-* && ! -f $WGPU_PREFIX/lib/libwgpu_native.so ]]; then
+    fetch "$wgpu_release" "$wgpu_sha"
+    python3 -m zipfile -e "$tmp/download" "$tmp/wgpu"
+    test -f "$tmp/wgpu/lib/libwgpu_native.so"
+    mv "$tmp/wgpu" "$user_tools/wgpu-$wgpu_sha"
+fi
+tools/cli --help >/dev/null
+ln -sfn "$PWD/tools/cli" "$launcher"
+case ":$PATH:" in
+    *":$HOME/.local/bin:"*) ;;
+    *)
+        case "${SHELL:-}" in
+            */zsh) profiles=(.zprofile .zshrc) ;;
+            *) profiles=(.bashrc); if [[ -f $HOME/.bash_profile ]]; then profiles+=(.bash_profile); else profiles+=(.profile); fi ;;
+        esac
+        line='case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) export PATH="$HOME/.local/bin:$PATH" ;; esac'
+        for profile in "${profiles[@]}"; do
+            grep -Fqx "$line" "$HOME/$profile" 2>/dev/null || printf '\n%s\n' "$line" >> "$HOME/$profile"
+        done
+        echo 'For this shell: export PATH="$HOME/.local/bin:$PATH"'
+        ;;
+esac
+echo "Installed $launcher (Blood $version). Keep this checkout. Next: $slug doctor"

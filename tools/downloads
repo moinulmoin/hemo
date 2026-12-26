@@ -1,0 +1,9 @@
+version=0.0.24
+blood_release="https://github.com/anomalyco/blood/releases/download/v$version"
+linux_sha=e17a873659d8efbc8b772a50fdfda5d4caa34918f03d69b7bbc519028aceda94
+macos_sha=092cfc0b1a1b47b59e237d0ccf419a0c39ccc57e2f88b348fea947490574fac7
+rev=41b020de0f8213cccfbd1d538d937ca0eb4b9c1a
+source_archive="https://codeload.github.com/anomalyco/blood/tar.gz/$rev"
+source_sha=8e19020cbab9370e42d8beb592cdd8453f30293e68ab4d5a31d6443ec38274bd
+wgpu_release=https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-linux-x86_64-release.zip
+wgpu_sha=95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a

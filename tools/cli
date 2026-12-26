@@ -8,15 +8,14 @@ while [[ -L $script ]]; do
 done
 cd "$(dirname "$script")/.."
 export APP_ROOT="$PWD"
-export PATH="$HOME/.blood/bin:/usr/lib/llvm-19/bin:$PATH"
+source tools/env
 export APP_SYSTEM=$(uname -s)
 export APP_PYTHON=$(command -v python3 || true)
-slug=$(<tools/name)
 bin="$PWD/.$slug/command"
 mkdir -p ".$slug/bin"
 ln -sfn "$PWD/tools/cli" ".$slug/bin/$slug"
 if ! blood --version 2>/dev/null | grep -q '^blood 0\.0\.24 '; then
-    echo '{"error":"Toolchain","fix":"Install Blood 0.0.24 in ~/.blood/bin"}'
+    echo '{"error":"Toolchain","fix":"Run bash install from the framework checkout to install Blood 0.0.24"}'
     exit 3
 fi
 if [[ ! -x $bin || tools/command/main.blood -nt $bin || tools/command/doctor.blood -nt $bin || tools/command/package.blood -nt $bin ]]; then
