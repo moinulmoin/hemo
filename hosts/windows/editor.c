@@ -3,6 +3,7 @@
 #include <stdbool.h>
 #include <stdlib.h>
 #include <dwmapi.h>
+#include <math.h>
 
 typedef struct {
     HWND edit;
@@ -10,19 +11,23 @@ typedef struct {
     DWORD lo, hi;
     RECT bounds, clip;
     bool seen, composing, backwards;
+    HBRUSH brush;
+    COLORREF ink, page;
 } Field;
 
 static Field *fields;
 static size_t count;
 static HWND host;
 static WNDPROC parent_proc, edit_proc;
-static HBRUSH background;
 static HFONT font;
 static UINT dpi;
 static BOOL dark, refresh = TRUE;
 static wchar_t wide[131073];
+static MSG deferred[2];
+static size_t pending;
 
 static Field *find(HWND child) {
+    if (!child) return NULL;
     for (size_t i = 0; i < count; i++)
         if (fields[i].edit == child) return &fields[i];
     return NULL;
@@ -30,13 +35,29 @@ static Field *find(HWND child) {
 
 static LRESULT CALLBACK parent(HWND w, UINT msg, WPARAM a, LPARAM b) {
     if (msg == WM_KILLFOCUS && a && find((HWND)a)) return 0;
-    if (msg == WM_CTLCOLOREDIT && find((HWND)b)) {
-        SetTextColor((HDC)a, dark ? RGB(240,240,242) : RGB(25,25,28));
-        SetBkColor((HDC)a, dark ? RGB(32,33,37) : RGB(255,255,255));
-        return (LRESULT)background;
+    if (msg == WM_CTLCOLOREDIT) {
+        Field *f = find((HWND)b);
+        if (f && f->brush) {
+            SetTextColor((HDC)a, f->ink);
+            SetBkColor((HDC)a, f->page);
+            return (LRESULT)f->brush;
+        }
     }
     if (msg == WM_SETTINGCHANGE || msg == WM_THEMECHANGED) refresh = TRUE;
-    if (msg == WM_LBUTTONDOWN && find(GetFocus())) SetFocus(w);
+    if (msg == WM_LBUTTONDOWN && !pending) {
+        if (find(GetFocus())) SetFocus(w);
+        for (size_t i = 0; i < count; i++) {
+            if (fields[i].edit && SendMessageW(fields[i].edit, EM_GETMODIFY, 0, 0)) {
+                deferred[pending++] = (MSG){w, msg, a, b};
+                PostMessageW(w, WM_NULL, 0, 0);
+                return 0;
+            }
+        }
+    }
+    if (msg == WM_LBUTTONUP && pending == 1) {
+        deferred[pending++] = (MSG){w, msg, a, b};
+        return 0;
+    }
     return CallWindowProcW(parent_proc, w, msg, a, b);
 }
 
@@ -47,11 +68,14 @@ static LRESULT CALLBACK child(HWND w, UINT msg, WPARAM a, LPARAM b) {
             SendMessageW(host, msg, a, b);
         if (msg == WM_IME_STARTCOMPOSITION) f->composing = true;
         if (msg == WM_IME_ENDCOMPOSITION) f->composing = false;
-        if (!f->composing && msg == WM_KEYDOWN && (a == VK_ESCAPE || a == VK_TAB)) {
-            SetFocus(host);
+        bool command = (GetKeyState(VK_CONTROL) & 0x8000) && !(GetKeyState(VK_MENU) & 0x8000) &&
+                       a >= 'A' && a <= 'Z' && !wcschr(L"ACVXYZ", (wchar_t)a);
+        if (!f->composing && (msg == WM_KEYDOWN || msg == WM_KEYUP) && (command || a == VK_ESCAPE || a == VK_TAB)) {
+            if (!command) SetFocus(host);
             return SendMessageW(host, msg, a, b);
         }
-        if (msg == WM_CHAR && (a == VK_ESCAPE || a == VK_TAB)) return 0;
+        if (msg == WM_CHAR && (a == VK_ESCAPE || a == VK_TAB ||
+            (a > 0 && a <= 26 && (GetKeyState(VK_CONTROL) & 0x8000) && !wcschr(L"ACVXYZ", (wchar_t)('A'+a-1))))) return 0;
     }
     return CallWindowProcW(edit_proc, w, msg, a, b);
 }
@@ -72,11 +96,9 @@ bool win_dark(void) {
                      L"AppsUseLightTheme", RRF_RT_REG_DWORD, NULL, &light, &size);
         dark = !light;
         refresh = FALSE;
-        if (background) DeleteObject(background);
-        background = CreateSolidBrush(dark ? RGB(32,33,37) : RGB(255,255,255));
         if (host) {
             DwmSetWindowAttribute(host, 20, &dark, sizeof(dark));
-            for (size_t i = 0; i < count; i++) InvalidateRect(fields[i].edit, NULL, TRUE);
+            for (size_t i = 0; i < count; i++) if (fields[i].edit) InvalidateRect(fields[i].edit, NULL, TRUE);
         }
     }
     return dark;
@@ -114,6 +136,15 @@ bool win_begin(uint64_t n) {
 
 static LONG px(float x) { return (LONG)(x * dpi / 96.f + (x < 0 ? -.5f : .5f)); }
 
+static BYTE srgb(float c) {
+    float x = c <= .0031308f ? 12.92f*c : 1.055f*powf(c, 1.f/2.4f)-.055f;
+    return (BYTE)(max(0.f, min(1.f, x)) * 255 + .5f);
+}
+
+static COLORREF color(const float *p, COLORREF fallback) {
+    return p[3] > 0 ? RGB(srgb(p[0]), srgb(p[1]), srgb(p[2])) : fallback;
+}
+
 static int decode(const uint8_t *p, uint64_t n) {
     if (n > 524288 || (n && memchr(p, 0, n))) return -1;
     int len = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, (const char *)p, (int)n, wide, 131072);
@@ -138,7 +169,7 @@ static DWORD units(const uint8_t *p, uint64_t n) {
 
 bool win_mount(uint64_t index, uint64_t id, uint64_t generation, const uint8_t *p, uint64_t n,
                uint64_t anchor, uint64_t caret, const float *box, uint64_t length) {
-    if (index >= count || length != 8 || anchor > n || caret > n) return false;
+    if (index >= count || length != 16 || anchor > n || caret > n) return false;
     Field *f = fields + index;
     if (!f->edit) {
         f->edit = CreateWindowExW(WS_EX_LAYERED, L"EDIT", L"", WS_CHILD | WS_TABSTOP | WS_VSCROLL |
@@ -151,6 +182,19 @@ bool win_mount(uint64_t index, uint64_t id, uint64_t generation, const uint8_t *
         SendMessageW(f->edit, WM_SETFONT, (WPARAM)font, TRUE);
     }
     HWND w = f->edit;
+    COLORREF page = color(box+8, dark ? RGB(32,33,37) : RGB(255,255,255));
+    COLORREF ink = color(box+12, dark ? RGB(240,240,242) : RGB(25,25,28));
+    if (!f->brush || page != f->page || ink != f->ink) {
+        if (f->brush) DeleteObject(f->brush);
+        f->brush = CreateSolidBrush(page);
+        f->page = page;
+        f->ink = ink;
+        if (!index) {
+            BOOL dim = GetRValue(page) + GetGValue(page) + GetBValue(page) < 384;
+            DwmSetWindowAttribute(host, 20, &dim, sizeof(dim));
+        }
+        InvalidateRect(w, NULL, TRUE);
+    }
     f->seen = true;
     RECT r = {px(box[0]), px(box[1]), px(box[0]+box[2]), px(box[1]+box[3])};
     RECT clip = {px(box[4])-r.left, px(box[5])-r.top, px(box[4]+box[6])-r.left, px(box[5]+box[7])-r.top};
@@ -179,7 +223,9 @@ bool win_mount(uint64_t index, uint64_t id, uint64_t generation, const uint8_t *
     return true;
 }
 
-void win_end(void) {
+void win_end(uint64_t focus) {
+    static uint64_t last_focus;
+    HWND destination = host;
     for (size_t i = 0; i < count; i++) {
         Field *f = fields + i;
         if (!f->seen && f->edit && IsWindowVisible(f->edit)) {
@@ -187,7 +233,13 @@ void win_end(void) {
             ShowWindow(f->edit, SW_HIDE);
             f->id = 0;
         }
+        if (f->seen && f->id == focus) destination = f->edit;
     }
+    if (focus && focus != last_focus && GetActiveWindow() == host) SetFocus(destination);
+    last_focus = focus;
+    for (size_t i = 0; i < pending; i++)
+        CallWindowProcW(parent_proc, host, deferred[i].message, deferred[i].wParam, deferred[i].lParam);
+    pending = 0;
 }
 
 bool win_focus(uint64_t i) {
@@ -227,7 +279,7 @@ void win_close(void) {
         SetWindowLongPtrW(host, GWLP_WNDPROC, (LONG_PTR)parent_proc);
         for (size_t i = 0; i < count; i++) if (fields[i].edit) DestroyWindow(fields[i].edit);
     }
+    for (size_t i = 0; i < count; i++) if (fields[i].brush) DeleteObject(fields[i].brush);
     free(fields);
     if (font) DeleteObject(font);
-    if (background) DeleteObject(background);
 }
