@@ -38,7 +38,7 @@ def descriptor(src):
     return d
 
 
-def bindings(d, runtime):
+def bindings(d):
     fields = d.get("editors", [])
     session = f's.{d["session"]} = session' if "session" in d else ""
     focus = f's.{d["focus"]}' if "focus" in d else "false"
@@ -135,13 +135,13 @@ def assemble(src, dest, target, mode):
         code = re.sub(r'\bnotes\.(draw|on|main)\b', ns + r'.\1', code)
         if file.name == "package.blood":
             code = code.replace('name: "notes"', f'name: "{ns}"')
+            if '"device_start"' not in code:
+                code = code.replace('"app_session"', '"app_session", "device_start", "device_poll", "device_close"')
         if file.name == "runner.blood":
             code = code.replace('"Notes"', json.dumps(d["name"]))
         if file.name == "runtime.blood":
-            code = re.sub(r"^fn editor_id\(\).*\n", "", code, flags=re.M)
-            code = code.replace("s.session = launch.session", "bind_session(mut s, launch.session)")
-            if "Field(u64," not in code:
-                code = code.replace("    Edit(Edit)", "    Edit(Edit)\n    Field(u64, Edit)")
+            if "ServiceTick" not in code:
+                code = code.replace("enum Event {", "enum Event {\n    ServiceTick")
         if file.name == "bridge.blood":
             code = code.replace("editor_text(r.state.entry)", "app_text(r.state)").replace("r.state.status.clone()", "app_status(r.state)")
         if file.name == "editor.blood" and "r.state.entry.split" in code:
@@ -149,7 +149,7 @@ def assemble(src, dest, target, mode):
             code = code.replace("let .Some(i) = entry.split", "let entry = field_editor(r.state, 0)\n    let .Some(i) = entry.split")
             code = code.replace("entry.split = .None", "entry.split = .None\n    set_field_editor(mut r.state, 0, entry)")
         file.write_text(code)
-    (app / "bindings.blood").write_text("\n".join(bindings(d, runtime)) + "\n")
+    (app / "bindings.blood").write_text("\n".join(bindings(d)) + "\n")
     shutil.copy2(src / "app.blood", app)
     (dest / "sources.json").write_text(json.dumps({str(app / "app.blood"): str(src / "app.blood")}))
     if mode == "dev" and Path("agent/generate.py").exists():

@@ -60,4 +60,4 @@ cd "$app"
 blood pkg lock
 blood build "$APP_NAMESPACE.main" -o "$APP_NAME"
 if [[ $mode == release ]] && grep -aq APP_AGENT_TOKEN "$APP_NAME"; then exit 1; fi
-if [[ -f $root/hosts/linux/finish.sh ]]; then bash "$root/hosts/linux/finish.sh" "$dest"; fi
+if [[ -f $root/hosts/linux/finish.sh ]]; then bash "$root/hosts/linux/finish.sh" "$dest" "$app" "$APP_NAME"; fi

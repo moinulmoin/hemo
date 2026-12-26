@@ -1,19 +1,49 @@
+#!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")"
 U=${1:?pass path to v0.0.24/pkg/ui}
-rm -rf classes stage
+export PATH="$HOME/.blood/bin:$PATH"
+S=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/android-sdk}}
+export ANDROID_NDK_HOME=${ANDROID_NDK_HOME:-$S/ndk/29.0.14206865}
+B=$S/build-tools/35.0.0
+J=$S/platforms/android-35/android.jar
+export APP_MODE=${APP_MODE:-$(basename "$(dirname "$PWD")")}
+rm -rf classes stage res
+rm -f view.apk
 mkdir -p android mac stage/lib/arm64-v8a classes
 cp -r "$U"/android/{host,AndroidApp.h} android/
 cp "$U"/{ui_host_abi.h,ui_host_abi_gen.h,ui_clips.h,ui_icons.h} .
 cp "$U"/mac/ui_types.h mac/
-export PATH=~/.blood/bin:$PATH ANDROID_NDK_HOME=~/android-sdk/ndk/29.0.14206865
-S=~/android-sdk; B=$S/build-tools/35.0.0; J=$S/platforms/android-35/android.jar
+python3 manifest.py
+if [[ $APP_MODE == dev ]]; then
+    store=${ANDROID_DEBUG_KEYSTORE:-$HOME/.android/debug.keystore}
+    if [[ ! -f $store ]]; then
+        mkdir -p "$(dirname "$store")"
+        (umask 077; keytool -genkeypair -keystore "$store" -storepass android -keypass android \
+            -alias androiddebugkey -keyalg RSA -validity 10000 -dname CN=Debug)
+    fi
+    signing=(--ks "$store" --ks-pass pass:android --ks-key-alias androiddebugkey)
+else
+    : "${ANDROID_KEYSTORE:?SigningRequired: supply absolute keystore path}"
+    : "${ANDROID_KEY_ALIAS:?SigningRequired: supply key alias}"
+    : "${ANDROID_STORE_PASSWORD:?SigningRequired: supply keystore password}"
+    signing=(--ks "$ANDROID_KEYSTORE" --ks-key-alias "$ANDROID_KEY_ALIAS" --ks-pass env:ANDROID_STORE_PASSWORD)
+    if [[ -n ${ANDROID_KEY_PASSWORD:-} ]]; then signing+=(--key-pass env:ANDROID_KEY_PASSWORD); fi
+fi
 blood pkg lock
-javac -source 17 -target 17 -cp "$J" -d classes Main.java "$U"/android/java/org/bloodlang/ui/*.java
-$B/d8 --lib "$J" --min-api 28 --output stage $(find classes -name '*.class')
-if ! test -e ../debug.jks; then keytool -genkeypair -keystore ../debug.jks -storepass android -keypass android -alias debug -keyalg RSA -validity 365 -dname CN=Debug; fi
-blood build notes.main --emit cdylib --target android-arm64 -o libnotes.so
-cp libnotes.so stage/lib/arm64-v8a/; rm -f u.apk
-$B/aapt2 link -o u.apk --manifest AndroidManifest.xml -I $J
+javac -source 17 -target 17 -cp "$J" -d classes ./*.java "$U"/android/java/org/bloodlang/ui/*.java
+"$B/d8" --lib "$J" --min-api 28 --output stage $(find classes -name '*.class')
+blood build "${APP_NAMESPACE:-notes}.main" --emit cdylib --target android-arm64 -o libnotes.so
+cp libnotes.so stage/lib/arm64-v8a/
+resources=()
+if [[ -d res ]]; then
+    "$B/aapt2" compile --dir res -o resources.zip
+    resources+=(resources.zip)
+fi
+"$B/aapt2" link -o u.apk --manifest AndroidManifest.xml -I "$J" "${resources[@]}"
 (cd stage && zip -q ../u.apk classes.dex && zip -q -0 ../u.apk lib/arm64-v8a/libnotes.so)
-$B/zipalign -P 16 -f 4 u.apk a.apk && $B/apksigner sign --ks ../debug.jks --ks-pass pass:android --out view.apk a.apk; ls -l *.so *.apk
+"$B/zipalign" -P 16 -f 4 u.apk a.apk
+"$B/apksigner" sign "${signing[@]}" --out view.apk a.apk
+"$B/apksigner" verify view.apk
+"$B/zipalign" -c -P 16 4 view.apk
+ls -l view.apk
