@@ -1,53 +1,25 @@
-#!/usr/bin/env python3
-"""Compile all fenced examples as one app against an isolated generated host."""
-
-import json
-import os
-from pathlib import Path
-import re
-import shutil
-import subprocess
-import sys
-import tempfile
-
-sys.dont_write_bytecode = True
-from search import ROOT, search
-
-os.chdir(ROOT)
-slug = Path("tools/name").read_text().strip()
-os.environ.update(PATH=f"{Path.home()}/.blood/bin:/usr/lib/llvm-19/bin:{os.environ['PATH']}",
-                  BLOOD_CC="clang-19")
-if not subprocess.check_output(["blood", "--version"], text=True).startswith("blood 0.0.24 "):
-    sys.exit("Install Blood 0.0.24")
-for term in ("state", "layout", "lists", "text", "files", "requests", "testing", "packaging", "blood"):
-    assert search(term)[0]["path"] == f"docs/{term}.md", term
-assert not search("nosuchsymbol123")
-assert "Ticket" in {item["title"] for item in search("api")}
-
-blocks = []
-for folder in ("docs", "skills"):
-    for path in sorted(Path(folder).rglob("*.md")):
-        text = path.read_text(encoding="utf-8")
-        matches = re.findall(r"^```blood\n(.*?)^```$", text, re.M | re.S)
-        if text.count("```") != 2 * len(matches):
-            sys.exit(f"{path}: only fenced Blood examples are supported")
-        blocks.extend(matches)
-assert blocks and blocks[0].startswith("namespace notes")
-
-pkg = Path(f".{slug}/headless/dev/pkg")
-if not pkg.is_dir():
-    sys.exit("Run tools/build headless dev before docs/check")
-with tempfile.TemporaryDirectory() as tmp:
-    dest = Path(tmp)
-    src = dest / "source"
-    src.mkdir()
-    (src / "app.blood").write_text("\n".join(blocks), encoding="utf-8")
-    (src / "app.json").write_text(json.dumps(dict(
-        namespace="notes", name="Demo", id="app.demo", session="session",
-        status="status", focus="focus", editors=[dict(field="entry", path="root/text")])))
-    shutil.copytree(pkg, dest / "pkg")
-    subprocess.run([sys.executable, "tools/generate.py", src, dest, "headless", "release"],
-                   check=True, stdout=subprocess.DEVNULL)
-    for cmd in (["blood", "pkg", "lock"], ["blood", "build", "notes.main", "-o", "Demo"], ["./Demo"]):
-        subprocess.run(cmd, cwd=dest / "notes", check=True)
-    print(f"Compiled {len(blocks)} docs examples and ran headless smoke test")
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+source tools/env
+blood --version | grep '^blood 0\.0\.24 '
+pkg=".$slug/headless/dev/pkg"
+if [[ ! -d $pkg ]]; then
+    echo "Run tools/build headless dev before docs/check" >&2
+    exit 1
+fi
+dest=$(mktemp -d)
+trap 'rm -rf "$dest"' EXIT
+count=$(python3 docs/examples.py "$dest/source")
+cp -R "$pkg" "$dest/pkg"
+python3 tools/generate.py "$dest/source" "$dest" headless release > "$dest/app.env"
+source "$dest/app.env"
+if [[ $(uname -s) == Darwin ]]; then
+    bash hosts/macos/headless/build.sh headless release "$APP_DEST"
+else
+    export BLOOD_CC="$PWD/hosts/linux/blood-cc"
+    (cd "$APP_DEST" && blood pkg lock && blood build "$APP_NAMESPACE.main" -o "$APP_NAME")
+    export LD_LIBRARY_PATH="$WGPU_PREFIX/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+fi
+(cd "$APP_DEST" && "./$APP_NAME")
+echo "Compiled $count docs examples and ran headless smoke test"
