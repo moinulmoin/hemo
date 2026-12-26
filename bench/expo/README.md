@@ -10,6 +10,10 @@ Build and run **Release**, not Expo Go or a development server:
 - Android: set up Android Studio, SDK and JDK for React Native, connect the
   target, and run `npm run android -- --device`. The generated Gradle project
   puts the release APK under `android/app/build/outputs/apk/release/`.
+  To build without installing, `npx expo prebuild --platform android --no-install`
+  then `cd android && ./gradlew :app:assembleRelease -PreactNativeArchitectures=arm64-v8a`.
+  Use `x86_64` instead on an x86 emulator for UI checks only; an ARM-only APK
+  can install there and still fail at launch in React Native's library loader.
 - iOS: on macOS with Xcode and CocoaPods, run `npm run ios -- --device`.
   Select a simulator or a provisioned iPhone; physical devices need a signing
   team. Both commands generate the native project on first use.

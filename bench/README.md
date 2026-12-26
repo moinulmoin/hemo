@@ -60,7 +60,7 @@ new account; HOME does not redirect native known folders. Use `--prebuilt` for
 cross-builds or provide local commands per `linux.json` (Windows use `npm.cmd`,
 `flutter.bat`). Paths resolve from repo root; `{out}` reads `tools/name`.
 Only X11 has been exercised. macOS WebKit helper attribution is unsupported, so
-macOS CPU and memory return gaps rather than a misleading parent-only sample.
+Tauri on macOS returns CPU and memory gaps rather than a parent-only sample.
 
 * Default 20 randomized paired rounds per app per mode. Warm = fresh process
   directly after a verified priming run. Cold = fresh process after file cache
@@ -69,7 +69,7 @@ macOS CPU and memory return gaps rather than a misleading parent-only sample.
   Otherwise cold is a typed gap. Profile data persists between runs, edits do not.
   Clock starts before spawn; stops on the calibrated filtered row after a real
   click and key. This measures visible response, not window creation.
-* After 30 s idle sum Linux PSS or Windows private bytes across descendants,
+* After 30 s idle sum Linux PSS, macOS USS or Windows private bytes across descendants,
   then sample CPU over 5 s (100% = one core). `--sudo-pss` uses noninteractive
   `sudo cat` on Linux smaps_rollup for sandboxed webview helpers. Check PID
   maps against the OS. GPU allocations are **unavailable**, not zero.
@@ -89,6 +89,21 @@ macOS CPU and memory return gaps rather than a misleading parent-only sample.
   for n≥20, and names losses without asserting significance. All data is private,
   including real hardware. Record GPU, CPU, OS, display, power, commit, SDKs,
   distribution and shared prerequisites alongside raw data before a full run.
+
+### Recorded wiring check (not a baseline)
+
+`raw/linux-smoke.jsonl` used Blood 0.0.24 at `32beeed` **before** the
+per-note storage change, the fixtures above, 4-vCPU Linux VM, Xvfb and
+software graphics. Command above plus `--prebuilt --rounds 1 --idle-seconds 4
+--cpu-seconds 2 --sudo-pss`. All four searches changed the expected first row.
+No file-cache drops, GPU counts or build times in this file. Tauri needed two
+attempts and consumed over one CPU core in the short idle sample; do not use
+the launch or idle results for rankings. Tauri's compressed payload was smaller
+than Blood's; Electron and Flutter showed less CPU activity. A zero CPU delta
+means below counter resolution, not that the app never wakes. A previous run
+stopped on WebKit calibration after compilation and was discarded. Calibration
+now retries once in a fresh process. Run `python3 bench/check.py` for the
+offline scoring and parser checks.
 
 ## Phones
 

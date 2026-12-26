@@ -88,20 +88,22 @@ class Probe:
 
     def calibrate(self, home):
         self.mouse.position = tuple(self.spec["search"])
-        with session(self.spec, home):
-            sleep(3)
-            self.empty = self.pixels()
-            self.type()
-            sleep(0.7)
-            self.filtered = self.pixels()
-            if self.empty == self.filtered:
-                raise ValueError(
-                    "search did not change the list; check screen coordinates"
-                )
-            self.keys.tap(keyboard.Key.backspace)
-            sleep(0.7)
-            if self.empty != self.pixels():
-                raise ValueError("search reset did not restore identical rows")
+        for delay in (3, 6):
+            with session(self.spec, home):
+                sleep(delay)
+                self.empty = self.pixels()
+                self.type()
+                sleep(0.7)
+                self.filtered = self.pixels()
+                if self.empty == self.filtered:
+                    continue
+                self.keys.tap(keyboard.Key.backspace)
+                sleep(0.7)
+                if self.empty == self.pixels():
+                    return
+        raise ValueError(
+            f"{self.spec['exe']}: search did not filter and reset; check coordinates"
+        )
 
     def launch(self, home):
         self.mouse.position = tuple(self.spec["search"])
@@ -147,14 +149,26 @@ class Probe:
             emit("scroll_frame_ms", ms, method="visible_pixel_change")
 
 
-def idle(proc, emit, args):
+def idle(proc, emit, args, app):
     def tree():
         return [proc, *proc.children(recursive=True)]
 
     def cpu():
         return {p.pid: sum(p.cpu_times()[:2]) for p in tree()}
 
-    key = "idle_pss_bytes" if SYSTEM == "linux" else "idle_private_bytes"
+    key = {
+        "linux": "idle_pss_bytes",
+        "windows": "idle_private_bytes",
+        "macos": "idle_uss_bytes",
+    }[SYSTEM]
+    if SYSTEM == "macos" and app not in ("blood", "electron", "flutter"):
+        for metric in (key, "idle_cpu_pct"):
+            emit(
+                metric,
+                code="Unsupported",
+                message="macOS WebKit helpers require independent attribution",
+            )
+        return
     try:
         memory = {}
         for p in tree():
@@ -172,9 +186,7 @@ def idle(proc, emit, args):
             elif SYSTEM == "windows":
                 memory[p.pid] = p.memory_info().private
             else:
-                raise NotImplementedError(
-                    "macOS WebKit helpers require independent attribution"
-                )
+                memory[p.pid] = p.memory_full_info().uss
         if memory.keys() != {p.pid for p in tree()}:
             raise ValueError("tree changed during memory sampling")
         emit(key, sum(memory.values()), processes=memory)
@@ -188,8 +200,6 @@ def idle(proc, emit, args):
     ) as e:
         emit(key, code=type(e).__name__, message=str(e))
     try:
-        if SYSTEM == "macos":
-            raise NotImplementedError("unattributed helpers")
         before = cpu()
         start = now()
         sleep(args.cpu_seconds)
@@ -268,7 +278,7 @@ def main():
                 sleep(args.idle_seconds)
                 if probe.pixels() != probe.empty:
                     raise ValueError(f"{app} did not return to a stable idle list")
-                idle(proc, emit, args)
+                idle(proc, emit, args, app)
                 probe.scroll(emit)
         for trial in range(1, args.rounds + 1):
             pairs = [(a, m) for a in apps for m in ("warm_ms", "cold_ms")]
