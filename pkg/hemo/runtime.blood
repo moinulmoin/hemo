@@ -9,7 +9,7 @@ struct Env {
     text_scale: f32 = 1.0
     reduced_motion: bool = false
 }
-struct Launch { session: u64, text: str = "", read_error: bool = false }
+struct Launch { session: u64, text: str = "", read_error: bool = false, files: Vec<MemoryItem> = [] }
 fn replace_editor(mut e: Editor, text: str, selection: ui.FieldSelection) {
     let revision = editor_revision(e) + 1
     e = editor(text, selection.anchor, selection.caret)
@@ -45,9 +45,11 @@ struct Runtime {
 fn start(launch: Launch, env: Env, snapshot: [u8]) -> Runtime {
     let s = init(launch)
     if !launch.read_error && snapshot.len > 0 && snapshot.len <= 65536 {
-        if load(snapshot) is .Some(draft) { s = draft.clone(); bind_session(mut s, launch.session) }
+        if load(snapshot) is .Some(draft) { app_restore(mut s, draft); bind_session(mut s, launch.session) }
     }
-    Runtime { state: move s, session: launch.session, env: env.clone() }
+    let out: Vec<Request> = []
+    if !launch.read_error { app_started(mut s, mut out) }
+    Runtime { state: move s, session: launch.session, env: env.clone(), out: move out }
 }
 fn draft_bytes(s: State) -> Vec<u8> {
     let data = save(s)
@@ -151,6 +153,30 @@ extern service Storage {
     fn start(op: i32, key: [u8], data: [u8]) -> u64 = "device_start";
     fn poll(job: u64, mut out: [u8]) -> i32 = "device_poll";
     fn close(job: u64) = "device_close";
+    fn scan(prefix: [u8]) -> u64 = "device_scan";
+    fn next(scan: u64, mut key: [u8], mut data: [u8]) -> i32 = "device_next";
+    fn end(scan: u64) = "device_end";
+}
+fn launch_items(prefix: str) -> Option<Vec<MemoryItem>> needs { Storage } {
+    if prefix.len == 0 { return .Some([]) }
+    let scan = Storage.scan(std.bytes.of_str(prefix))
+    if scan == 0 { return .None }
+    defer Storage.end(scan)
+    let items: Vec<MemoryItem> = []
+    let key: Vec<u8> = []
+    let data: Vec<u8> = []
+    key.resize_u8(96, 0u8)
+    data.resize_u8(65536, 0u8)
+    loop {
+        let code = Storage.next(scan, mut key, mut data)
+        if code < 0 { return .None }
+        if code == 0 { return .Some(move items) }
+        let k = (code / 100000).to_u64()
+        let n = (code % 100000).to_u64()
+        if k > key.len() || n > data.len() { return .None }
+        let value = try { std.text.from_utf8_slice(data[0..n])? } catch { std.Malformed => return .None }
+        items.push(MemoryItem { key: std.text.from_utf8_lossy(key[0..k]), value: value.clone() })
+    }
 }
 fn launch_data() -> Launch needs { Storage } {
     let buf: Vec<u8> = []
@@ -161,5 +187,6 @@ fn launch_data() -> Launch needs { Storage } {
     let text = try { std.text.from_utf8_slice(buf[0..n])? } catch {
         std.Malformed => return Launch { session, read_error: true }
     }
-    Launch { session, text: text.clone() }
+    let .Some(files) = launch_items(launch_prefix()) else { return Launch { session, read_error: true } }
+    Launch { session, text: text.clone(), files: move files }
 }

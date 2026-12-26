@@ -14,6 +14,27 @@ static int win_error(void) {
     return -1;
 }
 
+static int scan_open(DeviceScan *s) {
+    wchar_t root[1024], pattern[1200];
+    if (!app_files_dir(root, 1024) || swprintf(pattern, 1200, L"%ls\\file-*", root) <= 0) return 0;
+    s->first = 1;
+    s->dir = FindFirstFileW(pattern, &s->entry);
+    return s->dir != INVALID_HANDLE_VALUE || GetLastError() == ERROR_FILE_NOT_FOUND;
+}
+
+static int scan_key(DeviceScan *s) {
+    if (s->dir == INVALID_HANDLE_VALUE) return 0;
+    for (;;) {
+        if (!s->first && !FindNextFileW(s->dir, &s->entry))
+            return GetLastError() == ERROR_NO_MORE_FILES ? 0 : -1;
+        s->first = 0;
+        if (wcsncmp(s->entry.cFileName, L"file-", 5) ||
+            !WideCharToMultiByte(CP_UTF8, 0, s->entry.cFileName + 5, -1, s->file.key, 97, NULL, NULL) ||
+            !device_key(s->file.key)) continue;
+        return 1;
+    }
+}
+
 static int list_files(DeviceJob *j, const wchar_t *pattern) {
     WIN32_FIND_DATAW entry;
     HANDLE scan = FindFirstFileW(pattern, &entry);
