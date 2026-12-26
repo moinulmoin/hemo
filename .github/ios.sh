@@ -2,6 +2,7 @@
 set -euo pipefail
 test "$(uname -m)" = arm64
 xcrun --sdk iphonesimulator clang -std=c23 -fsyntax-only -x c /dev/null
+tools/build ios dev
 simulator=$(python3 - <<'PY'
 import json
 import subprocess
@@ -24,5 +25,4 @@ PY
 export APP_SIMULATOR="$simulator"
 trap 'xcrun simctl shutdown "$APP_SIMULATOR" || true' EXIT
 xcrun simctl bootstatus "$APP_SIMULATOR" -b
-tools/build ios dev
 tools/cli replay "$RUNNER_TEMP/notes.json" --on ios --json

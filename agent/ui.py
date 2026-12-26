@@ -70,7 +70,7 @@ class Host(Transport):
     def send(self, timeout=None):
         if timeout is None:
             timeout = 30 if self.external else 6
-            if self.starting and self.target == "android":
+            if self.starting and self.target in ("android", "ios"):
                 timeout = 60
         frame = self.request("see", {}, timeout=timeout)
         self.starting = False
