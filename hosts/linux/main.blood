@@ -10,6 +10,7 @@ pub fn main() -> u8 {
             sync_editor(mut rt, mut r)
             drain(mut rt, mut r)
         }
+        service_close(mut r)
     }
     0u8
 }
