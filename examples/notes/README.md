@@ -15,6 +15,15 @@ below the list; it flips the current theme for this session.
 | `note_draft.blood` | Temporary UI snapshots and restoration |
 | `app.json`, `ids.json` | Host bindings and control paths |
 
+From the SDK root, `tools/cli ui source ID` locates a control without an app
+build. After a dev build, `tools/cli ui see --compact --on linux` lists controls.
+Use `--json` for full output. Tap an editor before typing. To build and check
+the title in one session on an isolated Linux display:
+
+```sh
+tools/cli ui run --on linux --build 'tap text' 'type text Day trip' 'expect title Day trip' shot --out proof.png
+```
+
 ## Using Notes
 
 The first 1,000 notes have empty bodies. Search matches any part of the body
