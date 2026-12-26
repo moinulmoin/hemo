@@ -12,6 +12,7 @@ dir=$tmp/AppDir
 mkdir -p "$dir/usr/bin"
 install "$app/$exe" "$dir/usr/bin/app"
 install "$app/libwgpu_native.so" "$dir/usr/bin/"
+install -Dm644 "$(dirname "$0")/wgpu-native.LICENSE" "$dir/usr/share/licenses/wgpu-native/LICENSE"
 strip --strip-unneeded "$dir/usr/bin/app"
 ln -s usr/bin/app "$dir/AppRun"
 printf '[Desktop Entry]\nType=Application\nName=%s\nExec=AppRun\nIcon=app\nCategories=Utility;\n' "$exe" > "$dir/app.desktop"
