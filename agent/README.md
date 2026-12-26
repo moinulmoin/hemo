@@ -18,7 +18,8 @@ agent/ui.py mcp
 It returns one row per ID in order: file, one-based line and enclosing function.
 Missing or ambiguous declarations yield `UnknownSource` and a nonzero exit;
 other IDs still return results. MCP `source` takes `{"ids":["save","text"]}`.
-These are widget declarations, not event handlers or runtime visibility checks.
+These are widget declarations in the app's `.blood` files (excluding
+`test.blood`), not event handlers or runtime visibility checks.
 
 `ui run` executes quoted steps in a single dev app and stops on the first
 failure. `--build` builds that target once before launch; omit to use an

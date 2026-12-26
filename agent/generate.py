@@ -7,17 +7,22 @@ import sys
 KEY = r"[A-Za-z0-9_.-]+"
 
 
-def declarations(directory):
-    paths, lines = {}, {}
+def app_files(directory):
+    return [p for p in sorted(directory.glob("*.blood")) if p.name != "test.blood" and p.is_file()]
+
+
+def scan(path, paths, lines):
     parents = []
     function = None
-    code = (directory / "app.blood").read_text(encoding="utf-8")
+    code = path.read_text(encoding="utf-8")
+    filename = path.name
     views = {"v", *re.findall(r"\bmut\s+(\w+)\s*:\s*ui\.View\b", code)}
     view = "(?:" + "|".join(sorted(views)) + ")"
     widget = re.compile(rf'(?:\b{view}\.\w+\(|\b(?:kit_\w+|show_editor)\([^()]*?mut\s+{view},)\s*"({KEY})(\$\{{[^}}]+\}})?"')
 
     def remember(key):
-        if lines.setdefault(key, (number, function)) != (number, function):
+        found = (filename, number, function)
+        if lines.setdefault(key, found) != found:
             lines[key] = None
 
     for number, line in enumerate(code.splitlines(), 1):
@@ -36,10 +41,15 @@ def declarations(directory):
                 remember(key + "*")
                 continue
             remember(key)
-            path = "/".join([p[1] for p in parents] + [key])
-            paths[path] = key
+            paths["/".join([p[1] for p in parents] + [key])] = key
             if "=>" in line[match.end():]:
                 parents.append((indent, key))
+
+
+def declarations(directory):
+    paths, lines = {}, {}
+    for path in app_files(directory):
+        scan(path, paths, lines)
     manifest = directory / "app.json"
     if manifest.exists():
         for editor in json.loads(manifest.read_text(encoding="utf-8")).get("editors", []):
@@ -74,8 +84,7 @@ def generate(directory, dest):
         expr = f'ui.key("{parts[0]}")' + "".join(f'.child("{p}")' for p in parts[1:])
         output.append(f'    if id.bits == {expr}.bits {{ return "{key}" }}')
     output.extend(['    ""', "}"])
-    code = (directory / "app.blood").read_text(encoding="utf-8")
-    if re.search(r"(?m)^\s*(?:pub )?fn dynamic_id\(", code):
+    if any(re.search(r"(?m)^\s*(?:pub )?fn dynamic_id\(", p.read_text(encoding="utf-8")) for p in app_files(directory)):
         output.extend(["fn agent_resolve(s: State, id: ui.Id) -> str {", "    let key = agent_id(id)",
                        '    if key == "" { return dynamic_id(s, id) }', "    key", "}"])
     else:

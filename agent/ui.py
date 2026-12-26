@@ -35,7 +35,7 @@ def location(control, lines):
 def source(control):
     found = location(control, LINES)
     if found:
-        return f"{SOURCE}:{found[0]}"
+        return f"{SOURCE.with_name(found[0])}:{found[1]}"
 
 
 def sources(ids):
@@ -46,8 +46,8 @@ def sources(ids):
     for key in ids:
         row = dict(version=1, op="source")
         found = location(key, lines)
-        if found and found[1]:
-            row["result"] = dict(id=key, file=SOURCE.as_posix(), line=found[0], function=found[1])
+        if found and found[2]:
+            row["result"] = dict(id=key, file=SOURCE.with_name(found[0]).as_posix(), line=found[1], function=found[2])
         else:
             row["failure"] = dict(code="UnknownSource", id=key, message="No unique declaration for this control ID")
         rows.append(row)
