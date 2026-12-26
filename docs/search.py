@@ -13,7 +13,7 @@ def reference():
         ROOT / "examples/notes/app.blood": "init draw on can_back save load",
         ROOT / "hosts/linux/editor.blood": "editor editor_text editor_selection show_editor apply_edit",
     }
-    runtime = "Launch Env Platform SizeClass Event Ticket Failure Outcome Request Action Memory replace_editor"
+    runtime = "Launch Env Platform SizeClass Event Ticket Failure Outcome Request DeviceAction Memory replace_editor"
     for path in sorted((ROOT / "pkg" / (ROOT / "tools/name").read_text().strip()).glob("*.blood")):
         sources[path] = runtime
     for path in sorted((ROOT / "kit").glob("*.blood")):

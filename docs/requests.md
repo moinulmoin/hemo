@@ -23,8 +23,21 @@ ticket; cancellation in the same batch suppresses its write. It does not
 undo a rename. Don't reuse IDs, even on retry.
 
 For HTTPS, settings, clipboard or opening links, check the generated
-`Request` declaration first. If it exposes Device, look up the action type
-in `docs api` and use a fresh ticket just as for Write. Reject plain HTTP;
-distinguish a non-success HTTP status from a transport failure. Do not
-include secrets in URLs or recorded text. A declared operation can still
-return Unsupported on a particular host.
+`Request` declaration first. Device takes a fresh Ticket then a DeviceAction.
+Get takes a URL; Post takes the URL and a UTF-8 body. Use HTTPS only (also
+for OpenLink), at most 2,048 URL bytes, no credentials or spaces. Check the
+status code in Response before using its text: HTTP 404 is not a Network
+failure. Never include secrets in URLs or recorded text. ReadClipboard
+returns Text; WriteClipboard takes text. Even declared operations may
+return Unsupported or Denied on a particular host.
+
+This helper only queues the operation; call it from `on`, not `draw`.
+In a host test use the runtime's Memory service with a queued Response
+instead of contacting a real endpoint. See tests/main.blood for the fixture.
+
+```blood
+fn enqueue_get(s: State, id: u64, url: str, mut out: Vec<Request>) {
+    let ticket = Ticket { session: s.session, id }
+    out.push(.Device(ticket, .Get(url.clone())))
+}
+```

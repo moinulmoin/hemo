@@ -1,7 +1,8 @@
 # Testing: check, record and replay
 
 Run the CLI's `check --app . --json` from the app. Build a development
-target for control, not a release. Start with `ui see` and prefer stable
+target with `build --app . --target headless --dev` for control, not a
+release. Start with `ui see --on headless` and prefer stable
 IDs or an exact role and name. A session reference expires on restart.
 Do not resolve ambiguous controls by guessing screen coordinates.
 Use one literal key per line and indent children under their parent.
