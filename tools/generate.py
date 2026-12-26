@@ -38,7 +38,7 @@ def descriptor(src):
     return d
 
 
-def bindings(d):
+def bindings(d, source):
     fields = d.get("editors", [])
     session = f's.{d["session"]} = session' if "session" in d else ""
     focus = f's.{d["focus"]}' if "focus" in d else "false"
@@ -48,6 +48,11 @@ def bindings(d):
     yield f'namespace {d["namespace"]}'
     yield f'fn launch_prefix() -> str {{ "{d.get("launchFiles", "")}" }}'
     yield f'fn window_title() -> str {{ "{d["name"]}" }}'
+    hooks = set(re.findall(r"^\s*(?:pub\s+)?fn\s+(restore|started)\s*\(", source, re.M))
+    restore = "restore(mut s, draft)" if "restore" in hooks else "s = draft.clone()"
+    started = "started(mut s, mut out)" if "started" in hooks else ""
+    yield f'fn app_restore(mut s: State, draft: State) {{ {restore} }}'
+    yield f'fn app_started(mut s: State, mut out: Vec<Request>) {{ {started} }}'
     yield f'fn bind_session(mut s: State, session: u64) {{ {session} }}'
     yield f'fn app_focus(s: State) -> bool {{ {focus} }}'
     yield f'fn set_app_focus(mut s: State, focus: bool) {{ {setter} }}'
@@ -138,8 +143,9 @@ def assemble(src, dest, target, mode):
             code = code.replace(f'name: "{template}"', f'name: "{ns}"')
             code = code.replace('"device_close"', '"device_close", "device_scan", "device_next", "device_end"')
         file.write_text(code)
-    (app / "bindings.blood").write_text("\n".join(bindings(d)) + "\n")
     shutil.copy2(src / "app.blood", app)
+    generated = bindings(d, (app / "app.blood").read_text())
+    (app / "bindings.blood").write_text("\n".join(generated) + "\n")
     (dest / "sources.json").write_text(json.dumps({str(app / "app.blood"): str(src / "app.blood")}))
     if mode == "dev":
         subprocess.run([sys.executable, "agent/generate.py", src, app], check=True)
