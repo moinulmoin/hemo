@@ -10,9 +10,9 @@ import zipfile
 from windows import APPS, Guard, launch, mss, probe
 
 
-def calibrate(app, guard, screen, portable):
+def calibrate(app, guard, screen, portable, delay):
     with launch(app, guard, portable=portable) as (_, hwnd, box, search, _):
-        time.sleep(3)
+        time.sleep(delay)
         guard.position(hwnd, *search)
         time.sleep(0.3)
         original = screen.grab(box).rgb
@@ -21,8 +21,10 @@ def calibrate(app, guard, screen, portable):
         filtered = screen.grab(box).rgb
         guard.key(hwnd, 8)
         time.sleep(1)
-        if original == filtered or original != screen.grab(box).rgb:
-            raise RuntimeError("Failed calibration")
+        if original == filtered:
+            return "No visible search change"
+        if original != screen.grab(box).rgb:
+            return "Initial row did not restore"
         return original, filtered
 
 
@@ -58,10 +60,16 @@ def control(dist, revision):
                             key = app, portable
                             try:
                                 if not trial:
-                                    expected[key] = calibrate(
-                                        app, guard, screen, portable
-                                    )
-                                    row["calibrated"] = True
+                                    row["calibration_failures"] = []
+                                    for delay in (3, 6, 9):
+                                        pair = calibrate(
+                                            app, guard, screen, portable, delay
+                                        )
+                                        if isinstance(pair, tuple):
+                                            expected[key] = pair
+                                            break
+                                        row["calibration_failures"].append(pair)
+                                    row["calibrated"] = key in expected
                                 elif key in expected:
                                     args = app, guard, screen, expected[key]
                                     probe(*args, portable=portable)
