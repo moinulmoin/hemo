@@ -130,13 +130,14 @@ GPU require independent physical-device instrumentation and remain typed gaps.
 Neither phone runner has been validated against a physical device. Do not compare
 Appium time with adb time, or APK sizes with IPA sizes.
 
-## Agent editing pilot
+## Agent editing trials
 
 `python3 bench/agent.py --model MODEL` emits JSONL requests, shuffled with a
-fixed seed, for all six UI sources and two identical tasks (Save label, default
-title). Electron and Tauri share UI source. This tests exact source edits only,
+fixed seed, for all six UI sources and five common tasks (Save button, default
+title, search hint, editor label, and row height including virtualization
+offsets). Default `--runs 3`. Electron and Tauri share UI source. This tests exact source edits only,
 not general agent productivity or end-to-end UI control. Each request requires a
-fresh context, no tools, one response, ≤32k total tokens and ≤90 s. Use the
+fresh context, no tools, one response, ≤40k total tokens and ≤90 s. Use the
 same model, reasoning level, tool policy, host and budget. Never include tests
 or expected answers. `--driver bench/local_model.py` runs against an existing
 local Chat Completions server on port 8000 (exact model ID, temperature 0,
@@ -146,9 +147,49 @@ from stdin, writing `{"machine":"lab","model":"MODEL","tokens":123,"turns":1,
 Score is exact changed lines, order independent; no generated code executes.
 Malformed answers count as failures; missing driver telemetry is a gap.
 
+`raw/agent-edits.jsonl` records 90 independent one-turn attempts on the UI
+source from `f47b3fc`. For this run the driver was six isolated agents per
+batch on the same host. Each received only the task and its framework's
+file contents with `1|`-style line numbers, no answers or other apps. Model
+`openai/gpt-6.3-astra`, medium effort, no tools except returning the patch.
+We rotated the framework order, running the same task concurrently for the six.
+Token counts include the platform instructions, source, response and cached
+input. Seconds are rounded from submission to completion timestamps with
+one-second resolution, including scheduling. A one-second difference is not
+strong evidence of a speed difference. `request_sha256` covers the structured
+request before formatting. Source lengths are UTF-8 bytes, not billed tokens.
+The full Blood app and UI helpers include features the fixtures lack (e.g.
+per-note storage migration and recovery). This is a comparison of these
+templates, not of language verbosity. No claims about multi-turn correctness
+or developer productivity can be inferred.
+
 `raw/agent-pilot.jsonl` is **one pair**, title task only, at `09e5586`.
 Two isolated concurrent agents on the same VM, same model and medium reasoning,
 no tool use except returning the answer. Total tokens include platform context;
 elapsed wall time from batch submission to completion rounded to seconds,
 including scheduling. Both passed; Blood required four lines rather than one,
 more tokens and more time on this pair. This is not a ranking.
+
+## Hosted desktop builds and a reserved Windows run
+
+`python bench/ci.py` is the entry point for the manual desktop workflow on
+fresh Windows x64 and macOS arm64 VMs. It records clean and label-change
+times for the release commands, restores the original source, rebuilds, and
+packages just the runtime payload with ZIP. These times include different
+packaging steps and may include first dependency downloads. Do not pool with
+tar.xz runs. On Mac the runner records when a window appears as `window_ms`
+if actual input is unavailable; never compare that to `warm_ms`. Window-server,
+screen-capture and input permissions are not changed. A VM is not a GPU result.
+
+For Windows, extract the **outer** CI artifact into a fresh reserved folder.
+Leave `blood.zip`, `electron.zip`, `tauri.zip`, and `flutter.zip` zipped.
+Verify the trusted source revision and use Python 3.12 with `psutil==7.2.2`
+and `mss==10.2.0`. On a dedicated unlocked desktop without other users,
+run `python windows.py --reserved --revision FULL_SHA` with `windows.py`
+copied beside the archives. It injects actual mouse and keyboard events.
+The runner sets temporary and app profile paths below the working directory.
+It rejects loss of foreground, unverified search or unexpected input. Discard
+an interrupted run, never resume its partial data. `windows.jsonl` is produced
+only after all 20 shuffled rounds. The same caveats on observed scroll and
+process accounting apply as above. No cache eviction or OS setting changes.
+Remove the working directory after exporting the raw data.
