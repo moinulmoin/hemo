@@ -1,9 +1,21 @@
 # Notes
 
-Build the same `app.blood` on each host. At 600 logical points and above, the
+Build the same sources on each host. At 600 logical points and above, the
 list and editor share a window. Smaller windows open the current note. Use
 **‹ Notes** or system Back to return to the list. The appearance button is
 below the list; it flips the current theme for this session.
+
+## Source map
+
+| File | Responsibility |
+| --- | --- |
+| `app.blood` | State, messages, `draw`, `on`, `sidebar`, `detail` and lifecycle hooks |
+| `notebook.blood` | Note and book types, titles, search, selection and ordering |
+| `note_store.blood` | Disk reads, migration, saved files and request queue |
+| `note_draft.blood` | Temporary UI snapshots and restoration |
+| `app.json`, `ids.json` | Host bindings and control paths |
+
+## Using Notes
 
 The first 1,000 notes have empty bodies. Search matches any part of the body
 or note number, ignoring ASCII case. The first nonblank line labels the row
@@ -46,15 +58,16 @@ files, malformed legacy data or unreadable notes block writes. A UI draft
 stores only the selection, current note, unsaved changes and view state;
 drafts over 65,536 encoded bytes are not restored.
 
-After both dev builds, run on an isolated X11 display:
+After a dev build, run the relevant check for your target. For example, on an isolated X11 display:
 
 ```sh
-agent/ui.py ui examples/notes/library.json --on headless,linux
-/usr/bin/python3 examples/notes/storage.py headless linux
+agent/ui.py ui examples/notes/library.json --on linux
+/usr/bin/python3 examples/notes/storage.py linux
 ```
 
 The trace searches for the last row, saves two notes, reopens, cancels and
 confirms deletion, and reopens again to check the other note survived.
-The storage check imports legacy data, then searches 1,000 files of 2,048
+The storage check also needs the headless dev build for import and size-limit
+checks. It then searches 1,000 files of 2,048
 bytes each, edits and saves the last, sends SIGKILL, verifies every file after
 reopen and removes the index to test recovery.

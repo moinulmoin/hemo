@@ -1,41 +1,5 @@
 namespace notes
 
-@derive(Copy)
-struct Paper {
-    theme: ui.tokens.Theme
-    page: ui.Color
-    rail: ui.Color
-    ink: ui.Color
-    quiet: ui.Color
-    accent: ui.Color
-    highlight: ui.Color
-    danger: ui.Color
-}
-fn pigment(hex: u32) -> ui.Color { ui.Color.from_rgb(hex, 1.0) }
-fn paper(dark: bool) -> Paper {
-    if dark {
-        Paper {
-            theme: .Dark, page: pigment(0x191d23), rail: pigment(0x10141a)
-            ink: pigment(0xf5f4ef), quiet: pigment(0xa5b0bd), accent: pigment(0xffc775)
-            highlight: pigment(0x403529), danger: pigment(0xff9a91)
-        }
-    } else {
-        Paper {
-            theme: .Light, page: pigment(0xfffefa), rail: pigment(0xf4f2ec)
-            ink: pigment(0x222732), quiet: pigment(0x5e6670), accent: pigment(0x8e4904)
-            highlight: pigment(0xffe6b5), danger: pigment(0xa72c26)
-        }
-    }
-}
-fn type_style<M>(mut v: ui.View<M>, color: ui.Color, size: f32, face: u8) -> ui.StyleId {
-    v.style(ui.Style { color: .Some(color), font: ui.Font.sized(size, face) })
-}
-fn kit_editor_style<M>(mut v: ui.View<M>) -> ui.StyleId {
-    if v.open.len() == 0 { return ui.StyleId.none() }
-    let root = v.decl.style_of(v.open[0].to_u64())
-    let .Some(ink) = root.color else { return ui.StyleId.none() }
-    v.style(ui.Style { color: .Some(ink), bg: root.bg, pad: ui.Insets.xy(0.0, 6.0) })
-}
 fn kit_button<M>(mut v: ui.View<M>, key: str, label: str, move msg: M, p: Paper, kind: ui.kit.ButtonKind) {
     let fg = match kind { .Danger => p.danger, .Primary => p.page, .Ghost => p.accent, _ => p.ink }
     let bg = match kind { .Primary => p.accent, .Secondary => p.rail, _ => ui.Color.clear() }
@@ -46,6 +10,7 @@ fn kit_button<M>(mut v: ui.View<M>, key: str, label: str, move msg: M, p: Paper,
     })
     v.button_box(key, label, .Hug, .Fixed(44.0), st, move msg)
 }
+
 fn kit_item<M>(mut v: ui.View<M>, key: str, label: str, selected: bool, move msg: M, p: Paper) {
     let st = v.style(ui.Style {
         bg: .Some(if selected { p.highlight } else { ui.Color.clear() })
@@ -56,6 +21,7 @@ fn kit_item<M>(mut v: ui.View<M>, key: str, label: str, selected: bool, move msg
     v.button_box(key, label, .Fill, .Fixed(48.0), st, move msg)
     v.describe(if selected { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
 }
+
 fn kit_search<M>(mut v: ui.View<M>, key: str, field: ui.TextField, p: Paper, send: |move ui.FieldChange| -> M) {
     let st = v.style(ui.Style {
         bg: .Some(p.page), color: .Some(p.ink), radius: 10.0, pad: ui.Insets.xy(14.0, 0.0)
@@ -64,6 +30,7 @@ fn kit_search<M>(mut v: ui.View<M>, key: str, field: ui.TextField, p: Paper, sen
     })
     v.text_field(key, "Search notes", field, ui.FieldSpec { style: st, h: .Fixed(44.0) }, |move c| send(move c))
 }
+
 fn form_row<M>(mut v: ui.View<M>, key: str, label: str, p: Paper, control: |mut ui.View<M>| -> ()) {
     v.row(key, ui.Box { align: .Center, gap: 8.0, min_h: 44.0 }) { mut v =>
         let st = type_style(mut v, p.quiet, 14.0, ui.FACE_MEDIUM)
@@ -71,6 +38,7 @@ fn form_row<M>(mut v: ui.View<M>, key: str, label: str, p: Paper, control: |mut 
         control(mut v)
     }
 }
+
 fn notice<M>(mut v: ui.View<M>, key: str, title: str, hint: str, p: Paper, error: bool) {
     v.col(key, ui.Box { gap: 6.0, pad: ui.Insets.all(12.0) }) { mut v =>
         let st = type_style(mut v, if error { p.danger } else { p.ink }, 17.0, ui.FACE_SEMIBOLD)
@@ -80,10 +48,12 @@ fn notice<M>(mut v: ui.View<M>, key: str, title: str, hint: str, p: Paper, error
         v.text("hint", hint, body)
     }
 }
+
 fn kit_navigation<M>(mut v: ui.View<M>, wide: bool, browsing: bool, list: |mut ui.View<M>| -> (), detail_pane: |mut ui.View<M>| -> ()) {
     if wide || browsing { list(mut v) }
     if wide || !browsing { detail_pane(mut v) }
 }
+
 fn kit_dialog<M>(mut v: ui.View<M>, key: str, title: str, hint: str, p: Paper, choices: |mut ui.View<M>| -> ()) {
     v.col(key, ui.Box { align: .Center, pad: ui.Insets.all(16.0), h: .Fill, justify: .Center }) { mut v =>
         let card = v.style(ui.Style { bg: .Some(p.rail), radius: 18.0, pad: ui.Insets.all(20.0) })
