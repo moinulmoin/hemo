@@ -46,8 +46,8 @@ phone fixtures, not entries in this desktop run.
   a directory instead of asking the platform for one; Tauri joins a local
   path. Neither copies a profile or adds a startup timer. App-specific file
   checks, engine initialization and any crash recovery after forced exits are
-  **inside** the interval. No default-profile control was run, so the cost of
-  portable paths is unknown, not proven zero.
+  **inside** the interval. No default-profile control was run on the laptop.
+  See the separate hosted control below.
 * [One probe](windows.py) starts just before spawn, polls for a visible window
   (5 ms sleep), activates it if necessary, waits for the calibrated initial
   row, clicks Search, types `9` once and waits for the exact filtered crop
@@ -60,6 +60,51 @@ phone fixtures, not entries in this desktop run.
   1,209 ms Flutter and 652 ms Tauri medians cannot be attributed separately
   to startup, input processing or observation. These are fixture-level
   end-to-end measurements, not time to first frame or intrinsic engine costs.
+
+### Windows Server 2025 hosted control (VM only)
+
+[Run](https://github.com/moinulmoin/hemo/actions/runs/52020868134) at
+`dec33ab` · [raw data](raw/windows-control.jsonl). Ten shuffled pairs per
+app, each mode primed immediately before measurement. Default uses normal
+OS data and temporary paths; portable redirects them as in the laptop run.
+Both use the same local executable and working directory per app. All 80
+timed searches verified. The first Tauri default calibration did not restore
+the initial row; a fresh calibration succeeded before timing. An [earlier
+run](raw/windows-control-first.jsonl) without calibration retries missed that
+mode entirely. It is retained separately and not pooled.
+
+| Warm ms | Default median | Portable median | Median paired portable − default | Portable slower |
+|---|---:|---:|---:|---:|
+| Hemo | 307.2 | 315.7 | −3.7 | 5/10 |
+| Tauri | 554.7 | 562.9 | −4.1 | 4/10 |
+| Electron | 344.4 | 326.8 | −14.0 | 2/10 |
+| Flutter | 764.0 | 802.7 | +4.2 | 6/10 |
+
+Differences are calculated within pairs before taking the median. Neither
+Flutter nor Tauri shows a consistent large portable-path penalty on this VM.
+This does not prove zero overhead on a different machine.
+
+| Stage medians, ms | Window | Activation | Initial row | First change | Further settling | Input to exact result |
+|---|---:|---:|---:|---:|---:|---:|
+| Hemo default | 45.1 | 111.0 | 32.5 | 109.3 | 0.0 | 109.3 |
+| Hemo portable | 46.2 | 136.9 | 32.0 | 101.7 | 0.0 | 101.7 |
+| Tauri default | 23.6 | 28.8 | 436.5 | 74.6 | 0.0 | 74.6 |
+| Tauri portable | 24.8 | 27.5 | 436.7 | 76.1 | 0.0 | 76.1 |
+| Electron default | 109.8 | 27.9 | 133.8 | 70.7 | 0.0 | 70.7 |
+| Electron portable | 111.9 | 21.3 | 124.7 | 65.1 | 0.0 | 65.1 |
+| Flutter default | 446.4 | 1.7 | 49.4 | 162.2 | 137.6 | 267.6 |
+| Flutter portable | 435.9 | 1.6 | 51.1 | 130.7 | 170.5 | 317.0 |
+
+Window is spawn to a visible client; activation includes raising and checking
+focus. Initial row ends when the original pixels match. First change is from
+the search action to **any** changed pixels, not necessarily legible results.
+Further settling is the remainder until the exact filtered crop matches.
+The last column includes both; separate medians need not add. Zero rounded
+settling means the same capture generally met both conditions. Flutter took
+longer to meet the exact-pixel test after motion began. Tauri spent most of
+its interval waiting for the original list after activation. Hemo spent
+substantial time acquiring focus. The common check does not impose equal
+delay; do not subtract these VM observations from the laptop results.
 
 Separate [Windows VM builds](raw/windows-build.jsonl), all `d9e227a`
 before Hemo size optimization, one observation each:
