@@ -21,7 +21,7 @@ fn inspect_scene(w: ui.Scene<Msg>, r: Runtime) -> Frame {
     for n in nodes {
         let at = n.label_at.to_u64()
         let name = std.text.from_utf8_lossy(raw[at..at + n.label_len.to_u64()])
-        let id = agent_id(ui.Id { bits: n.id })
+        let id = agent_resolve(r.state, ui.Id { bits: n.id })
         items.push(Node { id: id.clone(), uid: n.id, name: move name, role: n.role,
             x: n.x + n.w / 2.0, y: n.y + n.h / 2.0, focused: w.focused().bits == n.id })
     }

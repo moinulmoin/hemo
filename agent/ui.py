@@ -24,6 +24,10 @@ ROLES = {5: "heading", 6: "label", 7: "button", 8: "editor"}
 def source(control):
     if isinstance(control, str) and control in LINES:
         return f"{SOURCE}:{LINES[control]}"
+    if isinstance(control, str):
+        for key, number in LINES.items():
+            if key.endswith("*") and control.startswith(key[:-1]):
+                return f"{SOURCE}:{number}"
 
 
 def xdo(*args):
@@ -60,10 +64,17 @@ class Host(Transport):
 
     def activate(self, node):
         import pyatspi
-        matches = [child for app in pyatspi.Registry.getDesktop(0) if app.get_process_id() == self.proc.pid
-                   for child in app if child.name == node["name"]]
+        deadline = time.monotonic() + 2
+        matches = []
+        while not matches and time.monotonic() < deadline:
+            for app in pyatspi.Registry.getDesktop(0):
+                if app.get_process_id() == self.proc.pid:
+                    matches.extend(child for child in app if child.name == node["name"]
+                                   and child.getRole() == pyatspi.ROLE_PUSH_BUTTON)
+            if not matches:
+                time.sleep(.05)
         if len(matches) != 1 or not matches[0].queryAction().doAction(0):
-            raise ValueError("accessibility action unavailable")
+            raise Failure("Unsupported", "accessibility action unavailable")
 
     def action(self, op, node, text=""):
         if self.target == "headless" or self.external:
@@ -134,7 +145,8 @@ class Host(Transport):
         node["uid"] = int(node["ref"].split(":")[1])
         if op == "type":
             focused = node["focused"] or (node["id"] == "text" and any(
-                n["focused"] and n["role"] == "editor" for n in frame["nodes"]))
+                not n["id"] and n["focused"] and n["role"] == "editor" and n["name"] == node["name"]
+                for n in frame["nodes"]))
             if node["role"] != "editor" or not focused:
                 raise ValueError("tap the editor before typing")
             left = step.get("left", 0)
@@ -160,12 +172,27 @@ def summary(frame):
     return {k: frame.get(k) for k in ("text", "status", "pending")}
 
 
-def run(trace, target, record=False, emit=print):
-    if trace.get("version") != 1 or not isinstance(trace.get("steps"), list):
-        raise ValueError("expected protocol version 1 and steps")
+@contextlib.contextmanager
+def session(target):
     with tempfile.TemporaryDirectory() as tmp, contextlib.closing(Host(target, tmp)) as host:
         host.open()
-        last = {}
+        host.last = {}
+        yield host
+
+
+def validate(trace, replay=False):
+    if not isinstance(trace, dict) or trace.get("version") != 1 or not isinstance(trace.get("steps"), list) or not trace["steps"]:
+        raise Failure("InvalidTrace", "expected protocol version 1 and nonempty steps")
+    for index, step in enumerate(trace["steps"], 1):
+        if not isinstance(step, dict) or not isinstance(step.get("op"), str):
+            raise Failure("InvalidStep", "expected action object with op", step=index)
+        if replay and not isinstance(step.get("expect"), dict):
+            raise Failure("InvalidTrace", "replay requires a recorded trace", step=index)
+
+
+def run(trace, target, record=False, emit=print, live=None):
+    validate(trace)
+    with contextlib.nullcontext(live) if live else session(target) as host:
         for index, step in enumerate(trace["steps"], 1):
             try:
                 frame = host.step(step)
@@ -174,28 +201,42 @@ def run(trace, target, record=False, emit=print):
                     step["expect"] = state
                     if host.control:
                         step["control"] = host.control
+                        if isinstance(step.get("target"), dict) and "ref" in step["target"]:
+                            step["target"] = host.control
                         if host.source:
                             step["source"] = host.source
+                if step.get("control", host.control) != host.control:
+                    raise Failure("Mismatch", "selector resolved to a different control",
+                                  expected=step["control"], observed=host.control)
                 if "expect" in step and step["expect"] != state:
                     raise Failure("Mismatch", "semantic state differs", expected=step["expect"], observed=state)
-                diff = {k: v for k, v in state.items() if last.get(k) != v}
+                diff = {k: v for k, v in state.items() if host.last.get(k) != v}
                 if host.image:
                     diff["png"] = base64.b64encode(host.image).decode()
                 emit(json.dumps(dict(version=1, host=target, step=index, op=step["op"],
                                      result=frame if step["op"] == "see" else diff), ensure_ascii=False))
-                last = state
+                host.last = state
             except Exception as e:
                 control = host.control or step.get("control") or step.get("target")
+                if isinstance(control, dict) and "id" in control:
+                    control = control["id"]
+                if step["op"] == "wait" and isinstance(step.get("until"), dict):
+                    control = next((k for k in step["until"] if source(k)), None)
                 details = e.details if isinstance(e, Failure) else dict(code="InvalidStep", message=str(e))
                 details.update(host=target, step=index, action=step["op"], control=control,
                                source=host.source or source(control) or step.get("source"))
                 raise Failure(**details) from e
 
 
+class Parser(argparse.ArgumentParser):
+    def error(self, message):
+        raise Failure("InvalidArguments", message)
+
+
 def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("command", choices=["ui", "record", "replay"])
-    parser.add_argument("trace")
+    parser = Parser()
+    parser.add_argument("command", choices=["ui", "record", "replay", "mcp"])
+    parser.add_argument("trace", nargs="?")
     parser.add_argument("args", nargs="*")
     parser.add_argument("--on", default="headless")
     parser.add_argument("--json", action="store_true")
@@ -203,8 +244,16 @@ def main():
     parser.add_argument("--timeout-ms", type=int)
     parser.add_argument("--out", type=Path)
     args = parser.parse_args()
+    if args.command == "mcp":
+        from server import serve
+        return serve(sys.modules[__name__], args.on)
+    if not args.trace:
+        parser.error("provide an action, trace path, or - for stdin")
     if args.command == "ui" and args.trace in ("see", "tap", "activate", "back", "type", "wait", "shot", "reopen"):
         step = {"op": args.trace}
+        n = {"tap": 1, "activate": 1, "type": 2}.get(args.trace, 0)
+        if len(args.args) != n:
+            parser.error(f"{args.trace} needs {n} arguments")
         if args.trace in ("tap", "type", "activate"):
             step["target"] = args.args[0]
         if args.trace == "type":
@@ -215,8 +264,7 @@ def main():
         trace = dict(version=1, steps=[*steps, step])
     else:
         trace = json.loads(sys.stdin.read() if args.trace == "-" else Path(args.trace).read_text(encoding="utf-8"))
-    if args.command == "replay" and not all("expect" in step for step in trace["steps"]):
-        raise ValueError("replay requires a recorded trace")
+    validate(trace, args.command == "replay")
     recording = args.command == "record"
     targets = TARGETS if args.on == "all" else args.on.split(",")
     if recording and (not args.out or len(targets) != 1):
@@ -246,5 +294,6 @@ if __name__ == "__main__":
     try:
         main()
     except Exception as e:
-        print(json.dumps({"version": 1, "failure": e.args[0] if e.args else str(e)}, default=str))
+        details = e.details if isinstance(e, Failure) else dict(code="InvalidInput", message=str(e))
+        print(json.dumps({"version": 1, "failure": details}, default=str))
         sys.exit(1)

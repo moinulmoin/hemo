@@ -7,7 +7,7 @@ Package {
         Dep { name: "ui.doc", source: .Path { path: "../pkg/ui/doc" } }
     ]
     ffi: Ffi {
-        symbols: ["app_session", "note_read", "note_write", "device_start", "device_poll", "device_close", "agent_read", "agent_write", "agent_draft"]
+        symbols: ["app_session", "note_read", "note_write", "device_start", "device_poll", "device_close", "agent_read", "agent_write", "agent_draft", "linux_editor_*"]
         common: Link { c_sources: ["storage.c", "wire.c"], libs: ["curl"] }
     }
 }
