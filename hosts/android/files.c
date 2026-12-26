@@ -1,10 +1,27 @@
 #include <jni.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <stdatomic.h>
 
 extern int32_t blood_android_register_view(uint64_t);
 
-static jboolean files(JNIEnv *env, jclass cls, jstring path) {
+static JavaVM *jvm;
+static jclass activity;
+static jmethodID preview;
+static atomic_int dark_mode;
+
+int32_t android_dark(void) {
+    return atomic_load(&dark_mode);
+}
+
+void android_preview(int32_t amount) {
+    JNIEnv *env = NULL;
+    if ((*jvm)->GetEnv(jvm, (void **)&env, JNI_VERSION_1_6) == JNI_OK)
+        (*env)->CallStaticVoidMethod(env, activity, preview, amount);
+}
+
+static jboolean files(JNIEnv *env, jclass cls, jstring path, jboolean dark) {
+    atomic_store(&dark_mode, dark);
     const char *value = (*env)->GetStringUTFChars(env, path, NULL);
     if (!value) return JNI_FALSE;
     int ok = setenv("APP_FILES_DIR", value, 1) == 0;
@@ -17,7 +34,11 @@ int32_t register_host(uint64_t handle) {
     JNIEnv *env = NULL;
     if ((*vm)->GetEnv(vm, (void **)&env, JNI_VERSION_1_6) != JNI_OK) return JNI_ERR;
     jclass cls = (*env)->FindClass(env, "app/notes/Main");
-    JNINativeMethod method = {"files", "(Ljava/lang/String;)Z", files};
+    JNINativeMethod method = {"files", "(Ljava/lang/String;Z)Z", files};
     if (!cls || (*env)->RegisterNatives(env, cls, &method, 1) != JNI_OK) return JNI_ERR;
+    jvm = vm;
+    activity = (*env)->NewGlobalRef(env, cls);
+    preview = (*env)->GetStaticMethodID(env, cls, "preview", "(I)V");
+    if (!activity || !preview) return JNI_ERR;
     return blood_android_register_view(handle);
 }

@@ -11,46 +11,113 @@ priv struct Host {
 }
 extern service Bridge {
     fn register(vm: u64) -> i32 = "register_host";
+    fn dark() -> i32 = "android_dark";
+    fn preview(amount: i32) = "android_preview";
 }
 @export("JNI_OnLoad")
 pub fn jni(vm: u64, _reserved: u64) -> i32 needs { Bridge } { Bridge.register(vm) }
 
 @export("blood_android_open")
-pub fn android_open(snapshot: [u8]) -> u64 needs { Storage } {
-    let app = start(launch_data(), Env { platform: .Android }, snapshot)
-    let restore = app.state.focus
-    std.hot.box_new<Host>(Host { surface: ui.android.Surface.new<Msg>(64, .Dark), restore, app: move app })
+pub fn android_open(snapshot: [u8]) -> u64 needs { Storage, Bridge } {
+    let dark = Bridge.dark() != 0
+    let app = start(launch_data(), Env { platform: .Android, dark }, snapshot)
+    let restore = app_focus(app.state)
+    std.hot.box_new<Host>(Host { surface: ui.android.Surface.new<Msg>(64, if dark { .Dark } else { .Light }), restore, app: move app })
 }
 @export("blood_android_close")
-pub fn android_close(handle: u64) -> bool { std.hot.try_box_drop<Host>(handle) }
+pub fn android_close(handle: u64) -> bool needs { Storage } {
+    let .Some(h) = std.hot.try_box_take<Host>(handle) else { return false }
+    service_close(mut h.app)
+    let _ = std.hot.try_box_put<Host>(handle, move h)
+    std.hot.try_box_drop<Host>(handle)
+}
+
+fn native_field(h: Host, id: ui.Id) -> Option<ui.android.Editor> {
+    for i in 0..editor_count() {
+        if field_id(i) == id { return .Some(field_editor(h.app.state, i).native.clone()) }
+    }
+    for f in h.surface.inner.window.slab.v.fields {
+        if f.id != id || f.read_only || !(f.input_owner is .Scene) { continue }
+        let d = h.surface.inner.window.slab.v.decl
+        let at = d.text_at[f.node.to_u64()].to_u64()
+        let value = std.text.from_utf8_lossy(d.bytes[at..at + f.value_len.to_u64()])
+        return .Some(ui.android.Editor { value: move value, revision: f.text_rev, selection: f.selection })
+    }
+    .None
+}
+
+fn receive_edit(mut h: Host, ev: ui.engine.HostEvent, text: [u8]) {
+    let access = ev.kind == ui.android.EV_ACCESS_ACTION
+    if !access && text.len() < 16 { return }
+    let id = if access { ui.engine.a11y_event_id(ev) } else { ui.Id { bits: std.bytes.load_u64_le(text, 0) } }
+    let .Some(next) = native_field(h, id) else { return }
+    let len = next.value.len
+    let previous = next.value.clone()
+    if access {
+        next.value = std.text.from_utf8_lossy(text)
+        next.selection = ui.FieldSelection { anchor: next.value.len, caret: next.value.len }
+    } else if !(next.receive_checked(id, ev, text) is .Applied) { return }
+    for i in 0..editor_count() {
+        if field_id(i) == id {
+            let msg = editor_message(i, .Native(move next))
+            ui.dispatch(mut h.surface.inner.window, mut h.app, msg)
+            h.surface.inner.window.invalidate()
+            return
+        }
+    }
+    if previous == next.value {
+        let _ = h.surface.inner.window.edit_field(mut h.app, id, ui.FieldChange {
+            operation: .Select, selection: next.selection, time_ns: ev.t_ns, basis: .Some(next.revision)
+        })
+        return
+    }
+    let change = ui.FieldChange {
+        operation: if next.value.len == 0 { .Backspace } else { .Commit }
+        selection: ui.FieldSelection { anchor: 0, caret: len }
+        text: next.value.clone(), time_ns: ev.t_ns, basis: .Some(next.revision)
+    }
+    let _ = h.surface.inner.window.edit_field(mut h.app, id, change)
+}
 
 @export("blood_android_event")
-pub fn android_event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: u64, reduce_motion: bool, text: [u8]) -> u32 needs { Storage, ui.WindowHost } {
+pub fn android_event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: u64, reduce_motion: bool, text: [u8]) -> u32 needs { Storage, ui.WindowHost, Bridge } {
     let .Some(h) = std.hot.try_box_take<Host>(handle) else { return 0 }
     if reduce_motion { h.surface.inner.window.prefer(.Instant) }
     let ev = ui.engine.HostEvent { kind, mods, a, b, t_ns: now_ns }
     if kind == ui.android.EV_ACCESS { h.reading = h.surface.reader_enabled(ev); h.tree = [] }
     h.app.env.reduced_motion = reduce_motion
     if kind == ui.engine.EV_RESIZE { h.app.env.size = if a < 9600 { .Compact } else { .Regular } }
-    if kind == ui.android.EV_EDGES && a > 0 { h.app.env.text_scale = a.to_f32() / 1000.0 }
+    if kind == ui.android.EV_EDGES && a > 0 {
+        h.app.env.text_scale = a.to_f32() / 1000.0
+        for i in 0..editor_count() {
+            let e = field_editor(h.app.state, i)
+            e.native.size = 16.0 * h.app.env.text_scale
+            set_field_editor(mut h.app.state, i, e)
+        }
+        h.surface.inner.window.invalidate()
+    }
     if kind == ui.android.EV_EXTERNAL {
         if a == 1 { ui.dispatch(mut h.surface.inner.window, mut h.app, .Host(.Resumed)) }
         if a == 2 { ui.dispatch(mut h.surface.inner.window, mut h.app, .Host(.Paused)) }
     }
-    if kind == ui.android.EV_EDIT {
-        let next = h.app.state.entry.native.clone()
-        if next.receive_checked(editor_id(), ev, text) is .Applied {
-            ui.dispatch(mut h.surface.inner.window, mut h.app, .Host(.Edit(.Native(move next))))
-            h.surface.inner.window.invalidate()
+    if kind == ui.android.EV_BACK {
+        if mods == ui.android.BACK_COMMIT || mods == ui.android.BACK_CANCEL {
+            Bridge.preview(0)
+            if mods == ui.android.BACK_COMMIT && can_back(h.app.state) {
+                ui.dispatch(mut h.surface.inner.window, mut h.app, .Host(.Back))
+            }
+        } else if !reduce_motion {
+            Bridge.preview(if b == 1 { -a } else { a })
         }
+    } else if kind == ui.android.EV_EDIT || (kind == ui.android.EV_ACCESS_ACTION && mods == ui.android.SET_TEXT) {
+        receive_edit(mut h, ev, text)
+    } else if kind == ui.android.EV_ACCESS_ACTION {
+        let _ = h.surface.scroll_page(ev)
     } else {
         ui.android.route(mut h.surface.inner.window, mut h.app, ev)
     }
-    let batch = next_batch(mut h.app)
-    for req in batch {
-        if dispatch_request(mut h.app, batch, req) is .Some(msg) {
-            ui.dispatch(mut h.surface.inner.window, mut h.app, msg)
-        }
+    if service_step(mut h.app) is .Some(msg) {
+        ui.dispatch(mut h.surface.inner.window, mut h.app, msg)
     }
     let budget = 0u32
     if kind == ui.engine.EV_TICK {
@@ -59,15 +126,18 @@ pub fn android_event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: 
             h.restore = false
             h.surface.inner.window.input(mut h.app, .Focus { id: editor_id() })
         }
-        if h.surface.overlay(editor_id()) { budget = 1u32 }
+        let id = h.surface.inner.window.focused()
+        if h.surface.overlay(id) { budget = 1u32 }
         let actions: Vec<ui.android.ReaderAction> = []
         if h.reading { h.tree = h.surface.project_reader(actions.view_of()) }
         h.surface.show(handle)
     }
-    let focused = h.surface.inner.window.focused() == editor_id()
-    let dirty = focused != h.app.state.focus || kind == ui.android.EV_EDIT
-    h.app.state.focus = focused
-    let reply = h.surface.requests(budget, dirty) | (if can_back(h.app.state) { ui.android.REQ_BACK } else { 0u32 })
+    let focused = editor_count() > 0 && h.surface.inner.window.focused() == editor_id()
+    let dirty = focused != app_focus(h.app.state) || kind == ui.android.EV_EDIT || kind == ui.android.EV_ACCESS_ACTION
+    set_app_focus(mut h.app.state, focused)
+    let reply = h.surface.requests(budget, dirty)
+        | (if can_back(h.app.state) { ui.android.REQ_BACK_PREVIEW } else { 0u32 })
+        | (if pending_count(h.app) > 0 { ui.android.REQ_WANTS_FRAME } else { 0u32 })
     let _ = std.hot.try_box_put<Host>(handle, move h)
     reply
 }
@@ -91,7 +161,18 @@ pub fn android_reader(handle: u64, mut out: [u8]) -> u64 {
 @export("blood_android_editor")
 pub fn android_editor(handle: u64, mut out: [u8]) -> u64 {
     let .Some(h) = std.hot.try_box_take<Host>(handle) else { return 0 }
-    let n = h.app.state.entry.native.write(h.surface, editor_id(), mut out)
+    let id = h.surface.inner.window.focused()
+    let n = 0u64
+    if native_field(h, id) is .Some(e) {
+        e.rgb = if h.app.env.dark { 0xFFFFFFu32 } else { 0x202124u32 }
+        let d = h.surface.inner.window.slab.v.decl
+        if d.find(id) is .Some(index) && d.style_of(index.to_u64()).color is .Some(c) {
+            e.rgb = (ui.linear_to_srgb_u8(c.r).to_u32() << 16) | (ui.linear_to_srgb_u8(c.g).to_u32() << 8) | ui.linear_to_srgb_u8(c.b).to_u32()
+        }
+        e.size = 16.0 * h.app.env.text_scale
+        e.line_height = 22.0 * h.app.env.text_scale
+        n = e.write(h.surface, id, mut out)
+    }
     let _ = std.hot.try_box_put<Host>(handle, move h)
     n
 }
