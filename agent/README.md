@@ -5,6 +5,7 @@ Run from the repo root with disposable app data. Use the system Python with
 
 ```sh
 agent/ui.py ui see --on headless
+agent/ui.py ui source save text note-1
 agent/ui.py ui type text 'First line'
 agent/ui.py ui shot --on linux --out /tmp/notes.png
 agent/ui.py record tests/notes.json --out /tmp/notes.run
@@ -12,7 +13,13 @@ agent/ui.py replay /tmp/notes.run --on headless,linux
 agent/ui.py mcp
 ```
 
-One invocation starts a fresh dev app. `ui TRACE` accepts JSON v1 (or `-` for
+`ui source ID [ID ...]` works offline without building or launching the app.
+It returns one row per ID in order: file, one-based line and enclosing function.
+Missing or ambiguous declarations yield `UnknownSource` and a nonzero exit;
+other IDs still return results. MCP `source` takes `{"ids":["save","text"]}`.
+These are widget declarations, not event handlers or runtime visibility checks.
+
+Other UI invocations start a fresh dev app. `ui TRACE` accepts JSON v1 (or `-` for
 stdin); put dependent steps in a single trace. Direct `ui type ID TEXT` taps
 first; in a trace, tap explicitly. `reopen` starts a new process with the same
 data and invalidates references. Use one literal widget key per line; for

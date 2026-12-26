@@ -21,13 +21,37 @@ _, LINES = declarations((ROOT / SOURCE).parent)
 ROLES = {5: "heading", 6: "label", 7: "button", 8: "editor"}
 
 
+def location(control, lines):
+    if not isinstance(control, str):
+        return None
+    if control in lines and not control.endswith("*"):
+        return lines[control]
+    matches = [key for key in lines if key.endswith("*") and control.startswith(key[:-1])
+               and len(control) >= len(key)]
+    if matches:
+        return lines[max(matches, key=len)]
+
+
 def source(control):
-    if isinstance(control, str) and control in LINES:
-        return f"{SOURCE}:{LINES[control]}"
-    if isinstance(control, str):
-        for key, number in LINES.items():
-            if key.endswith("*") and control.startswith(key[:-1]):
-                return f"{SOURCE}:{number}"
+    found = location(control, LINES)
+    if found:
+        return f"{SOURCE}:{found[0]}"
+
+
+def sources(ids):
+    if not isinstance(ids, list) or not ids or not all(isinstance(key, str) and key for key in ids):
+        raise Failure("InvalidArguments", "source requires one or more control IDs")
+    _, lines = declarations((ROOT / SOURCE).parent)
+    rows = []
+    for key in ids:
+        row = dict(version=1, op="source")
+        found = location(key, lines)
+        if found and found[1]:
+            row["result"] = dict(id=key, file=SOURCE.as_posix(), line=found[0], function=found[1])
+        else:
+            row["failure"] = dict(code="UnknownSource", id=key, message="No unique declaration for this control ID")
+        rows.append(row)
+    return rows
 
 
 def xdo(*args):
@@ -311,6 +335,11 @@ def main():
     if args.command == "mcp":
         from server import serve
         return serve(sys.modules[__name__], args.on)
+    if args.command == "ui" and args.trace == "source":
+        rows = sources(args.args)
+        for row in rows:
+            print(json.dumps(row, ensure_ascii=False))
+        sys.exit(int(any("failure" in row for row in rows)))
     if not args.trace:
         parser.error("provide an action, trace path, or - for stdin")
     if args.command == "ui" and args.trace in ("see", "tap", "activate", "back", "type", "wait", "shot", "reopen"):
