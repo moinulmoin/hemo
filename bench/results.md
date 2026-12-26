@@ -42,6 +42,31 @@ before Hemo size optimization, one observation each:
 
 Electron packages an existing engine; these are not equal compilation tasks.
 
+## macOS 15 arm64 virtual machine
+
+[Raw samples](raw/macos.jsonl) · [hosted run](https://github.com/moinulmoin/hemo/actions/runs/52015284162)
+at `4e40619`. All four apps verified 20/20 filtered results. One Hemo and
+three Tauri timed launches needed a second input attempt within the same
+process; elapsed times include those waits. This uses a calibrated grayscale
+threshold rather than exact pixels. Do not pool with Windows or draw physical
+Mac conclusions. Earlier exact-pixel probes timed out and are excluded.
+
+| Measurement | Hemo | Tauri | Electron | Flutter | Lowest observed |
+|---|---:|---:|---:|---:|---|
+| Warm median ms | 395.7 | 2146.6 | 696.0 | 500.3 | Hemo |
+| Warm p95 ms | 524.7 | 3064.4 | 812.0 | 661.1 | Hemo |
+| ZIP bytes | 671041 | 1532608 | 120323986 | 17170891 | Hemo |
+| Unpacked bytes | 1367306 | 3842768 | 265117316 | 42221127 | Hemo |
+| Clean build s | 27.85 | 158.88 | 2.78 | 97.73 | Electron |
+| Label edit s | 16.25 | 76.59 | 2.24 | 53.57 | Electron |
+| Visible change median ms | 16.81 | 17.41 | 16.14 | 17.09 | Electron |
+| Visible change p95 ms | 27.99 | 29.95 | 31.56 | 31.34 | Hemo |
+| CPU, % of one core | 0.153 | — | 1.080 | 0.366 | Incomplete |
+| Sum of RSS, bytes | 86851584 | — | 341884928 | 111116288 | Incomplete |
+
+WebKit helper accounting was unavailable. Only Flutter exposed unique memory;
+RSS double-counts shared pages. No cold-cache or GPU memory data.
+
 ## Source edits
 
 [Raw responses scored](raw/agent-edits.jsonl) · five tasks × three runs
