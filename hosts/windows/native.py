@@ -1,0 +1,110 @@
+"""Build a Windows x64 app on a Windows machine with Visual Studio and LLVM."""
+import argparse
+import hashlib
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import zipfile
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tools"))
+from generate import assemble
+
+BLOOD_SHA = "4ccd1918b849cb54553112a2b00e8241a4e9b2b5f195dd6adef20937a86e1ab2"
+
+
+def run(*args, **kwargs):
+    subprocess.run(args, check=True, **kwargs)
+
+
+def fetch(path, url, digest):
+    if not path.exists():
+        tmp = path.with_suffix(".part")
+        run("curl.exe", "--retry", "3", "-fsSL", url, "-o", tmp)
+        tmp.replace(path)
+    if hashlib.sha256(path.read_bytes()).hexdigest() != digest:
+        raise SystemExit(f"Checksum mismatch: {path}")
+
+
+def toolchain():
+    programs = Path(os.environ["ProgramFiles"])
+    x86 = Path(os.environ["ProgramFiles(x86)"])
+    vswhere = x86 / "Microsoft Visual Studio/Installer/vswhere.exe"
+    location = subprocess.check_output(
+        [vswhere, "-latest", "-products", "*", "-requires", "Microsoft.VisualStudio.Component.VC.Tools.x86.x64",
+         "-property", "installationPath", "-utf8"], encoding="utf-8").strip()
+    if not location:
+        raise SystemExit("Install Visual Studio C++ tools and Windows SDK")
+    setup = Path(location) / "Common7/Tools/VsDevCmd.bat"
+    env = subprocess.check_output(f'cmd.exe /d /s /c "call "{setup}" -no_logo -arch=x64 -host_arch=x64 >nul && set"',
+                                  encoding="mbcs")
+    for line in env.splitlines():
+        key, sep, value = line.partition("=")
+        if key and sep:
+            os.environ[key] = value
+    os.environ["PATH"] = os.pathsep.join([str(programs / "LLVM/bin"), str(x86 / "NSIS"), os.environ["PATH"]])
+    for tool in ("clang.exe", "lld-link.exe", "llvm-rc.exe", "magick.exe", "git.exe"):
+        if not shutil.which(tool):
+            raise SystemExit(f"Missing dependency: {tool}")
+    return programs / "Git/bin/bash.exe"
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("mode", choices=("release", "dev"))
+    parser.add_argument("--app", type=Path, default=ROOT / "examples/notes")
+    parser.add_argument("--installer", action="store_true")
+    args = parser.parse_args()
+    if sys.platform != "win32":
+        parser.error("On Linux and macOS use tools/build windows")
+    if args.installer and args.mode != "release":
+        parser.error("--installer requires release mode")
+    src = args.app.resolve()
+    os.chdir(ROOT)
+    bash = toolchain()
+    pins = dict(re.findall(r"^(\w+)=(\S+)$", Path("tools/downloads").read_text(), re.M))
+    rev = pins["rev"]
+    if pins["version"] != "0.0.24":
+        raise SystemExit("Update Windows Blood archive checksum")
+    cache = ROOT / ("." + Path("tools/name").read_text().strip())
+    dest = cache / "windows" / args.mode
+    dest.mkdir(parents=True, exist_ok=True)
+    binary = cache / "blood-0.0.24-windows-x86_64.zip"
+    fetch(binary, f"https://github.com/anomalyco/blood/releases/download/v0.0.24/{binary.name}", BLOOD_SHA)
+    sdk = cache / "blood-0.0.24-windows"
+    with zipfile.ZipFile(binary) as release:
+        release.extractall(sdk)
+    os.environ["PATH"] = str(sdk / "bin") + os.pathsep + os.environ["PATH"]
+    run("blood.exe", "--version")
+    source = cache / f"{rev}.tar.gz"
+    fetch(source, f"https://codeload.github.com/anomalyco/blood/tar.gz/{rev}", pins["source_sha"])
+    if (dest / "pkg").exists():
+        shutil.rmtree(dest / "pkg")
+    run("tar.exe", "xzf", source, "-C", dest, "--strip-components=1", f"blood-{rev}/pkg")
+    patch = Path("patches/composition.patch")
+    data = patch.read_bytes().replace(b"\r\n", b"\n")
+    if f"{hashlib.sha256(data).hexdigest()}  {patch.as_posix()}" not in Path("patches/SHA256SUMS").read_text().splitlines():
+        raise SystemExit("Invalid Windows host patch checksum")
+    run("git.exe", "apply", "--directory=" + dest.relative_to(ROOT).as_posix(), "-", input=data)
+    env = assemble(src, dest, "windows", args.mode)
+    app = Path(env["APP_DEST"])
+    compiler = app / "clang-native.exe"
+    clang = shutil.which("clang.exe")
+    run(clang, "clang-native.c", "-o", compiler, cwd=app)
+    os.environ.update(BLOOD_WIN_CLANG=clang, BLOOD_WIN_RESOURCE=str(app / "app.res"),
+                      BLOOD_CC=str(compiler), BLOOD_WIN_DIRECT_LLD="0")
+    run(bash, "package.sh", args.mode, env["APP_NAMESPACE"], env["APP_NAME"], env["APP_ID"], env["APP_ICON"],
+        "installer" if args.installer else "portable", cwd=app)
+    exe = app / (env["APP_NAME"] + ".exe")
+    pe = exe.read_bytes()
+    offset = int.from_bytes(pe[60:64], "little")
+    if pe[offset:offset + 6] != b"PE\0\0\x64\x86" or pe[offset + 92:offset + 94] != b"\x02\0":
+        raise SystemExit("Expected a Windows x64 GUI executable")
+    print(exe)
+
+
+if __name__ == "__main__":
+    main()

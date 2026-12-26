@@ -2,16 +2,21 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 mode=$1 namespace=$2 name=$3 id=$4 icon=$5
-x=${XWIN:?set XWIN to an absolute xwin splat path}
-if [[ $(uname -s) == Darwin ]]; then
-    llvm=$(brew --prefix llvm)
-    lld=$(brew --prefix lld)
-    export PATH="$llvm/bin:$lld/bin:$PATH"
-    export BLOOD_WIN_CLANG="$llvm/bin/clang"
+if [[ ${OS:-} == Windows_NT ]]; then
+    export MSYS2_ARG_CONV_EXCL='*'
+    command -v magick >/dev/null
+else
+    x=${XWIN:?set XWIN to an absolute xwin splat path}
+    if [[ $(uname -s) == Darwin ]]; then
+        llvm=$(brew --prefix llvm)
+        lld=$(brew --prefix lld)
+        export PATH="$llvm/bin:$lld/bin:$PATH"
+        export BLOOD_WIN_CLANG="$llvm/bin/clang"
+    fi
+    export INCLUDE="$x/crt/include;$x/sdk/include/ucrt;$x/sdk/include/shared;$x/sdk/include/um;$x/sdk/include/winrt"
+    export LIB="$x/crt/lib/x86_64;$x/sdk/lib/um/x86_64;$x/sdk/lib/ucrt/x86_64"
+    export BLOOD_CC="$PWD/clang-19"
 fi
-export INCLUDE="$x/crt/include;$x/sdk/include/ucrt;$x/sdk/include/shared;$x/sdk/include/um;$x/sdk/include/winrt"
-export LIB="$x/crt/lib/x86_64;$x/sdk/lib/um/x86_64;$x/sdk/lib/ucrt/x86_64"
-export BLOOD_CC="$PWD/clang-19"
 printf '#define APP_ID L"%s"\n' "$id" > identity.h
 image=convert
 if command -v magick >/dev/null; then image=magick; fi
@@ -37,5 +42,7 @@ blood pkg lock
 blood build "$namespace.main" --target windows-x64 -o "$name.exe"
 if [[ $mode == release ]]; then
     if grep -aq APP_AGENT_TOKEN "$name.exe"; then exit 1; fi
-    makensis -V2 "-DAPP_NAME=$name" "-DAPP_ID=$id" installer.nsi
+    if [[ ${6:-installer} == installer ]]; then
+        makensis -V2 "-DAPP_NAME=$name" "-DAPP_ID=$id" installer.nsi
+    fi
 fi
