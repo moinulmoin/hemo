@@ -65,6 +65,17 @@ jobs:
           docs/check
           hosts/macos/check
 
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Build Notes with the installed Windows SDK
+        run: python -X utf8 hosts/windows/native.py release
+
   android:
     needs: linux
     runs-on: ubuntu-24.04
