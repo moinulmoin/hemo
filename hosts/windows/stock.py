@@ -227,7 +227,8 @@ def main():
     archive = cache / f"{rev}.tar.gz"
     if not archive.exists() or sha256(archive) != pins["source_sha"]:
         tmp = archive.with_suffix(".part")
-        run("curl.exe", "--retry", "3", "-fsSL", pins["source_archive"], "-o", str(tmp))
+        url = f"https://codeload.github.com/anomalyco/blood/tar.gz/{rev}"
+        run("curl.exe", "--retry", "3", "-fsSL", url, "-o", str(tmp))
         if sha256(tmp) != pins["source_sha"]:
             raise SystemExit("Checksum mismatch: Blood source archive")
         tmp.replace(archive)
