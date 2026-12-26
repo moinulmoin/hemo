@@ -10,7 +10,10 @@ from types import SimpleNamespace
 import mss
 import psutil
 import Quartz
+from AppKit import NSApplicationActivateIgnoringOtherApps, NSRunningApplication
 from desktop import Probe, idle, session
+from PIL import Image, ImageChops, ImageStat
+from pynput import keyboard
 
 
 def window(proc):
@@ -28,6 +31,71 @@ def window(proc):
                     return int(box["X"]), int(box["Y"])
         time.sleep(0.01)
     raise TimeoutError("No visible application window")
+
+
+class MacProbe(Probe):
+    def locate(self, proc):
+        x, y = window(proc)
+        self.spec["search"] = [x + 73, y + (122 if self.spec["blood"] else 64)]
+        top = y + (166 if self.spec["blood"] else 108)
+        self.spec["list"] = [x + 18, top, x + 158, top + 26]
+        running = NSRunningApplication.runningApplicationWithProcessIdentifier_(
+            proc.pid
+        )
+        if running is not None:
+            running.activateWithOptions_(NSApplicationActivateIgnoringOtherApps)
+        self.mouse.position = tuple(self.spec["search"])
+
+    def image(self):
+        shot = self.screen.grab(tuple(self.spec["list"]))
+        return Image.frombytes("RGB", shot.size, shot.bgra, "raw", "BGRX").convert("L")
+
+    @staticmethod
+    def distance(a, b):
+        return ImageStat.Stat(ImageChops.difference(a, b)).rms[0]
+
+    def calibrate(self, home):
+        for delay in (3, 6):
+            with session(self.spec, home) as (proc, _):
+                self.locate(proc)
+                time.sleep(delay)
+                self.empty = self.image()
+                self.type()
+                time.sleep(0.9)
+                self.filtered = self.image()
+                self.sep = self.distance(self.empty, self.filtered)
+                self.keys.tap(keyboard.Key.backspace)
+                time.sleep(0.9)
+                if (
+                    self.sep >= 4
+                    and self.distance(self.empty, self.image()) < self.sep * 0.2
+                ):
+                    return
+        raise ValueError("Filter did not restore the initial list")
+
+    def launch(self, home):
+        with session(self.spec, home) as (proc, start):
+            self.locate(proc)
+            attempts = 0
+            last = 0
+            best_empty = best_filtered = 255
+            while time.perf_counter() - start < 8 and proc.is_running():
+                image = self.image()
+                empty = self.distance(image, self.empty)
+                filtered = self.distance(image, self.filtered)
+                best_empty = min(best_empty, empty)
+                if attempts:
+                    best_filtered = min(best_filtered, filtered)
+                    if filtered < self.sep * 0.2 and empty > self.sep * 0.75:
+                        return (time.perf_counter() - start) * 1000, attempts
+                if empty < self.sep * 0.2 and time.perf_counter() - last > 1:
+                    self.type()
+                    last = time.perf_counter()
+                    attempts += 1
+                time.sleep(0.002)
+            raise TimeoutError(
+                f"attempts={attempts}, distances={best_empty:.1f},{best_filtered:.1f}, separation={self.sep:.1f}"
+            )
 
 
 def measure(apps, raw, revision):
@@ -64,7 +132,7 @@ def measure(apps, raw, revision):
             emit("cold_ms", code="NoCacheControl")
             with session(spec, homes[app]) as (proc, _):
                 try:
-                    x, y = window(proc)
+                    window(proc)
                 except (RuntimeError, TimeoutError, psutil.Error) as exc:
                     emit("window_ms", code=type(exc).__name__)
                     emit("warm_ms", code="NoWindow")
@@ -72,21 +140,26 @@ def measure(apps, raw, revision):
                 visible.append(app)
                 time.sleep(30)
                 idle(proc, emit, settings, app)
+                if app != "tauri":
+                    try:
+                        processes = [proc, *proc.children(recursive=True)]
+                        emit(
+                            "idle_rss_sum_bytes",
+                            sum(p.memory_info().rss for p in processes),
+                            process_count=len(processes),
+                        )
+                    except psutil.Error as exc:
+                        emit("idle_rss_sum_bytes", code=type(exc).__name__)
                 if can_probe:
-                    x += 18
-                    y += 28
-                    top = y + (138 if app == "blood" else 80)
-                    spec.update(
-                        search=[x + 55, y + (94 if app == "blood" else 36)],
-                        list=[x, top, x + 140, top + 26],
-                    )
-                    probe = Probe(spec, screen)
+                    spec["blood"] = app == "blood"
+                    probe = MacProbe(spec, screen)
+                    probe.locate(proc)
                     probe.scroll(emit)
             if can_probe:
                 try:
                     probe.calibrate(homes[app])
                     probes[app] = probe
-                except (ValueError, psutil.Error):
+                except (ValueError, RuntimeError, TimeoutError, psutil.Error):
                     emit("warm_ms", code="UnstableCalibration")
             else:
                 emit("warm_ms", code="NoScreenOrInputPermission")
@@ -106,4 +179,9 @@ def measure(apps, raw, revision):
                             window(proc)
                             emit(key, (time.perf_counter() - start) * 1000, order=order)
                 except (psutil.Error, RuntimeError, TimeoutError) as exc:
-                    emit(key, code=type(exc).__name__, order=order)
+                    emit(
+                        key,
+                        code=type(exc).__name__,
+                        order=order,
+                        message=str(exc) if isinstance(exc, TimeoutError) else None,
+                    )

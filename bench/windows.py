@@ -24,7 +24,6 @@ user.WindowFromPoint.restype = w.HWND
 user.GetAncestor.restype = w.HWND
 user.GetAncestor.argtypes = (w.HWND, w.UINT)
 user.WindowFromPoint.argtypes = (w.POINT,)
-user.GetDesktopWindow.restype = w.HWND
 user.GetDpiForWindow.argtypes = (w.HWND,)
 clock = time.perf_counter
 APPS = {
@@ -253,6 +252,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--reserved", required=True, action="store_true")
     parser.add_argument("--revision", required=True)
+    parser.add_argument("--fixture-revision")
     args = parser.parse_args()
     guard = Guard()
     rng = random.Random(42)
@@ -269,7 +269,9 @@ def main():
                         platform="windows",
                         machine="reserved-gpu",
                         app=app,
-                        revision=args.revision,
+                        revision=args.revision
+                        if app == "blood"
+                        else args.fixture_revision or args.revision,
                         metric=metric,
                         value=value,
                         seed=42,
