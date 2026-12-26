@@ -4,15 +4,15 @@ import argparse
 import json
 from pathlib import Path
 import re
+import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 def reference():
-    sources = {
-        ROOT / "examples/notes/app.blood": "init draw on can_back save load",
-        ROOT / "hosts/linux/editor.blood": "editor editor_text editor_selection show_editor apply_edit",
-    }
+    sources = {path: "init draw on can_back save load"
+               for path in sorted((ROOT / "examples/notes").glob("*.blood"))}
+    sources[ROOT / "hosts/linux/editor.blood"] = "editor editor_text editor_selection show_editor apply_edit"
     runtime = "Launch Env Platform SizeClass Event Ticket Failure Outcome Request DeviceAction DeviceCall Memory MemoryItem replace_editor"
     for path in sorted((ROOT / "pkg" / (ROOT / "tools/name").read_text().strip()).glob("*.blood")):
         sources[path] = runtime
@@ -47,15 +47,25 @@ def guides():
 
 
 def search(query):
-    if query.casefold() == "api":
+    key = query.casefold()
+    if key == "api":
         return list(reference())
-    terms = set(re.findall(r"\w+", query.casefold()))
+    topic = "testing" if key in ("trace", "traces") else key
+    pages = list(guides())
+    for page in pages:
+        if Path(page["path"]).stem == topic:
+            return [page]
+    declarations = list(reference())
+    exact = [item for item in declarations if item["title"].casefold() == key]
+    if exact:
+        return exact
+    terms = set(re.findall(r"\w+", key))
     hits = []
-    for item in [*guides(), *reference()]:
+    for item in [*pages, *declarations]:
         title = item["title"].casefold()
         body = title + " " + item["text"].casefold()
         if terms and all(word in body for word in terms):
-            score = (title == query.casefold(), title.startswith(query.casefold()),
+            score = (title.startswith(key),
                      sum(word in title for word in terms),
                      sum(body.count(word) for word in terms))
             hits.append((score, item))
@@ -69,11 +79,15 @@ if __name__ == "__main__":
     args = parser.parse_args()
     query = " ".join(args.query).strip()
     results = search(query)
-    if args.json:
-        print(json.dumps(dict(query=query, results=results)))
-    elif not results:
-        print("No matches. Try a single task or symbol, e.g. state or Ticket.")
-    else:
-        for r in results:
-            print("{title} ({path}:{line})\n{text}\n".format(**r))
+    try:
+        if args.json:
+            print(json.dumps(dict(query=query, results=results)))
+        elif not results:
+            print("No matches. Try a single task or symbol, e.g. state or Ticket.")
+        else:
+            for r in results:
+                print("{title} ({path}:{line})\n{text}\n".format(**r))
+        sys.stdout.flush()
+    except BrokenPipeError:
+        sys.stdout = None
     raise SystemExit(0 if results else 1)

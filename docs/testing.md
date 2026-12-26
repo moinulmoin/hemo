@@ -7,9 +7,9 @@ in `result`, or `UnknownSource` if the ID cannot be mapped. Read just the
 named function first. For MCP, call `source` with an `ids` array of strings.
 This resolves declarations; `ui see` shows what is actually visible.
 
-Run the CLI's `check --app . --json` from the app. Build a development
-target with `build --app . --target headless --dev` for control, not a
-release. Start with `ui see --on headless` and prefer stable
+Run `check` from the app. Use one target for the changed flow unless
+comparing hosts. For headless testing, run `build --target headless --dev`
+then `ui see --on headless`. Prefer stable
 IDs or an exact role and name. A session reference expires on restart.
 Do not resolve ambiguous controls by guessing screen coordinates.
 Use one literal key per line and indent children under their parent.
@@ -24,9 +24,9 @@ Create a version 1 trace with a `steps` array. Use `see`, `tap` with
 to test semantic actions. For persistence, `reopen` and wait for the
 saved text, not just a success label before shutdown.
 
-Run `record TRACE --on headless --out RUN` then `replay RUN --on headless`.
-Inspect the recorded expectations before trusting them. Replay on native
-hosts too; stop at the first unexpected action and inspect its source and
+For reusable tests run `record TRACE --on TARGET --out RUN`. Inspect
+expectations, then `replay RUN --on OTHER_TARGET` when comparing platforms.
+Stop at the first unexpected action and inspect its source and
 the preceding frame. `--on all` requires available adapters. A simulated
 action doesn't establish OS input, screen reader speech or keyboard behavior.
 Recordings include plaintext. The repository's tests/notes.json is a full fixture.
