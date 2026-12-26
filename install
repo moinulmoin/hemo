@@ -16,7 +16,7 @@ for tool in curl tar python3; do
 done
 mkdir -p "$user_tools" "$HOME/.local/bin"
 launcher="$HOME/.local/bin/$slug"
-if [[ -e $launcher && ! -L $launcher ]]; then
+if [[ ( -e $launcher && ! -L $launcher ) || ( -L $launcher && $(readlink "$launcher") != */tools/cli ) ]]; then
     echo "Refusing to replace $launcher; move it aside and run bash install again" >&2
     exit 2
 fi
@@ -36,10 +36,11 @@ if [[ ! -x $compiler/blood || ! -f $compiler/.digest || $(<"$compiler/.digest") 
     if [[ -e $compiler ]]; then mv "$compiler" "$tmp/previous"; fi
     mv "$tmp/compiler" "$compiler"
 fi
-if [[ $platform == linux-* && ! -f $WGPU_PREFIX/lib/libwgpu_native.so ]]; then
+if [[ $platform == linux-* && ( ! -f $WGPU_PREFIX/lib/libwgpu_native.so || ! -f $WGPU_PREFIX/include/webgpu/wgpu.h ) ]]; then
     fetch "$wgpu_release" "$wgpu_sha"
     python3 -m zipfile -e "$tmp/download" "$tmp/wgpu"
     test -f "$tmp/wgpu/lib/libwgpu_native.so"
+    if [[ -e $user_tools/wgpu-$wgpu_sha ]]; then mv "$user_tools/wgpu-$wgpu_sha" "$tmp/previous-wgpu"; fi
     mv "$tmp/wgpu" "$user_tools/wgpu-$wgpu_sha"
 fi
 if [[ ${1:-} == --android-tools ]]; then
@@ -51,9 +52,9 @@ if [[ ${1:-} == --android-tools ]]; then
             exit 3
         fi
         if [[ $platform == linux-* ]]; then
-            fetch "$android_tools-linux-17093898_latest.zip" "$android_linux_sha"
+            fetch "$android_tools-linux-${android_revision}_latest.zip" "$android_linux_sha"
         else
-            fetch "$android_tools-mac_arm64-17093898_latest.zip" "$android_mac_sha"
+            fetch "$android_tools-mac-${android_revision}_latest.zip" "$android_mac_sha"
         fi
         mkdir -p "$sdk/cmdline-tools"
         unzip -q "$tmp/download" -d "$tmp/android"
