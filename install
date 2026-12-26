@@ -2,6 +2,10 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 source tools/env
+if [[ $# -gt 1 || ( $# -eq 1 && $1 != --android-tools ) ]]; then
+    echo "usage: bash install [--android-tools]" >&2
+    exit 2
+fi
 case "$(uname -s)-$(uname -m)" in
     Darwin-arm64) platform=macos-arm64; digest=$macos_sha ;;
     Linux-x86_64) platform=linux-x86_64; digest=$linux_sha ;;
@@ -37,6 +41,25 @@ if [[ $platform == linux-* && ! -f $WGPU_PREFIX/lib/libwgpu_native.so ]]; then
     python3 -m zipfile -e "$tmp/download" "$tmp/wgpu"
     test -f "$tmp/wgpu/lib/libwgpu_native.so"
     mv "$tmp/wgpu" "$user_tools/wgpu-$wgpu_sha"
+fi
+if [[ ${1:-} == --android-tools ]]; then
+    sdk=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/android-sdk}}
+    dest=$sdk/cmdline-tools/latest
+    if [[ ! -x $dest/bin/sdkmanager ]]; then
+        if [[ -e $dest ]]; then
+            echo "Incomplete Android tools at $dest; move them aside before retrying" >&2
+            exit 3
+        fi
+        if [[ $platform == linux-* ]]; then
+            fetch "$android_tools-linux-17093898_latest.zip" "$android_linux_sha"
+        else
+            fetch "$android_tools-mac_arm64-17093898_latest.zip" "$android_mac_sha"
+        fi
+        mkdir -p "$sdk/cmdline-tools"
+        unzip -q "$tmp/download" -d "$tmp/android"
+        mv "$tmp/android/cmdline-tools" "$dest"
+    fi
+    echo "Android tools: $dest/bin/sdkmanager"
 fi
 tools/cli --help >/dev/null
 ln -sfn "$PWD/tools/cli" "$launcher"

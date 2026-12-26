@@ -37,12 +37,35 @@ open -a Simulator
 ```
 
 If several simulators are running, set `APP_SIMULATOR` to a booted UDID.
-For Android on either build host use JDK 21, Android SDK command-line tools
-and an unlocked arm64-capable Vulkan emulator or device. Use `ANDROID_HOME`
-to select your SDK, and `ANDROID_SERIAL` to select among connected devices.
+If no simulator exists, list installed runtimes and substitute an available
+runtime ID for the example below:
 
 ```sh
+xcrun simctl list runtimes
+export APP_SIMULATOR=$(xcrun simctl create NotesPhone com.apple.CoreSimulator.SimDeviceType.iPhone-16 com.apple.CoreSimulator.SimRuntime.iOS-18-5)
+xcrun simctl boot "$APP_SIMULATOR"
+xcrun simctl bootstatus "$APP_SIMULATOR"
+```
+
+### Android from Mac or Linux
+
+Install JDK 21 (`brew install --cask temurin@21` on Mac or
+`sudo apt-get install openjdk-21-jdk` on Ubuntu). Use an existing Android
+SDK or install its command-line tools from the framework checkout. Review
+Google's licenses yourself when `sdkmanager` asks. The build needs no device;
+live reload needs an unlocked arm64-capable Vulkan device or emulator with
+USB debugging authorized. Set `ANDROID_SERIAL` if several are connected.
+
+```sh
+export ANDROID_HOME="${ANDROID_HOME:-$HOME/android-sdk}"
+bash install --android-tools
+export PATH="$HOME/.local/bin:$ANDROID_HOME/platform-tools:$PATH"
+app=$(<tools/name)
+"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" \
+  'platform-tools' 'platforms;android-35' 'build-tools;35.0.0' 'ndk;29.0.14206865'
 "$app" doctor --target android
+"$app" build --target android --dev
+adb devices
 "$app" dev --target android
 ```
 

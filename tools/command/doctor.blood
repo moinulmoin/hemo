@@ -104,12 +104,12 @@ fn doctor(o: Options) -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Process,
         let sdk = std.sys.Env.var_non_empty("ANDROID_HOME") ?? (std.sys.Env.var_non_empty("ANDROID_SDK_ROOT") ?? "$home/android-sdk")
         let ndk = std.sys.Env.var_non_empty("ANDROID_NDK_HOME") ?? "$sdk/ndk/29.0.14206865"
         let manager = std.sys.which("sdkmanager", .AllowScripts) ?? "$sdk/cmdline-tools/latest/bin/sdkmanager"
-        let exe = if installed(manager) { manager.clone() } else { "sdkmanager" }
-        let sdk_cmd = "\"$exe\" --sdk_root=\"$sdk\""
+        let sdk_cmd = "\"$manager\" --sdk_root=\"$sdk\""
         let sdk_missing = !installed("$sdk/platforms/android-35/android.jar") || !installed("$sdk/build-tools/35.0.0/d8") || !installed("$ndk/source.properties")
         let adb_missing = (o.verb == "dev" || o.verb == "doctor") && !installed("$sdk/platform-tools/adb") && std.sys.which("adb", .AllowScripts) is .None
         if (sdk_missing || adb_missing) && !installed(manager) {
-            missing.push(if host == "Darwin" { "brew install --cask android-commandlinetools" } else { "sudo apt-get install sdkmanager" })
+            let root = std.sys.Env.var("APP_ROOT") ?? "."
+            missing.push("bash \"$root/install\" --android-tools")
         }
         if sdk_missing { missing.push("$sdk_cmd 'platforms;android-35' 'build-tools;35.0.0' 'ndk;29.0.14206865'") }
         if adb_missing { missing.push("$sdk_cmd platform-tools") }
