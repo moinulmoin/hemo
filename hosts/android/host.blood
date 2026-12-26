@@ -86,7 +86,10 @@ pub fn android_event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: 
     let ev = ui.engine.HostEvent { kind, mods, a, b, t_ns: now_ns }
     if kind == ui.android.EV_ACCESS { h.reading = h.surface.reader_enabled(ev); h.tree = [] }
     h.app.env.reduced_motion = reduce_motion
-    if kind == ui.engine.EV_RESIZE { h.app.env.size = if a < 9600 { .Compact } else { .Regular } }
+    if kind == ui.engine.EV_RESIZE {
+        h.app.env.size = if a < 9600 { .Compact } else { .Regular }
+        h.app.env.height = b.to_f32() / 16.0
+    }
     if kind == ui.android.EV_EDGES && a > 0 {
         h.app.env.text_scale = a.to_f32() / 1000.0
         for i in 0..editor_count() {

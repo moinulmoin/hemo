@@ -3,7 +3,7 @@
   <uses-feature android:name="android.hardware.vulkan.version" android:version="0x00401000" android:required="true"/>
   <uses-permission android:name="android.permission.INTERNET"/>
   <application android:label="Notes" android:debuggable="true" android:allowBackup="false" android:enableOnBackInvokedCallback="true" android:extractNativeLibs="false" android:theme="@android:style/Theme.Material.NoActionBar">
-    <activity android:launchMode="singleTask" android:name="app.notes.Main" android:exported="true" android:resizeableActivity="true" android:windowSoftInputMode="adjustResize">
+    <activity android:launchMode="singleTask" android:name="app.notes.Main" android:exported="true" android:resizeableActivity="true" android:windowSoftInputMode="adjustResize" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden">
       <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
     </activity>
   </application>

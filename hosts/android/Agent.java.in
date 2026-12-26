@@ -1,0 +1,165 @@
+package app.notes;
+
+import android.app.Activity;
+import android.app.Instrumentation;
+import android.app.UiAutomation;
+import android.content.Context;
+import android.content.Intent;
+import android.graphics.Rect;
+import android.os.Bundle;
+import android.os.SystemClock;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
+import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputConnection;
+import android.widget.EditText;
+import java.io.File;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.security.MessageDigest;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.TimeUnit;
+import org.json.JSONObject;
+
+public final class Agent extends Instrumentation {
+    private static final ArrayBlockingQueue<byte[]> frames = new ArrayBlockingQueue<>(1);
+    private static volatile File sandbox;
+    private volatile Main main;
+    private UiAutomation automation;
+
+    static String directory(Context context) {
+        return (sandbox == null ? context.getFilesDir() : sandbox).getAbsolutePath();
+    }
+
+    static void publish(byte[] data) {
+        frames.offer(data);
+    }
+
+    @Override public void onCreate(Bundle args) {
+        super.onCreate(args);
+        start();
+    }
+
+    @Override public void callActivityOnResume(Activity activity) {
+        super.callActivityOnResume(activity);
+        if (activity instanceof Main) main = (Main) activity;
+    }
+
+    @Override public void onStart() {
+        Context context = getTargetContext();
+        Path cache = context.getCacheDir().toPath();
+        Path input = cache.resolve("NativeAgent.request");
+        Path output = cache.resolve("NativeAgent.response");
+        Path tmp = cache.resolve("NativeAgent.tmp");
+        try {
+            Path init = cache.resolve("NativeAgent.init");
+            JSONObject setup = new JSONObject(read(init));
+            Files.delete(init);
+            String token = setup.getString("token");
+            String session = setup.getString("session");
+            if (!token.matches("[0-9a-f]{64}") || !session.matches("[0-9a-f]{32}")) return;
+            sandbox = new File(context.getCacheDir(), "trace-" + session);
+            Files.createDirectories(sandbox.toPath());
+            automation = getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES);
+            Intent intent = new Intent(context, Main.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            main = (Main) startActivitySync(intent);
+            while (true) {
+                if (!Files.exists(input)) {
+                    SystemClock.sleep(15);
+                    continue;
+                }
+                JSONObject request = new JSONObject(read(input));
+                Files.delete(input);
+                if (!MessageDigest.isEqual(token.getBytes(StandardCharsets.UTF_8),
+                        request.getString("token").getBytes(StandardCharsets.UTF_8))) return;
+                String result = command(request);
+                Files.write(tmp, result.getBytes(StandardCharsets.UTF_8));
+                Files.move(tmp, output, StandardCopyOption.ATOMIC_MOVE);
+            }
+        } catch (Exception ex) {
+            android.util.Log.e("NativeAgent", ex.getClass().getSimpleName());
+        } finally {
+            finish(Activity.RESULT_CANCELED, new Bundle());
+        }
+    }
+
+    private static String read(Path path) throws Exception {
+        return new String(Files.readAllBytes(path), StandardCharsets.UTF_8);
+    }
+
+    private String command(JSONObject req) throws Exception {
+        String op = req.getString("op");
+        if (op.equals("see")) {
+            frames.clear();
+            if (!main.view.postEvent(43, null)) return error("HostClosed");
+            byte[] data = frames.poll(3, TimeUnit.SECONDS);
+            return data == null ? error("Timeout") : new String(data, StandardCharsets.UTF_8);
+        }
+        if (op.equals("back")) {
+            sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);
+        } else if (op.equals("tap") || op.equals("activate")) {
+            int[] point = new int[2];
+            runOnMainSync(() -> main.view.getLocationOnScreen(point));
+            float density = main.getResources().getDisplayMetrics().density;
+            int x = point[0] + Math.round((float) req.getDouble("x") * density);
+            int y = point[1] + Math.round((float) req.getDouble("y") * density);
+            if (!main.hasWindowFocus()) return error("Stale");
+            if (op.equals("activate")) {
+                if (!activate(automation.getRootInActiveWindow(), x, y)) return error("Stale");
+            } else {
+                long t = SystemClock.uptimeMillis();
+                for (int action : new int[]{MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP}) {
+                    MotionEvent e = MotionEvent.obtain(t, SystemClock.uptimeMillis(), action, x, y, 0);
+                    e.setSource(android.view.InputDevice.SOURCE_TOUCHSCREEN);
+                    sendPointerSync(e);
+                    e.recycle();
+                }
+            }
+        } else {
+            boolean[] done = {false};
+            runOnMainSync(() -> {
+                if (!(main.getCurrentFocus() instanceof EditText)) return;
+                EditText editor = (EditText) main.getCurrentFocus();
+                switch (op) {
+                    case "end":
+                        editor.setSelection(editor.length());
+                        done[0] = true;
+                        break;
+                    case "left":
+                        editor.setSelection(Character.offsetByCodePoints(editor.getText(),
+                                Math.max(0, editor.getSelectionStart()), editor.getSelectionStart() > 0 ? -1 : 0));
+                        done[0] = true;
+                        break;
+                    case "enter":
+                    case "type":
+                        InputConnection connection = editor.onCreateInputConnection(new EditorInfo());
+                        done[0] = connection != null && connection.commitText(
+                                op.equals("enter") ? "\n" : req.optString("text"), 1);
+                        break;
+                }
+            });
+            if (!done[0]) return error("NotFocused");
+        }
+        waitForIdleSync();
+        SystemClock.sleep(80);
+        return "{\"ok\":true}";
+    }
+
+    private boolean activate(AccessibilityNodeInfo node, int x, int y) {
+        if (node == null || !getTargetContext().getPackageName().equals(String.valueOf(node.getPackageName()))) return false;
+        for (int i = 0; i < node.getChildCount(); i++) {
+            if (activate(node.getChild(i), x, y)) return true;
+        }
+        Rect bounds = new Rect();
+        node.getBoundsInScreen(bounds);
+        return node.isClickable() && bounds.contains(x, y)
+                && node.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+    }
+
+    private static String error(String code) {
+        return "{\"error\":\"" + code + "\"}";
+    }
+}

@@ -46,4 +46,17 @@ fi
 "$B/apksigner" sign "${signing[@]}" --out view.apk a.apk
 "$B/apksigner" verify view.apk
 "$B/zipalign" -c -P 16 4 view.apk
+if [[ $APP_MODE == release ]]; then
+    for entry in AndroidManifest.xml classes.dex lib/arm64-v8a/libnotes.so; do
+        if unzip -p view.apk "$entry" | LC_ALL=C grep -aE 'app/notes/Agent|android_agent_write|APP_AGENT_TOKEN|NativeAgent' >/dev/null; then
+            echo "ReleaseViolation: development code in $entry" >&2
+            exit 1
+        fi
+    done
+    "$B/aapt2" dump xmltree --file AndroidManifest.xml view.apk > packaged-manifest.txt
+    if grep -E 'android:debuggable.*=true|E: instrumentation' packaged-manifest.txt >/dev/null; then
+        echo "ReleaseViolation: development manifest" >&2
+        exit 1
+    fi
+fi
 ls -l view.apk

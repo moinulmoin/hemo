@@ -1,0 +1,11 @@
+{
+  "namespace": "form",
+  "name": "Field Test",
+  "id": "dev.native.fieldtest",
+  "editors": [
+    {"field":"first", "path":"root/fields/first"},
+    {"field":"second", "path":"root/fields/second"},
+    {"field":"third", "path":"root/fields/third"}
+  ],
+  "status": "status"
+}

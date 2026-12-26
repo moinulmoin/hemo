@@ -1,0 +1,14 @@
+
+void android_agent_write(const uint8_t *bytes, uint64_t n) {
+    JNIEnv *env = NULL;
+    if (n > 4194304 || (*jvm)->GetEnv(jvm, (void **)&env, JNI_VERSION_1_6) != JNI_OK) return;
+    if ((*env)->PushLocalFrame(env, 4) < 0) return;
+    jclass cls = (*env)->FindClass(env, "app/notes/Agent");
+    jmethodID callback = cls ? (*env)->GetStaticMethodID(env, cls, "publish", "([B)V") : NULL;
+    jbyteArray data = callback ? (*env)->NewByteArray(env, (jsize)n) : NULL;
+    if (data) {
+        (*env)->SetByteArrayRegion(env, data, 0, (jsize)n, (const jbyte *)bytes);
+        (*env)->CallStaticVoidMethod(env, cls, callback, data);
+    }
+    (*env)->PopLocalFrame(env, NULL);
+}

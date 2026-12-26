@@ -33,6 +33,7 @@ public class Main extends Activity {
                 Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
         if (!files(getFilesDir().getAbsolutePath(), dark)) throw new IllegalStateException("files directory");
         FrameLayout frame = new FrameLayout(this);
+        frame.setBackgroundColor(dark ? 0xff191d23 : 0xfffffefa);
         if (Build.VERSION.SDK_INT >= 30) {
             getWindow().setDecorFitsSystemWindows(false);
             frame.setOnApplyWindowInsetsListener((v, insets) -> {

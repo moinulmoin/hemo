@@ -1,0 +1,39 @@
+namespace form
+
+struct State { first: Editor, second: Editor, third: Editor, status: str = "Ready" }
+enum Msg { Host(Event), Check }
+fn init(_launch: Launch) -> State {
+    State { first: editor("", 0, 0), second: editor("", 0, 0), third: editor("", 0, 0) }
+}
+fn draw(s: State, env: Env, mut v: ui.View<Msg>) {
+    let theme = if env.dark { ui.Theme.dark() } else { ui.Theme.light() }
+    let style = v.style(ui.Style { bg: .Some(theme.bg), pad: ui.Insets.all(12.0) })
+    v.col("root", ui.Box { h: .Fill, gap: 12.0, style }) { mut v =>
+        v.row("actions", ui.Box { gap: 12.0 }) { mut v =>
+            v.button("check", "Check fields", .Check)
+            v.text("status", s.status, ui.StyleId.none())
+        }
+        v.scroll("fields", ui.Box { h: .Fill, gap: 8.0 }) { mut v =>
+            show_editor(s.first, mut v, "first", "First")
+            show_editor(s.second, mut v, "second", "Second")
+            show_editor(s.third, mut v, "third", "Third")
+        }
+    }
+}
+fn on(mut s: State, msg: Msg, mut cmds: ui.Cmds<Msg>, mut _out: Vec<Request>) {
+    match msg {
+        .Host(.Field(i, edit)) => {
+            if i == 0 { let _ = apply_edit(mut s.first, edit, mut cmds) }
+            if i == 1 { let _ = apply_edit(mut s.second, edit, mut cmds) }
+            if i == 2 { let _ = apply_edit(mut s.third, edit, mut cmds) }
+        }
+        .Check => {
+            s.status = if editor_text(s.first) == "one" && editor_text(s.second) == "two"
+                && editor_text(s.third) == "三" { "Passed" } else { "Incomplete" }
+        }
+        _ => ()
+    }
+}
+fn can_back(_s: State) -> bool { false }
+fn save(_s: State) -> Vec<u8> { [] }
+fn load(_bytes: [u8]) -> Option<State> { .None }

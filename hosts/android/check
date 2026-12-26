@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+sdk=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/android-sdk}}
+export PATH="$sdk/platform-tools:$PATH"
+if [[ "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" != 1 ]]; then
+    echo "Unsupported: run this check on a disposable Android emulator" >&2
+    exit 2
+fi
+tools/build android dev
+agent/ui.py ui tests/notes.json --on android
+python3 - <<'PY'
+import subprocess
+import sys
+import time
+
+sys.path.insert(0, "agent")
+from ui import session
+
+def shell(*args):
+    return subprocess.check_output(["adb", "shell", *args], text=True, timeout=10).strip()
+
+rotation = shell("wm", "user-rotation").split()
+theme = shell("cmd", "uimode", "night").split()[-1]
+if not rotation or rotation[0] not in ("free", "lock") or theme not in ("yes", "no", "auto"):
+    sys.exit("Unsupported: unable to restore emulator display settings")
+try:
+    shell("wm", "user-rotation", "lock", "0")
+    shell("cmd", "uimode", "night", "no")
+    with session("android") as host:
+        host.step({"op": "tap", "target": "text"})
+        host.step({"op": "type", "target": "text", "text": "한글"})
+        for direction, night in [("1", "yes"), ("0", "no")]:
+            shell("wm", "user-rotation", "lock", direction)
+            shell("cmd", "uimode", "night", night)
+            time.sleep(1)
+            frame = host.step({"op": "wait", "until": {"text": "한글"}, "timeout_ms": 5000})
+            assert any(n["id"] == "save" for n in frame["nodes"]), frame
+            assert host.shot().startswith(b"\x89PNG")
+finally:
+    shell("wm", "user-rotation", *rotation)
+    shell("cmd", "uimode", "night", theme)
+PY
