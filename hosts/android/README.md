@@ -44,6 +44,13 @@ accessibility, reads semantic frames on BloodView's owner thread, injects
 touch, commits text through the focused EditText and performs ACTION_CLICK.
 Screenshots capture the device display; use test data only.
 
+`tools/cli dev --target android` keeps a single sandbox for that watch
+session. After a successful rebuild, the CLI requests an app snapshot before
+stopping the old instrumentation. The replacement APK receives the same
+sandbox and a one-shot draft of at most 65,536 bytes, passed through
+`run-as` rather than command-line arguments. A failed compile leaves the
+old app running; a failed install is a separate device error.
+
 ## Layout
 
 The activity resizes the single BloodView around the union of system bars,

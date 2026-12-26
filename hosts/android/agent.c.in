@@ -1,4 +1,18 @@
 
+uint64_t android_agent_draft(uint8_t *bytes, uint64_t cap) {
+    JNIEnv *env = NULL;
+    if ((*jvm)->GetEnv(jvm, (void **)&env, JNI_VERSION_1_6) != JNI_OK) return 0;
+    if ((*env)->PushLocalFrame(env, 3) < 0) return 0;
+    jclass cls = (*env)->FindClass(env, "app/notes/Agent");
+    jmethodID take = cls ? (*env)->GetStaticMethodID(env, cls, "takeDraft", "()[B") : NULL;
+    jbyteArray data = take ? (*env)->CallStaticObjectMethod(env, cls, take) : NULL;
+    jsize len = data ? (*env)->GetArrayLength(env, data) : 0;
+    if ((uint64_t)len > cap) len = 0;
+    if (len) (*env)->GetByteArrayRegion(env, data, 0, len, (jbyte *)bytes);
+    (*env)->PopLocalFrame(env, NULL);
+    return len;
+}
+
 void android_agent_write(const uint8_t *bytes, uint64_t n) {
     JNIEnv *env = NULL;
     if (n > 4194304 || (*jvm)->GetEnv(jvm, (void **)&env, JNI_VERSION_1_6) != JNI_OK) return;
