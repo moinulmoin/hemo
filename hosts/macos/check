@@ -7,3 +7,5 @@ tools/build macos release
 source ".$(<tools/name)/macos/release/app.env"
 codesign --verify --strict "$APP_DEST/$APP_NAME.app"
 hdiutil verify "$APP_DEST/$APP_NAME.dmg"
+source tools/env
+python3 tests/reload.py macos

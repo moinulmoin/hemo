@@ -1,0 +1,27 @@
+namespace notes
+
+extern service MacReload {
+    fn read(mut buf: [u8]) -> u64 = "reload_read";
+    fn reply(result: i32) = "reload_reply";
+}
+
+fn hot_setup(mut rt: ui.app.Runner<ui.app.Main, Msg>) needs { Apple } {
+    Apple.setup()
+    rt.set_idle_wait_ms(16)
+}
+
+fn hot_start(mut buf: [u8]) -> Runtime needs { Storage, Apple } {
+    let n = Apple.draft(mut buf[0..65536])
+    start(launch_data(), environment(.MacOS), buf[0..n])
+}
+
+fn hot_reply(result: i32) needs { MacReload } {
+    MacReload.reply(result)
+}
+
+fn hot_turn(mut rt: ui.app.Runner<ui.app.Main, Msg>, mut r: Runtime, mut buf: [u8], mut active: bool) -> Option<str>
+    needs { ui.WindowHost, Storage, Apple, MacReload } {
+    mac_turn(mut rt, mut r, mut active)
+    let n = MacReload.read(mut buf)
+    .Some(std.text.from_utf8_lossy(buf[0..n]))
+}

@@ -136,6 +136,30 @@ static void screenshot(NSString *path) {
     }];
 }
 #endif
+#ifdef APP_RELOAD
+static NSString *reloadPath, *reloadResponse;
+static __weak NSTextView *reloadFocus;
+uint64_t reload_read(uint8_t *buf, uint64_t cap) {
+    if (!reloadPath) return 0;
+    NSData *data = [reloadPath dataUsingEncoding:NSUTF8StringEncoding];
+    reloadPath = nil;
+    if (!data.length || data.length > cap) {
+        reply(reloadResponse, @{@"result":@(-1)});
+        return 0;
+    }
+    memcpy(buf, data.bytes, data.length);
+    for (Field *field in fields.allValues) {
+        if (field.text.window.firstResponder == field.text) reloadFocus = field.text;
+    }
+    return data.length;
+}
+void reload_reply(int32_t result) {
+    if (reloadFocus) [reloadFocus.window makeFirstResponder:reloadFocus];
+    reloadFocus = nil;
+    reply(reloadResponse, @{@"result":@(result)});
+    reloadResponse = nil;
+}
+#endif
 static void startAgent(void) {
     static NSTimer *timer;
     NSString *token = NSProcessInfo.processInfo.environment[@"APP_AGENT_TOKEN"];
@@ -160,6 +184,14 @@ static void startAgent(void) {
         [NSFileManager.defaultManager removeItemAtPath:request error:nil];
         NSDictionary *q = [NSJSONSerialization JSONObjectWithData:bytes options:0 error:nil];
         if (![q[@"token"] isEqual:token]) return;
+#ifdef APP_RELOAD
+        if ([q[@"op"] isEqual:@"reload"]) {
+            reloadPath = q[@"text"];
+            reloadResponse = response;
+            wake();
+            return;
+        }
+#endif
         if ([q[@"op"] isEqual:@"snapshot"]) {
             capturePath = response;
             wake();

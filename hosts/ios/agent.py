@@ -28,6 +28,8 @@ def serve(target, active):
     root = Path("." + Path("tools/name").read_text().strip()) / target / "dev"
     name = os.environ.get("APP_NAME", "Notes")
     app = root / os.environ.get("APP_NAMESPACE", "notes") / (name + ".app")
+    if target == "macos" and os.environ.get("APP_HOT_LIBRARY"):
+        app = root.parent / "watch/hemo_host" / (name + ".app")
     if not app.exists():
         print(json.dumps(dict(error="NotBuilt", message=f"build {target} dev first")))
         return

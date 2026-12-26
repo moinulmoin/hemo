@@ -94,7 +94,8 @@ def assemble(src, dest, target, mode):
         shutil.rmtree(app)
     app.mkdir(exist_ok=True)
     workspace = dest / "workspace.blood"
-    members = f'Workspace {{ members: ["{ns}", "pkg/**"] }}\n'
+    extra = '"hemo_host", ' if "APP_HOT_HOST" in os.environ else ""
+    members = f'Workspace {{ members: ["{ns}", {extra}"pkg/**"] }}\n'
     if not workspace.exists() or workspace.read_text() != members:
         workspace.write_text(members)
     env = dict(APP_DIR=str(src), APP_DEST=str(app), APP_NAMESPACE=ns, APP_NAME=d["name"],
@@ -104,6 +105,8 @@ def assemble(src, dest, target, mode):
     with tempfile.TemporaryDirectory(dir=dest) as tmp:
         stage = Path(tmp)
         generate(src, stage, target, mode, d, runtime)
+        if "APP_HOT_HOST" in os.environ:
+            reload_package(stage, ns, target)
         manifest = app / ".generated"
         names = sorted(p.name for p in stage.iterdir())
         if manifest.exists():
@@ -117,6 +120,34 @@ def assemble(src, dest, target, mode):
         manifest.write_text("\n".join(names))
     (dest / "sources.json").write_text(json.dumps({str(app / "app.blood"): str(src / "app.blood")}))
     return env
+
+
+def reload_package(app, ns, target):
+    from preview import instrument
+
+    host = Path(os.environ["APP_HOT_HOST"])
+    require(ns != host.name, "reserved reload namespace")
+    host.mkdir(exist_ok=True)
+    templates = Path("hosts/desktop/reload")
+    runtime = app / "runtime.blood"
+    runtime.write_text(runtime.read_text().replace("struct Env {", "struct Env {\n    hemo_preview: HemoPreview = HemoPreview {}"))
+    source = app / "app.blood"
+    source.write_text(instrument(source.read_text()))
+    manifest = (app / "package.blood").read_text().replace('symbols: [', 'symbols: ["reload_*", "hemo_run", "hemo_probe", ')
+    (app / "package.blood").write_text(manifest)
+    native = manifest.replace(f'"{ns}"', '"hemo_host"').replace(f'"{ns}.main"', '"hemo_host.main"')
+    native = native.replace('c_sources: [', 'c_sources: ["loader.c", ')
+    (host / "package.blood").write_text(native)
+    shutil.copy2(templates / "host.blood", host / "main.blood")
+    shutil.copy2(templates / "loader.c", host)
+    for file in app.iterdir():
+        if file.suffix in (".c", ".h", ".m"):
+            shutil.copy2(file, host)
+    services = "Wire, LinuxEditor" if target == "linux" else "Apple, MacReload"
+    for name in ("entry", target):
+        code = (templates / (name + ".blood")).read_text()
+        (app / (name + "_reload.blood")).write_text(code.replace("namespace notes", "namespace " + ns)
+                                                   .replace("PLATFORM_SERVICES", services))
 
 
 def generate(src, app, target, mode, d, runtime):

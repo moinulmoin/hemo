@@ -1,0 +1,37 @@
+namespace notes
+
+fn hot_setup(mut rt: ui.app.Runner<ui.app.Main, Msg>) needs { ui.WindowHost } {
+    rt.set_idle_wait_ms(10)
+    rt.font(32u8, "Noto Sans CJK KR")
+}
+
+fn hot_start(mut buf: [u8]) -> Runtime needs { Storage, Wire } {
+    let n = Wire.draft(mut buf[0..65536])
+    start(launch_data(), Env { platform: .Linux }, buf[0..n])
+}
+
+fn hot_reply(result: i32) needs { Wire } {
+    Wire.write(std.bytes.of_str("{\"result\":${result}}"))
+}
+
+fn hot_turn(mut rt: ui.app.Runner<ui.app.Main, Msg>, mut r: Runtime, mut buf: [u8], mut _active: bool) -> Option<str>
+    needs { ui.WindowHost, Storage, Wire, LinuxEditor } {
+    sync_editor(mut rt, mut r)
+    drain(mut rt, mut r)
+    let n = Wire.read(mut buf, 0)
+    if n == 0 { return .Some("") }
+    if n > buf.len() { return .None }
+    let data = std.text.from_utf8_lossy(buf[0..n])
+    let .Some(a) = (try std.json.decode<Action>(data)).ok() else { return .None }
+    if a.op == "reload" { return .Some(a.text.clone()) }
+    if a.op == "snapshot" {
+        Wire.write(std.bytes.of_str(std.json.encode(AgentDraft { snapshot: draft_bytes(r.state) })))
+    } else {
+        let .Some(ix) = rt.find_slot(ui.app.MAIN) else { return .None }
+        let .Some(slot) = rt.take_slot(ix) else { return .None }
+        let frame = inspect_scene(slot.session.scene, r)
+        rt.restore_slot(ix, move slot)
+        Wire.write(std.bytes.of_str(std.json.encode(frame)))
+    }
+    .Some("")
+}

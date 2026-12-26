@@ -1,0 +1,21 @@
+set -euo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd)
+if [[ ${APP_REBUILD_HOST:-1} == 1 ]]; then
+    (
+        cd "$APP_HOT_HOST"
+        blood pkg lock
+        blood build --dev --export-rt hemo_host.main -o runner.tmp
+        if [[ $APP_TARGET == macos ]]; then
+            bundle="$APP_NAME.app"
+            mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
+            mv runner.tmp "$bundle/Contents/MacOS/$APP_NAME"
+            python3 "$root/hosts/ios/plist.py" macos "$bundle/Contents"
+            codesign --force --sign - "$bundle"
+        else
+            bash "$root/hosts/linux/finish.sh" .. "$PWD" runner.tmp
+            mv runner.tmp runner
+        fi
+    )
+fi
+blood build --dev --emit dylib "$APP_NAMESPACE.hot_entry" -o "$APP_HOT_LIBRARY"
+if [[ $APP_TARGET == macos ]]; then codesign --force --sign - "$APP_HOT_LIBRARY"; fi

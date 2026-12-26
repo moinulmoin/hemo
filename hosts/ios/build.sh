@@ -11,6 +11,12 @@ if [[ $APP_MODE == dev ]]; then
 else
     printf 'fn agent_resolve(_s: State, _id: ui.Id) -> str { "" }\n' >> meta.blood
 fi
+if [[ -n ${APP_HOT_HOST:-} ]]; then
+    export MACOSX_DEPLOYMENT_TARGET=15.0
+    { printf '#define APP_RELOAD 1\n'; cat Apple.m; } > "$APP_HOT_HOST/Apple.m"
+    cp Agent.h "$APP_HOT_HOST/"
+    exec bash "$root/tools/reload"
+fi
 bash "$root/tools/lock"
 build_app() {
     if [[ $APP_MODE == release ]]; then set -- --opt z "$@"; else set -- --dev "$@"; fi

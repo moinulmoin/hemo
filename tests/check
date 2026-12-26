@@ -16,7 +16,7 @@ printf '%s\n' '{"jsonrpc":"2.0","method":"initialize","params":{},"id":1}' |
 for target in headless linux; do
     bin="$out/$target/release/notes/Notes"
     test -x "$bin"
-    if grep -aq APP_AGENT_TOKEN "$bin"; then exit 1; fi
+    if grep -aEq 'APP_AGENT_TOKEN|APP_HOT_LIBRARY|hemo_probe|reload_main' "$bin"; then exit 1; fi
     cmp examples/notes/app.blood "$out/$target/dev/notes/app.blood"
 done
 /usr/bin/python3 tests/protocol.py
@@ -24,3 +24,4 @@ agent/ui.py record tests/notes.json --out "$tmp/record.json" > /dev/null
 agent/ui.py replay "$tmp/record.json" --on headless,linux
 if [[ -x docs/check ]]; then docs/check; fi
 /usr/bin/python3 -u tests/linux.py "$out/linux/release/notes/Notes" "${1:-$tmp/shots}"
+/usr/bin/python3 -u tests/reload.py linux

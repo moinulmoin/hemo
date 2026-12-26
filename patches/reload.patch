@@ -1,0 +1,31 @@
+--- a/pkg/ui/app/runner.blood
++++ b/pkg/ui/app/runner.blood
+@@ -351,3 +351,6 @@
+ pub struct Runner<WinId, Msg> {
++    pub resume_handle: u64 = 0u64
++    pub resume_eph: u64 = 0u64
++    pub resume_clock: u64 = 0u64
+     pub sh: ui.app.Shell<WinId, Msg>
+     priv live: Vec<ui.app.WindowSlot<WinId, Msg>>
+@@ -923,3 +926,7 @@
+                 }
+-                let sh = ui.Window.open(sz.w, sz.h, title_s, decl_spec.theme, mode)
++                let sh = if r.resume_handle == 0u64 {
++                    ui.Window.open(sz.w, sz.h, title_s, decl_spec.theme, mode)
++                } else {
++                    ui.Window.adopt(r.resume_handle, decl_spec.theme, mode)
++                }
+                 if !sh.is_open() {
+@@ -943,3 +950,12 @@
+                     }
++                    if r.resume_eph != 0u64 {
++                        if std.hot.try_box_into_inner<ui.engine.Ephemera>(r.resume_eph) is .Some(eph) {
++                            lw.session.scene.eph = move eph
++                        }
++                        lw.session.sync_clock(r.resume_clock)
++                        r.resume_handle = 0u64
++                        r.resume_eph = 0u64
++                        r.resume_clock = 0u64
++                    }
+                     copy_bytes(shell_title_slice(r.sh, di), mut lw.title_bytes)
+                     apply_initial_props(mut lw, r.fonts)

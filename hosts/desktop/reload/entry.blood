@@ -1,0 +1,72 @@
+namespace notes
+
+@derive(std.Json)
+struct HemoPreview { index: u64 = 0, text: str = "", number: u64 = 0 }
+
+extern service Reload {
+    fn check(path: [u8], state: u64) -> i32 = "reload_check";
+}
+
+@export("hemo_probe")
+pub fn hemo_probe(state: u64) -> i32 needs { Reload } {
+    std.hot.try_with_box<Runtime, i32>(state, |_r: Runtime| -> i32 { 1 }) ?? 0
+}
+
+@export("hemo_run")
+pub fn hemo_run(mut carry: [u64]) -> i32 needs { ui.WindowHost, Storage, PLATFORM_SERVICES, Reload } {
+    let rt = ui.app.Runner.open<ui.app.Main, Msg>()
+    defer rt.close()
+    hot_setup(mut rt)
+    let buf: Vec<u8> = []
+    buf.resize_u8(524288, 0u8)
+    let r = if carry[0] == 0 {
+        hot_start(mut buf)
+    } else {
+        rt.resume_handle = carry[1]
+        rt.resume_eph = carry[2]
+        rt.resume_clock = carry[3]
+        let .Some(saved) = std.hot.try_box_into_inner<Runtime>(carry[0]) else { return 0 }
+        move saved
+    }
+    let adopted = carry[0] != 0
+    let active = r.active
+    while rt.next(mut r, shell, desktop_draw, update) {
+        if adopted {
+            hot_reply(1)
+            adopted = false
+        }
+        let .Some(path) = hot_turn(mut rt, mut r, mut buf, mut active) else { break }
+        if path.len == 0 { continue }
+        if std.text.starts_with(path, "{") {
+            r.env.hemo_preview = (try std.json.decode<HemoPreview>(path)).ok() ?? HemoPreview {}
+            rt.invalidate_all()
+            rt.wake_now()
+            adopted = true
+            continue
+        }
+        r.env.hemo_preview = HemoPreview {}
+        let .Some(ix) = rt.find_slot(ui.app.MAIN) else { hot_reply(-1); continue }
+        let .Some(slot) = rt.take_slot(ix) else { hot_reply(-1); continue }
+        let state = std.hot.box_new<Runtime>(move r)
+        let result = Reload.check(std.bytes.of_str(path), state)
+        if result == 1 {
+            carry[0] = state
+            carry[1] = ui.Window.detach(move slot.sh)
+            carry[3] = slot.session.now_ns()
+            carry[2] = std.hot.box_new<ui.engine.Ephemera>(move slot.session.scene.eph)
+            return 1
+        }
+        let .Some(old) = std.hot.try_box_into_inner<Runtime>(state) else { return 0 }
+        r = move old
+        rt.restore_slot(ix, move slot)
+        hot_reply(result)
+    }
+    service_close(mut r)
+    0
+}
+
+pub fn hot_entry() needs { ui.WindowHost, Storage, PLATFORM_SERVICES, Reload } {
+    let carry: Vec<u64> = []
+    let _ = hemo_probe(0)
+    let _ = hemo_run(mut carry)
+}

@@ -30,6 +30,11 @@ cd ../counter
 ```
 
 Edit `app.blood` while the app is running. Stop the watcher with Ctrl+C.
+On Linux and macOS, `dev` swaps the compiled app inside the running window.
+Compatible edits keep live state, scroll and focus. Changing the state layout
+or descriptor restarts from the app's draft instead. A compiler error leaves
+the last good app running. Simple labels and spacing in `draw` can preview
+before compilation finishes. See [limits](ARCHITECTURE.md#development-reload).
 For a phone simulator, install an iOS runtime in Xcode and boot a simulator:
 
 ```sh
@@ -113,7 +118,7 @@ caller's cwd. The absolute path to `tools/cli` also works without a PATH entry.
 | `new DIR [--template blank\|notes]` | Create a new directory, source, descriptor, `AGENTS.md` and `.agents/skills/blood-app/SKILL.md`. Never overwrite. |
 | `doctor [--target TARGET]` | Check compiler, host and core prerequisites. It does not attest signing, graphics or a connected device. |
 | `build [--target TARGET] [--dev]` | Default is release for the current host. `--package` also produces the Linux AppImage. Returns the artifact path. |
-| `dev` | Watch on Mac or Linux. Recompile while the old process runs. On success, snapshot the draft and restart. Android and iOS simulator adapters reinstall before restoring. `--target headless` uses the same loop. |
+| `dev` | Watch on Mac or Linux. Swap compatible Linux and macOS apps in process. Headless restarts from a draft; Android and iOS simulator adapters reinstall before restoring. |
 | `test` | Build and run headless assertions. Projects can add `test.blood` with `pub fn main() -> u8` in the app namespace. Otherwise checks draft round-trip or opt-out. The bundled Notes runs runtime tests. |
 | `check` | As above plus Blood lint and a basic layout check for empty literal keys and negative fixed sizes. Quiet on success. Both use the host's headless build. |
 | `docs QUERY` | Search local guides and code declarations without network access. Try `docs state`, `docs api`, `docs testing`. |

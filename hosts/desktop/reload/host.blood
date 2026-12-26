@@ -1,0 +1,14 @@
+namespace hemo_host
+
+extern service Loader {
+    fn run() -> i32 = "reload_main";
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost, Loader } {
+        let _ = ui.host_capabilities()
+        let _ = std.hot.box_new<u64>(0u64)
+        if Loader.run() != 0 { return 1u8 }
+    }
+    0u8
+}

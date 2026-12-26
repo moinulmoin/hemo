@@ -63,6 +63,29 @@ to merge a draft into freshly initialized state rather than replacing it.
 session rebinding, only on a successful launch read. Keep this idempotent:
 development restarts can create a replacement before closing the old process.
 
+## Development reload
+
+`dev` on Linux and macOS uses a separate `watch` workspace. The native
+`--export-rt` executable owns the runtime, storage workers, window backend and
+authenticated agent. Each edit builds a uniquely named `--emit dylib` image.
+At a turn boundary the candidate probes the existing `std.hot` Runtime box
+before any window is detached. A mismatch leaves the old runtime in place
+for `snapshot` and a draft restart. Do not pass `--state-type` on 0.0.24:
+it bypasses incremental compilation. The checked `reload.patch` lets a fresh
+Runner adopt a detached window, ephemera and clock. Queued UI messages and
+timers are not transferred. Accepted images stay mapped until exit because
+state can reference literal data in old images. Restart long sessions to
+reclaim that memory. Normal `build` outputs do not use this loader.
+
+Only the watch copy is instrumented. The watcher compares the source with
+the last successful build. It can preview one plain `v.text`, `v.button` or
+`kit_button` label or a leading whole-number `gap: 12.0` in a row, column
+or scroll box in a conventional `draw` function. Escapes, interpolation,
+keys, helper functions and multi-site edits take the compiler path. A
+`preview` event is provisional; `swapped` follows a successful compilation.
+The old frame is restored on a failed preview build. The watcher serializes
+compiles, so a save during a build waits for that build to finish.
+
 ## Editor port
 
 Each descriptor editor maps an owned State `field` to a full control `path`,

@@ -78,6 +78,8 @@ class Transport:
             command, cwd = [sys.executable, "-u", adapter], ROOT
         else:
             binary = OUTPUT / self.target / "dev" / env.get("APP_NAMESPACE", "notes") / env.get("APP_NAME", "Notes")
+            if env.get("APP_HOT_LIBRARY"):
+                binary = OUTPUT / self.target / "watch/hemo_host/runner"
             if not binary.is_file():
                 raise Failure("NotBuilt", f"build {self.target} dev first")
             command, cwd = [binary], self.directory

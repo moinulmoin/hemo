@@ -13,6 +13,11 @@ blood --version | grep '^blood 0\.0\.24 '
 sha256sum -c patches/SHA256SUMS
 archive=.$slug/$rev.tar.gz
 dest="$root/.$slug/$target/$mode"
+unset APP_HOT_HOST
+if [[ $mode == dev && -n ${APP_HOT_LIBRARY:-} ]]; then
+    dest="$root/.$slug/$target/watch"
+    export APP_HOT_HOST="$dest/hemo_host"
+fi
 mkdir -p "$dest"
 if [[ ! -f $archive ]]; then
     curl -fsSL "$source_archive" -o "$archive.$$"
@@ -39,6 +44,7 @@ if [[ $mode != dev || ! -f $dest/pkg/ui/package.blood || ! -f $dest/.pkg-stamp |
                 wayland-scanner private-code "$xml" "$prefix-protocol.c"
             fi ;;
     esac
+    if [[ -n ${APP_HOT_HOST:-} ]]; then patch -d "$dest" -p1 < patches/reload.patch; fi
     echo "$stamp" > "$dest/.pkg-stamp"
 fi
 python3 tools/generate.py "${src:-examples/notes}" "$dest" "$target" "$mode" > "$dest/app.env"
@@ -61,6 +67,10 @@ fi
 export BLOOD_CC="$root/hosts/linux/blood-cc"
 if [[ -f hosts/linux/prepare.sh ]]; then bash hosts/linux/prepare.sh "$dest"; fi
 cd "$app"
+if [[ -n ${APP_HOT_HOST:-} ]]; then
+    export LIBRARY_PATH="$WGPU_PREFIX/lib${LIBRARY_PATH:+:$LIBRARY_PATH}"
+    exec bash "$root/tools/reload"
+fi
 bash "$root/tools/lock"
 flags=(--dev)
 if [[ $mode == release ]]; then
