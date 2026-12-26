@@ -14,9 +14,6 @@ def require(ok, message):
 
 def descriptor(src):
     file = src / "app.json"
-    if not file.exists() and src == Path("examples/notes").resolve():
-        return dict(namespace="notes", name="Notes", id="app.notes", session="session",
-                    status="status", focus="focus", editors=[dict(field="entry", path="root/text")])
     d = json.loads(file.read_text())
     ident = r"[a-z][a-z0-9_]*"
     require(re.fullmatch(ident, d["namespace"]) and d["namespace"] not in ("pkg", "std", "ui"), "invalid namespace")
@@ -71,7 +68,7 @@ def bindings(d):
     for i, e in enumerate(fields):
         yield f'    if index == {i} {{ s.{e["field"]} = value.clone(); return }}'
     yield '}'
-    msg = 'Field(index, move change)' if len(fields) > 1 else 'Edit(move change)'
+    msg = 'Field(index, change.clone())' if len(fields) > 1 else 'Edit(change.clone())'
     yield f'fn editor_message(index: u64, change: Edit) -> Msg {{ .Host(.{msg}) }}'
 
 
