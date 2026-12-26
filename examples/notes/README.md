@@ -6,11 +6,12 @@ list and editor share a window. Smaller windows open the current note. Use
 below the list; it flips the current theme for this session.
 
 The first 1,000 notes have empty bodies. Search matches any part of the body
-or note number, ignoring ASCII case. The first nonblank line labels the row.
+or note number, ignoring ASCII case. The first nonblank line labels the row
+and the detail heading.
 New notes go to the top. Changing rows keeps all unsaved edits in memory.
-**Save writes the entire notebook**, as does confirming a deletion. Cancelling
-leaves it untouched. A failed deletion keeps the original note. A successful
-delete opens the first remaining note.
+**Save writes changed notes and the current note**. Confirming deletion also
+saves edits to other notes. Cancelling leaves the notebook untouched. A failed
+deletion keeps the original note. A successful delete opens the first remaining note.
 
 | Action | Keyboard (use Command instead of Ctrl on macOS) |
 | --- | --- |
@@ -26,18 +27,34 @@ forward keys; native editors may retain their own key bindings.
 
 ## Storage and verification
 
-One atomic document, capped at 65,536 UTF-8 bytes **including encoding**. A
-single edited first note retains the original plain-text format. Other books
-use `NOTES/1` followed by LF and JSON. `NOTES/` is reserved. Invalid or newer
-books are read-only. UI drafts are separate, versioned, and subject to the
-same cap; oversized drafts are not restored. The dynamic control ID `note-N`
-uses the persistent number, not the visible row index.
+Each saved note is a raw UTF-8 app file keyed `note-N` (on disk `file-note-N`),
+atomically replaced, with a **65,536-byte limit per note**, not per notebook.
+There is no multi-file transaction: after a failed save, retry to write any
+remaining edits. The app reads matching files at launch, so memory and startup
+time grow with the collection. The 1,000 initial blank rows are implicit until
+saved. `note-gone-N` prevents a deleted seed from returning. A present body
+takes precedence over a deletion marker if deletion was interrupted.
+
+`note-index` caches only the selected ID, version and high-water mark. A
+missing or malformed index is rebuilt from the note files at launch. The
+dynamic control ID `note-N` uses the persistent number, not the visible row.
+
+On first launch with a legacy `note.txt`, plain text becomes note 1; `NOTES/1`
+plus LF and JSON is imported as a notebook. The original stays untouched.
+`note-imported` is written last so an interrupted import can resume. Conflicting
+files, malformed legacy data or unreadable notes block writes. A UI draft
+stores only the selection, current note, unsaved changes and view state;
+drafts over 65,536 encoded bytes are not restored.
 
 After both dev builds, run on an isolated X11 display:
 
 ```sh
 agent/ui.py ui examples/notes/library.json --on headless,linux
+/usr/bin/python3 examples/notes/storage.py headless linux
 ```
 
 The trace searches for the last row, saves two notes, reopens, cancels and
 confirms deletion, and reopens again to check the other note survived.
+The storage check imports legacy data, then searches 1,000 files of 2,048
+bytes each, edits and saves the last, sends SIGKILL, verifies every file after
+reopen and removes the index to test recovery.
