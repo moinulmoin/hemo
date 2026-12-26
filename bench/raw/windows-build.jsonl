@@ -1,0 +1,20 @@
+{"machine": "hosted-windows", "platform": "windows", "revision": "d9e227a37dde7207a409620c34239521649d71a6", "app": "blood", "metric": "clean_ms", "value": 54153.34050000001, "publishable": false}
+{"machine": "hosted-windows", "platform": "windows", "revision": "d9e227a37dde7207a409620c34239521649d71a6", "app": "blood", "metric": "change_ms", "value": 18802.796699999988, "publishable": false}
+{"machine": "hosted-windows", "platform": "windows", "revision": "d9e227a37dde7207a409620c34239521649d71a6", "app": "blood", "metric": "installed_bytes", "value": 2128896, "publishable": false, "method": "logical_payload"}
+{"machine": "hosted-windows", "platform": "windows", "revision": "d9e227a37dde7207a409620c34239521649d71a6", "app": "blood", "metric": "download_bytes", "value": 903201, "publishable": false, "method": "zip"}
+{"machine": "hosted-windows", "platform": "windows", "revision": "d9e227a37dde7207a409620c34239521649d71a6", "app": "blood", "metric": "visible_window", "value": 1, "publishable": false}
+{"machine": "hosted-windows", "platform": "windows", "revision": "d9e227a37dde7207a409620c34239521649d71a6", "app": "electron", "metric": "clean_ms", "value": 10086.638499999992, "publishable": false}
+{"machine": "hosted-windows", "platform": "windows", "revision": "d9e227a37dde7207a409620c34239521649d71a6", "app": "electron", "metric": "change_ms", "value": 8632.839400000023, "publishable": false}
+{"machine": "hosted-windows", "platform": "windows", "revision": "d9e227a37dde7207a409620c34239521649d71a6", "app": "electron", "metric": "installed_bytes", "value": 375018437, "publishable": false, "method": "logical_payload"}
+{"machine": "hosted-windows", "platform": "windows", "revision": "d9e227a37dde7207a409620c34239521649d71a6", "app": "electron", "metric": "download_bytes", "value": 158522178, "publishable": false, "method": "zip"}
+{"machine": "hosted-windows", "platform": "windows", "revision": "d9e227a37dde7207a409620c34239521649d71a6", "app": "electron", "metric": "visible_window", "value": 1, "publishable": false}
+{"machine": "hosted-windows", "platform": "windows", "revision": "d9e227a37dde7207a409620c34239521649d71a6", "app": "flutter", "metric": "clean_ms", "value": 68723.5915, "publishable": false}
+{"machine": "hosted-windows", "platform": "windows", "revision": "d9e227a37dde7207a409620c34239521649d71a6", "app": "flutter", "metric": "change_ms", "value": 29818.56260000001, "publishable": false}
+{"machine": "hosted-windows", "platform": "windows", "revision": "d9e227a37dde7207a409620c34239521649d71a6", "app": "flutter", "metric": "installed_bytes", "value": 27593848, "publishable": false, "method": "logical_payload"}
+{"machine": "hosted-windows", "platform": "windows", "revision": "d9e227a37dde7207a409620c34239521649d71a6", "app": "flutter", "metric": "download_bytes", "value": 11487799, "publishable": false, "method": "zip"}
+{"machine": "hosted-windows", "platform": "windows", "revision": "d9e227a37dde7207a409620c34239521649d71a6", "app": "flutter", "metric": "visible_window", "value": 1, "publishable": false}
+{"machine": "hosted-windows", "platform": "windows", "revision": "d9e227a37dde7207a409620c34239521649d71a6", "app": "tauri", "metric": "clean_ms", "value": 212895.62960000001, "publishable": false}
+{"machine": "hosted-windows", "platform": "windows", "revision": "d9e227a37dde7207a409620c34239521649d71a6", "app": "tauri", "metric": "change_ms", "value": 80950.5666, "publishable": false}
+{"machine": "hosted-windows", "platform": "windows", "revision": "d9e227a37dde7207a409620c34239521649d71a6", "app": "tauri", "metric": "installed_bytes", "value": 4256768, "publishable": false, "method": "logical_payload"}
+{"machine": "hosted-windows", "platform": "windows", "revision": "d9e227a37dde7207a409620c34239521649d71a6", "app": "tauri", "metric": "download_bytes", "value": 1618309, "publishable": false, "method": "zip"}
+{"machine": "hosted-windows", "platform": "windows", "revision": "d9e227a37dde7207a409620c34239521649d71a6", "app": "tauri", "metric": "visible_window", "value": 1, "publishable": false}

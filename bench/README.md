@@ -180,13 +180,21 @@ packaging steps and may include first dependency downloads. Do not pool with
 tar.xz runs. On Mac the runner records when a window appears as `window_ms`
 if actual input is unavailable; never compare that to `warm_ms`. Window-server,
 screen-capture and input permissions are not changed. A VM is not a GPU result.
+For macOS, the probe locates each new window, requests foreground activation,
+and compares a grayscale crop of the first row to the original and filtered
+states. Calibration requires at least four levels of RMS separation and a
+round trip back to the original. A launch counts only after the original row,
+real input, then a match within 20% of the calibrated separation to the filtered
+row. Earlier exact-pixel runs frequently timed out. Per-process RSS summed over
+a tree can double count shared pages; never substitute it for USS or PSS.
 
 For Windows, extract the **outer** CI artifact into a fresh reserved folder.
 Leave `blood.zip`, `electron.zip`, `tauri.zip`, and `flutter.zip` zipped.
 Verify the trusted source revision and use Python 3.12 with `psutil==7.2.2`
 and `mss==10.2.0`. On a dedicated unlocked desktop without other users,
 run `python windows.py --reserved --revision FULL_SHA` with `windows.py`
-copied beside the archives. It injects actual mouse and keyboard events.
+copied beside the archives. Set `--fixture-revision OTHER_SHA` if the three
+unchanged competitor apps came from a different run. It injects actual mouse and keyboard events.
 The runner sets temporary and app profile paths below the working directory.
 It rejects loss of foreground, unverified search or unexpected input. Discard
 an interrupted run, never resume its partial data. `windows.jsonl` is produced
