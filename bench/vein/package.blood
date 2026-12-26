@@ -1,0 +1,6 @@
+Package {
+    name: "notes"
+    version: "1.0.0"
+    deps: [Dep { name: "vein", allow_ffi: true }]
+    ffi: .Some { value: Ffi { symbols: ["vein_*"] } }
+}
