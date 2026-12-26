@@ -32,23 +32,30 @@ def metadata():
     return d
 
 
-def doctor():
+def doctor(announce=True):
     machine = os.environ["APP_SYSTEM"]
     targets = {"Linux": ("linux", "headless", "android", "windows"),
                "Darwin": ("macos", "ios", "android")}
-    if TARGET not in targets.get(machine, ("windows",)) or not (ROOT / "hosts" / TARGET).is_dir():
+    if TARGET not in targets.get(machine, ()) or not (ROOT / "hosts" / TARGET).is_dir():
         raise Failure(f"No {TARGET} build on {machine}", 4)
     deps = ["bash", "tar", "curl", "patch"]
     missing = []
     if TARGET in ("linux", "headless"):
-        deps += ["clang-19", "ld.lld-19", "wayland-scanner", "patchelf"]
+        deps += ["clang-19", "ld.lld-19", "wayland-scanner", "patchelf", "pkg-config"]
+        if "--package" in OPTIONS:
+            deps.append("mksquashfs")
+        if shutil.which("pkg-config"):
+            for lib in ("libcurl", "ibus-1.0", "atk-bridge-2.0", "wayland-client", "xkbcommon-x11", "harfbuzz"):
+                if subprocess.run(["pkg-config", "--exists", lib]).returncode:
+                    missing.append(f"install the development package for {lib} (see README.md)")
         if not Path("/usr/local/lib/libwgpu_native.so").exists():
             missing.append("run hosts/linux/install-wgpu.sh")
     elif TARGET in ("macos", "ios"):
         deps += ["xcrun", "xcodebuild"]
     elif TARGET == "windows":
-        deps += ["clang-19", "lld-link-19", "makensis"]
-        if not os.environ.get("XWIN"):
+        deps += ["clang-19", "lld-link-19", "llvm-rc", "makensis", "convert"]
+        splat = Path(os.getenv("XWIN", ""))
+        if not splat.is_absolute() or not (splat / "sdk/include/um").is_dir():
             missing.append("set XWIN to the absolute xwin splat path")
     elif TARGET == "android":
         deps += ["javac", "keytool", "zip"]
@@ -63,7 +70,8 @@ def doctor():
             missing.append(f"install {dep}")
     if missing:
         raise Failure("; ".join(missing), 3)
-    print(f"Blood 0.0.24 · {machine} → {TARGET}")
+    if announce:
+        print(f"Blood 0.0.24 · {machine} → {TARGET}")
 
 
 def run(cmd, cwd=ROOT):
@@ -83,11 +91,17 @@ def run(cmd, cwd=ROOT):
 
 def build(mode):
     d = metadata()
+    if TARGET == "android" and mode == "release":
+        for key in ("ANDROID_KEYSTORE", "ANDROID_KEY_ALIAS", "ANDROID_STORE_PASSWORD"):
+            if not os.environ.get(key):
+                raise Failure(f"SigningRequired: set {key} for release or use --dev", 3)
     folder = OUT / TARGET / mode
     app = folder / d["namespace"]
     run(["tools/build", TARGET, mode, SRC])
     ext = {"windows": ".exe", "macos": ".app", "ios": ".app"}.get(TARGET, "")
     artifact = app / ("view.apk" if TARGET == "android" else d["name"] + ext)
+    if mode == "release" and TARGET in ("macos", "ios"):
+        artifact = app / (d["name"] + (".dmg" if TARGET == "macos" else ".xcarchive"))
     if "--package" in OPTIONS and TARGET == "linux":
         icon = str(SRC / d["icon"]) if d.get("icon") else ""
         run(["bash", "hosts/linux/package.sh", folder, app, d["name"], icon])
@@ -167,6 +181,7 @@ def main():
             i = OPTIONS.index("--out") + 1
             OPTIONS[i] = str(CALLER / OPTIONS[i])
         os.execv(sys.executable, [sys.executable, "agent/ui.py", VERB, *OPTIONS])
+    doctor(announce=False)
     if VERB == "dev":
         return watch()
     if VERB in ("check", "test"):

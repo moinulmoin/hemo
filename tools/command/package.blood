@@ -1,4 +1,5 @@
 Package {
     name: "command"
     entry: "command.main"
+    ffi: Ffi { symbols: [] }
 }

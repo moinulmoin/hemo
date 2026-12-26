@@ -65,15 +65,19 @@ fn scaffold(dest: str, template: str) needs { std.sys.Fs } fails { std.sys.IoErr
     std.sys.Fs.write("$dest/.agents/$skill", std.bytes.of_str(std.text.replace(instructions, "{{name}}", slug)))?
 }
 
-fn run(o: Options, args: Vec<str>, stream: bool) -> u8 needs { std.sys.Process, std.sys.Stdio } {
+fn run(o: Options, args: Vec<str>, stream: bool) -> u8 needs { std.sys.Process, std.sys.Stdio, std.sys.Env, std.sys.ProcSys } {
+    if stream {
+        let python = std.sys.Env.var("APP_PYTHON") ?? ""
+        if (try std.sys.exec_replace(python, args, std.sys.Env.snapshot())).is_ok() { return 0 }
+        return report(o, 3, "Toolchain", "Could not launch Python", "Install Python 3.10+ on PATH")
+    }
     let cmd = std.sys.argv_command(args)
-    cmd.stdout = if stream { .Inherit } else { .Capture }
-    cmd.stderr = if stream { .Inherit } else { .Capture }
+    cmd.stdout = .Capture
+    cmd.stderr = .Capture
     let .Some(out) = (try std.sys.Process.run_status(cmd)).ok() else {
         return report(o, 3, "Toolchain", "Could not run ${args[0]}", "Install ${args[0]} and check PATH")
     }
     let .Code { code } = out.status else { return report(o, 1, "Interrupted", o.verb, "") }
-    if stream { return code }
     if code != 0 {
         let kind = if code == 3 { "Toolchain" } else if code == 4 { "Unsupported" }
             else if code == 2 { "Usage" } else { "Failed" }
@@ -86,7 +90,7 @@ fn run(o: Options, args: Vec<str>, stream: bool) -> u8 needs { std.sys.Process, 
     report(o, 0, "", std.text.trim(out.stdout), "")
 }
 
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Fs } {
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Fs, std.sys.ProcSys } {
     let o = Options {}
     let usage = "new DIR [--template blank|notes] | doctor | build [--dev] [--package] | dev | check | test | ui | record | replay | docs | mcp  [--app DIR] [--target TARGET] [--json]"
     if !parse(std.os.args(), mut o) { return report(o, 2, "Usage", "Missing value", usage) }

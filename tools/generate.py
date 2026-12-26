@@ -17,7 +17,7 @@ def descriptor(src):
     d = json.loads(file.read_text())
     ident = r"[a-z][a-z0-9_]*"
     require(re.fullmatch(ident, d["namespace"]) and d["namespace"] not in ("pkg", "std", "ui"), "invalid namespace")
-    require(re.fullmatch(r"[A-Za-z][A-Za-z0-9 _-]{0,62}", d["name"]), "invalid display name")
+    require(re.fullmatch(r"[A-Za-z][A-Za-z0-9 _-]{0,62}", d["name"]) and not d["name"].endswith(" "), "invalid display name")
     require(re.fullmatch(r"[a-z][a-z0-9]*(\.[a-z][a-z0-9]*)+", d["id"]), "expected reverse DNS id")
     for key in ("session", "status", "focus"):
         if key in d:
@@ -32,6 +32,8 @@ def descriptor(src):
     if d.get("icon"):
         icon = (src / d["icon"]).resolve()
         require(src in icon.parents and icon.is_file(), "expected local icon file")
+        with icon.open("rb") as image:
+            require(image.read(8) == b"\x89PNG\r\n\x1a\n", "expected PNG icon")
     return d
 
 
@@ -136,11 +138,6 @@ def assemble(src, dest, target, mode):
                 code = code.replace('"app_session"', '"app_session", "device_start", "device_poll", "device_close"')
         if file.name == "runner.blood":
             code = code.replace('"Notes"', json.dumps(d["name"]))
-        if file.name == "runtime.blood":
-            if "ServiceTick" not in code:
-                code = code.replace("enum Event {", "enum Event {\n    ServiceTick")
-        if file.name == "bridge.blood":
-            code = code.replace("editor_text(r.state.entry)", "app_text(r.state)").replace("r.state.status.clone()", "app_status(r.state)")
         if file.name == "editor.blood" and "r.state.entry.split" in code:
             code = code.replace("r.state.entry", "entry")
             code = code.replace("let .Some(i) = entry.split", "let entry = field_editor(r.state, 0)\n    let .Some(i) = entry.split")
@@ -149,7 +146,7 @@ def assemble(src, dest, target, mode):
     (app / "bindings.blood").write_text("\n".join(bindings(d)) + "\n")
     shutil.copy2(src / "app.blood", app)
     (dest / "sources.json").write_text(json.dumps({str(app / "app.blood"): str(src / "app.blood")}))
-    if mode == "dev" and Path("agent/generate.py").exists():
+    if mode == "dev":
         subprocess.run([sys.executable, "agent/generate.py", src, app], check=True)
     return env
 
