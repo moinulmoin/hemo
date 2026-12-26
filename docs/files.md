@@ -4,6 +4,14 @@ Treat Launch as an initial read. If `read_error` is true, show a recovery
 message and block writing; blank text is not evidence of an empty file.
 Preserve the original document until the user explicitly saves.
 
+For multiple documents set `launchFiles` in app.json to a nonempty key
+prefix. `launch.files` then contains matching MemoryItem records with
+`key` and UTF-8 `value`; an omitted or empty prefix disables the scan.
+Check `read_error` before treating an empty collection as a fresh start.
+Notes uses `note-` and saves each note with WriteFile. The app key is
+`note-1`; the Linux test checks `file-note-1` on disk. Do not pass the
+host's `file-` prefix to the app API.
+
 On Save, take the current `editor_text`, allocate a fresh Ticket and queue
 Write (see requests). Limit the document to 65,536 UTF-8 bytes. Only show
 Saved after a matching successful result. On Io the replacement may already
