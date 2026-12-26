@@ -41,11 +41,13 @@ with tempfile.TemporaryDirectory() as tmp, contextlib.closing(Host("headless", t
     reject(host, {"op": "wait", "until": {"status": "Saved"}, "timeout_ms": 60}, "pending")
     host.step({"op": "reopen"})
     reject(host, {"op": "tap", "target": {"ref": ref}}, "stale")
-    Path(tmp, "note.txt").mkdir()
-    Path(tmp, "file-note-1").mkdir()
+    manifest = json.loads(Path("examples/notes/app.json").read_text(encoding="utf-8"))
+    per_note = bool(manifest.get("launchFiles"))
+    Path(tmp, "file-note-1" if per_note else "note.txt").mkdir()
     host.step({"op": "tap", "target": "save"})
     assert host.step({"op": "wait", "until": {"status": "Save failed"}, "timeout_ms": 2500})["status"] == "Save failed"
-    Path(tmp, "file-note-index").mkdir()
+    if per_note:
+        Path(tmp, "file-note-index").mkdir()
     host.step({"op": "reopen"})
     assert host.step({"op": "wait", "until": {"status": "Read failed"}, "timeout_ms": 2500})["status"] == "Read failed"
 
