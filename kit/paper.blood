@@ -88,6 +88,7 @@ fn kit_dialog<M>(mut v: ui.View<M>, key: str, title: str, hint: str, p: Paper, c
     v.col(key, ui.Box { align: .Center, pad: ui.Insets.all(16.0), h: .Fill, justify: .Center }) { mut v =>
         let card = v.style(ui.Style { bg: .Some(p.rail), radius: 18.0, pad: ui.Insets.all(20.0) })
         v.col("card", ui.Box { max_w: 380.0, style: card, gap: 16.0 }) { mut v =>
+            v.describe_dialog()
             notice(mut v, "warning", title, hint, p, false)
             v.row("choices", ui.Box { gap: 12.0, justify: .End }) { mut v => choices(mut v) }
         }
