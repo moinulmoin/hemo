@@ -1,11 +1,14 @@
 namespace notes
 
 extern service Wire {
+    fn draft(mut data: [u8]) -> u64 = "agent_draft";
     fn read(mut data: [u8], block: i32) -> u64 = "agent_read";
     fn write(data: [u8]) = "agent_write";
 }
 @derive(std.Json)
 struct Action { op: str, text: str, x: f32, y: f32, uid: u64 }
+@derive(std.Json)
+struct AgentDraft { snapshot: Vec<u8> }
 @derive(std.Json)
 struct Node { id: str, uid: u64, name: str, role: u8, x: f32, y: f32, focused: bool }
 @derive(std.Json)
@@ -38,9 +41,11 @@ fn simulate(mut w: ui.Scene<Msg>, mut r: Runtime, a: Action) {
     else if a.op == "back" { w.input(mut r, .Key { key: .Escape }) }
 }
 fn serve(mut rt: ui.app.Runner<ui.app.Main, Msg>, headless: bool) needs { ui.WindowHost, Storage, Wire } {
-    let r = start(launch_data(), Env { platform: if headless { .Headless } else { .Linux } }, [])
-    defer service_close(mut r)
     let buf: Vec<u8> = []
+    buf.resize_u8(65536, 0u8)
+    let size = Wire.draft(mut buf)
+    let r = start(launch_data(), Env { platform: if headless { .Headless } else { .Linux } }, buf[0..size])
+    defer service_close(mut r)
     buf.resize_u8(524288, 0u8)
     while rt.next(mut r, shell, desktop_draw, update) {
         sync_editor(mut rt, mut r)
@@ -50,6 +55,10 @@ fn serve(mut rt: ui.app.Runner<ui.app.Main, Msg>, headless: bool) needs { ui.Win
         if n > buf.len() { break }
         let data = std.text.from_utf8_lossy(buf[0..n])
         let .Some(a) = (try std.json.decode<Action>(data)).ok() else { break }
+        if a.op == "snapshot" {
+            Wire.write(std.bytes.of_str(std.json.encode(AgentDraft { snapshot: draft_bytes(r.state) })))
+            continue
+        }
         let .Some(ix) = rt.find_slot(ui.app.MAIN) else { break }
         let .Some(slot) = rt.take_slot(ix) else { break }
         if headless && a.op != "see" {
