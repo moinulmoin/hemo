@@ -1,67 +1,272 @@
 namespace notes
 
+@derive(std.Json)
+struct Note { id: u64, body: str }
+@derive(std.Json)
+struct Book { version: u64 = 1, serial: u64 = 1000, current: u64 = 0, rows: Vec<Note> = [] }
 struct State {
     session: u64 = 0
     entry: Editor
+    book: Book
     status: str = "Ready"
     next_id: u64 = 0
     focus: bool = false
     blocked: bool = false
+    browsing: bool = false
+    flipped: bool = false
+    query: ui.TextField = ui.TextField {}
+    confirming: bool = false
+    deleting: bool = false
+    dirty: bool = false
 }
-enum Msg { Save, Host(Event) }
+enum Msg { Save, New, Select(u64), Browse, Search(ui.FieldChange), Theme, Delete, Confirm, Cancel, Host(Event) }
 @derive(std.Json)
-struct Snapshot { version: u64, text: str, anchor: u64, caret: u64, focus: bool }
+struct Snapshot { version: u64, book: Book, anchor: u64, caret: u64, focus: bool, query: str, browsing: bool, flipped: bool, dirty: bool }
+const HEADER: str = "NOTES/1\n"
 
+fn read_book(text: str) -> Option<Book> {
+    if std.text.starts_with(text, HEADER) {
+        let book = (try std.json.decode<Book>(text[HEADER.len..])).ok()?
+        if !valid(book) { return .None }
+        return .Some(move book)
+    }
+    let book = Book {}
+    for i in 1u64..1001u64 {
+        book.rows.push(Note { id: i, body: if i == 1 { text.clone() } else { "" } })
+    }
+    .Some(move book)
+}
+fn valid(book: Book) -> bool {
+    if book.version != 1 || book.serial < 1000 || book.serial > 999999999 { return false }
+    if book.current != 0 && book.current >= book.rows.len() { return false }
+    let previous = book.serial + 1
+    for row in book.rows {
+        if row.id == 0 || row.id > book.serial { return false }
+        if previous <= 1000 {
+            if row.id <= previous || row.id > 1000 { return false }
+        } else if row.id >= previous { return false }
+        previous = row.id
+    }
+    true
+}
+fn document(book: Book) -> str {
+    if book.serial == 1000 && book.current == 0 && book.rows.len() == 1000 &&
+        !std.text.starts_with(book.rows[0].body, HEADER) {
+        let plain = true
+        for i in 1..book.rows.len() { if book.rows[i].body.len > 0 { plain = false; break } }
+        if plain { return book.rows[0].body.clone() }
+    }
+    "${HEADER}${std.json.encode(book)}"
+}
+fn body(book: Book) -> str {
+    if book.rows.len() == 0 { return "" }
+    book.rows[book.current].body.clone()
+}
 fn init(launch: Launch) -> State {
-    State {
-        session: launch.session
-        entry: editor(launch.text, launch.text.len, launch.text.len)
-        blocked: launch.read_error
-        status: if launch.read_error { "Read failed" } else { "Ready" }
+    if !launch.read_error && read_book(launch.text) is .Some(b) {
+        let text = body(b)
+        return State { session: launch.session, book: move b, entry: editor(text, text.len, text.len) }
+    }
+    State { session: launch.session, entry: editor("", 0, 0), book: Book {}, blocked: true, status: "Read failed" }
+}
+fn note_title(note: Note) -> str {
+    let id = note.id
+    let text = std.text.trim_view(note.body)
+    if text.len == 0 {
+        if id < 10 { return "Note 000${id}" }
+        if id < 100 { return "Note 00${id}" }
+        if id < 1000 { return "Note 0${id}" }
+        return "Note ${id}"
+    }
+    let end = 0u64
+    for _i in 0..21 {
+        if end == text.len || text.byte(end) == 10u8 { break }
+        end = std.text.next_grapheme(text, end)
+    }
+    if end < text.len && text.byte(end) != 10u8 { return "${text[0..end]}…" }
+    text[0..end].clone()
+}
+fn can_back(s: State) -> bool { s.confirming || !s.browsing || s.query.value.len > 0 }
+fn sidebar(s: State, mut v: ui.View<Msg>, p: Paper, wide: bool) {
+    let rail = v.style(ui.Style { bg: .Some(p.rail), pad: ui.Insets.all(16.0) })
+    let width: ui.Sizing = if wide { .Fixed(264.0) } else { .Fill }
+    v.col("sidebar", ui.Box { w: width, h: .Fill, gap: 12.0, style: rail }) { mut v =>
+        v.row("top", ui.Box { align: .Center }) { mut v =>
+            let heading = type_style(mut v, p.ink, 27.0, ui.FACE_BOLD)
+            v.text_box("heading", "Notes", .Fill, .Hug, heading)
+            v.describe_heading()
+            kit_button(mut v, "new", "+ New", .New, p, .Primary)
+        }
+        kit_search(mut v, "search", s.query, p, |move change| .Search(move change))
+        let query = std.text.trim_view(s.query.value)
+        let matches: Vec<u64> = []
+        for i in 0..s.book.rows.len() {
+            let row = s.book.rows[i]
+            if query.len == 0 || (try std.text.find_fold_from(row.body, query, 0)).is_ok() ||
+                (try std.text.find_fold_from(note_title(row), query, 0)).is_ok() { matches.push(i) }
+        }
+        if matches.len() == 0 {
+            notice(mut v, "empty", if query.len > 0 { "No matches" } else { "No notes" },
+                if query.len > 0 { "Try a different search." } else { "Create your first note." }, p, false)
+            v.spacer("space", .Fill, .Fill)
+        } else {
+            v.scroll("list", ui.Box { h: .Fill, gap: 2.0 }) { mut v =>
+                for i in matches {
+                    let row = s.book.rows[i]
+                    kit_item(mut v, "note-${row.id}", note_title(row), i == s.book.current, .Select(i), p)
+                }
+            }
+        }
+        ui.kit.divider_h(mut v, "rule", p.theme)
+        form_row(mut v, "footer", "${matches.len()} notes", p) { mut v =>
+            kit_button(mut v, "theme", if p.theme is .Dark { "Light" } else { "Dark" }, .Theme, p, .Ghost)
+        }
     }
 }
-fn can_back(_s: State) -> bool { false }
-fn draw(s: State, env: Env, mut v: ui.View<Msg>) {
-    let t = if env.dark { ui.Theme.dark() } else { ui.Theme.light() }
-    let root = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(16.0) })
-    v.col("root", ui.Box { h: .Fill, gap: 12.0, style: root }) { mut v =>
-        v.row("actions", ui.Box { gap: 12.0 }) { mut v =>
-            v.text("title", "Notes", ui.StyleId.none())
+fn detail(s: State, mut v: ui.View<Msg>, p: Paper, wide: bool) {
+    let inset = if wide { 24.0 } else { 14.0 }
+    v.col("detail", ui.Box { h: .Fill, gap: 14.0, pad: ui.Insets.xy(inset, 16.0) }) { mut v =>
+        if s.book.rows.len() == 0 {
+            notice(mut v, "empty", "No notes yet", "Choose New to start writing.", p, false)
+        } else {
+            v.row("actions", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+                if !wide { kit_button(mut v, "back", "‹ Notes", .Browse, p, .Ghost) }
+                let st = type_style(mut v, p.quiet, 13.0, ui.FACE_MEDIUM)
+                v.text_box("status", s.status, .Fill, .Hug, st)
+                kit_button(mut v, "delete", "Delete", .Delete, p, .Danger)
+                kit_button(mut v, "save", "Save", .Save, p, .Primary)
+            }
+            ui.kit.divider_h(mut v, "rule", p.theme)
+            let heading = type_style(mut v, p.ink, 24.0, ui.FACE_BOLD)
+            v.text_box("title", note_title(s.book.rows[s.book.current]), .Fill, .Hug, heading)
             v.describe_heading()
-            v.button("save", "Save", .Save)
-            v.text("status", s.status, ui.StyleId.none())
+            show_editor(s.entry, mut v, "text", "Note")
         }
-        show_editor(s.entry, mut v, "text", "Note")
     }
+}
+fn draw(s: State, env: Env, mut v: ui.View<Msg>) {
+    let p = paper(env.dark != s.flipped)
+    let wide = env.size is .Regular
+    let page = v.style(ui.Style { bg: .Some(p.page) })
+    v.row("root", ui.Box { h: .Fill, style: page }) { mut v =>
+        if s.blocked {
+            notice(mut v, "error", "Cannot open notes", "Check the file before saving.", p, true)
+        } else if s.confirming {
+            v.col("dialog", ui.Box { pad: ui.Insets.all(24.0), gap: 16.0, h: .Fill, justify: .Center }) { mut v =>
+                notice(mut v, "warning", "Delete this note?", "This cannot be undone.", p, false)
+                v.row("choices", ui.Box { gap: 12.0 }) { mut v =>
+                    kit_button(mut v, "cancel", "Cancel", .Cancel, p, .Secondary)
+                    kit_button(mut v, "confirm", "Delete", .Confirm, p, .Danger)
+                }
+            }
+        } else {
+            if wide || s.browsing || s.book.rows.len() == 0 { sidebar(s, mut v, p, wide) }
+            if wide || (!s.browsing && s.book.rows.len() > 0) { detail(s, mut v, p, wide) }
+            let mods = ui.Mods { cmd: env.platform is .MacOS, ctrl: !(env.platform is .MacOS) }
+            v.key(.Char { ch: 115 }, mods, .Save)
+            v.key(.Char { ch: 110 }, mods, .New)
+            v.key(.Char { ch: 102 }, mods, .Browse)
+        }
+    }
+}
+fn select_note(mut s: State, index: u64) {
+    s.book.current = index
+    let text = body(s.book)
+    replace_editor(mut s.entry, text, ui.FieldSelection { anchor: text.len, caret: text.len })
+    s.browsing = s.book.rows.len() == 0
+    s.focus = false
+}
+fn write_book(mut s: State, book: Book, mut out: Vec<Request>) {
+    s.next_id += 1
+    s.status = "Saving"
+    out.push(.Write { ticket: Ticket { session: s.session, id: s.next_id }, text: document(book) })
+}
+fn remove_current(mut book: Book) {
+    let _ = try book.rows.remove(book.current)
+    book.current = 0
 }
 fn on(mut s: State, msg: Msg, mut cmds: ui.Cmds<Msg>, mut out: Vec<Request>) {
+    if s.blocked || (s.deleting && !(msg is .Host(.Result(_, _)))) { return }
     match msg {
         .Host(.Edit(change)) => {
-            if apply_edit(mut s.entry, change, mut cmds) { s.status = "Edited" }
+            if s.book.rows.len() > 0 && !s.confirming && apply_edit(mut s.entry, change, mut cmds) {
+                s.book.rows[s.book.current].body = editor_text(s.entry)
+                s.status = "Edited"
+                s.dirty = true
+            }
+        }
+        .New => {
+            s.book.serial += 1
+            if !(try s.book.rows.insert(0, Note { id: s.book.serial, body: "" })).is_ok() { return }
+            s.query.set("")
+            select_note(mut s, 0)
+            s.status = "Edited"
+            s.dirty = true
+        }
+        .Browse => {
+            s.browsing = true
+            s.focus = false
+            cmds.focus(ui.key("root").child("sidebar").child("search"))
+        }
+        .Search(change) => { let _ = s.query.apply_change(change) }
+        .Select(i) => { if i < s.book.rows.len() { select_note(mut s, i) } }
+        .Theme => { s.flipped = !s.flipped }
+        .Delete => { s.confirming = true; s.focus = false }
+        .Confirm => {
+            if !s.confirming { return }
+            let copy = s.book.clone()
+            remove_current(mut copy)
+            s.deleting = true
+            write_book(mut s, copy, mut out)
+        }
+        .Cancel => { s.confirming = false }
+        .Host(.Back) => {
+            if s.confirming { s.confirming = false }
+            else if s.browsing { s.query.set("") }
+            else { s.browsing = true; s.focus = false }
         }
         .Save => {
-            if s.blocked { s.status = "Read failed"; return }
-            s.next_id += 1
-            s.status = "Saving"
-            out.push(.Write { ticket: Ticket { session: s.session, id: s.next_id }, text: editor_text(s.entry) })
+            let copy = s.book.clone()
+            write_book(mut s, copy, mut out)
         }
         .Host(.Result(t, outcome)) => {
-            if t.id == s.next_id && s.status == "Saving" {
-                s.status = if outcome is .Saved { "Saved" } else { "Save failed" }
+            if t.session == s.session && t.id == s.next_id && s.status == "Saving" {
+                if outcome is .Saved {
+                    if s.deleting {
+                        remove_current(mut s.book)
+                        select_note(mut s, 0)
+                    }
+                    s.dirty = false
+                    s.status = "Saved"
+                } else {
+                    s.status = if outcome is .Failed(.TooLarge) { "Too large" } else { "Save failed" }
+                }
+                s.deleting = false
+                s.confirming = false
             }
         }
         _ => ()
     }
 }
 fn save(s: State) -> Vec<u8> {
+    if s.blocked { return [] }
     let sel = editor_selection(s.entry)
     std.bytes.of_str(std.json.encode(Snapshot {
-        version: 1, text: editor_text(s.entry), anchor: sel.anchor, caret: sel.caret, focus: s.focus
+        version: 2, book: s.book.clone(), anchor: sel.anchor, caret: sel.caret, focus: s.focus
+        query: s.query.value.clone(), browsing: s.browsing, flipped: s.flipped, dirty: s.dirty
     }))
 }
 fn load(bytes: [u8]) -> Option<State> {
     let t = try { std.text.from_utf8_slice(bytes)? } catch { std.Malformed => return .None }
     let snap = (try std.json.decode<Snapshot>(t)).ok()?
-    if snap.version != 1 { return .None }
-    .Some(State { entry: editor(snap.text, snap.anchor, snap.caret), focus: snap.focus })
+    if snap.version != 2 || !valid(snap.book) { return .None }
+    let text = body(snap.book)
+    if !text.is_char_boundary(snap.anchor) || !text.is_char_boundary(snap.caret) { return .None }
+    let query = ui.TextField {}
+    query.set(snap.query)
+    .Some(State {
+        entry: editor(text, snap.anchor, snap.caret), focus: snap.focus, book: snap.book.clone()
+        browsing: snap.browsing, query: move query, flipped: snap.flipped, dirty: snap.dirty
+        status: if snap.dirty { "Edited" } else { "Ready" }
+    })
 }

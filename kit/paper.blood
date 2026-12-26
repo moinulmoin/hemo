@@ -1,0 +1,76 @@
+namespace notes
+
+@derive(Copy)
+struct Paper {
+    theme: ui.tokens.Theme
+    page: ui.Color
+    rail: ui.Color
+    ink: ui.Color
+    quiet: ui.Color
+    accent: ui.Color
+    highlight: ui.Color
+    danger: ui.Color
+}
+fn pigment(hex: u32) -> ui.Color { ui.Color.from_rgb(hex, 1.0) }
+fn paper(dark: bool) -> Paper {
+    if dark {
+        Paper {
+            theme: .Dark, page: pigment(0x191d23), rail: pigment(0x10141a)
+            ink: pigment(0xf5f4ef), quiet: pigment(0xa5b0bd), accent: pigment(0xffc775)
+            highlight: pigment(0x403529), danger: pigment(0xff9a91)
+        }
+    } else {
+        Paper {
+            theme: .Light, page: pigment(0xfffefa), rail: pigment(0xf4f2ec)
+            ink: pigment(0x222732), quiet: pigment(0x5e6670), accent: pigment(0x8e4904)
+            highlight: pigment(0xffe6b5), danger: pigment(0xa72c26)
+        }
+    }
+}
+fn type_style<M>(mut v: ui.View<M>, color: ui.Color, size: f32, face: u8) -> ui.StyleId {
+    v.style(ui.Style { color: .Some(color), font: ui.Font.sized(size, face) })
+}
+fn kit_button<M>(mut v: ui.View<M>, key: str, label: str, move msg: M, p: Paper, kind: ui.kit.ButtonKind) {
+    let fg = match kind { .Danger => p.danger, .Primary => p.page, .Ghost => p.accent, _ => p.ink }
+    let bg = match kind { .Primary => p.accent, .Secondary => p.rail, _ => ui.Color.clear() }
+    let st = v.style(ui.Style {
+        bg: .Some(bg), color: .Some(fg), radius: 10.0, pad: ui.Insets.xy(13.0, 0.0)
+        hover_bg: .Some(ui.Color.over_srgb(bg, fg, 0.12)), focus_for: v.scope_id().child(key)
+        font: ui.Font.aligned(15.0, ui.FACE_SEMIBOLD, .Center)
+    })
+    v.button_box(key, label, .Hug, .Fixed(44.0), st, move msg)
+}
+fn kit_item<M>(mut v: ui.View<M>, key: str, label: str, selected: bool, move msg: M, p: Paper) {
+    let st = v.style(ui.Style {
+        bg: .Some(if selected { p.highlight } else { ui.Color.clear() })
+        color: .Some(if selected { p.accent } else { p.ink }), hover_bg: .Some(p.highlight)
+        font: ui.Font.aligned(15.0, if selected { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }, .Left)
+        radius: 10.0, pad: ui.Insets.xy(14.0, 0.0), focus_for: v.scope_id().child(key)
+    })
+    v.button_box(key, label, .Fill, .Fixed(48.0), st, move msg)
+    v.describe(if selected { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+}
+fn kit_search<M>(mut v: ui.View<M>, key: str, field: ui.TextField, p: Paper, send: |move ui.FieldChange| -> M) {
+    let st = v.style(ui.Style {
+        bg: .Some(p.page), color: .Some(p.ink), radius: 10.0, pad: ui.Insets.xy(14.0, 0.0)
+        font: ui.Font.sized(15.0, ui.FACE_REGULAR), focus_for: v.scope_id().child(key)
+        border_w: 1.0, border: .Some(p.quiet.with_alpha(0.23))
+    })
+    v.text_field(key, "Search notes", field, ui.FieldSpec { style: st, h: .Fixed(44.0) }, |move c| send(move c))
+}
+fn form_row<M>(mut v: ui.View<M>, key: str, label: str, p: Paper, control: |mut ui.View<M>| -> ()) {
+    v.row(key, ui.Box { align: .Center, gap: 8.0, min_h: 44.0 }) { mut v =>
+        let st = type_style(mut v, p.quiet, 14.0, ui.FACE_MEDIUM)
+        v.text_box("label", label, .Fill, .Hug, st)
+        control(mut v)
+    }
+}
+fn notice<M>(mut v: ui.View<M>, key: str, title: str, hint: str, p: Paper, error: bool) {
+    v.col(key, ui.Box { gap: 6.0, pad: ui.Insets.all(12.0) }) { mut v =>
+        let st = type_style(mut v, if error { p.danger } else { p.ink }, 17.0, ui.FACE_SEMIBOLD)
+        v.text("heading", title, st)
+        v.describe_heading()
+        let body = type_style(mut v, p.quiet, 14.0, ui.FACE_REGULAR)
+        v.text("hint", hint, body)
+    }
+}

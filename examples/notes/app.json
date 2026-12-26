@@ -1,0 +1,9 @@
+{
+  "namespace": "notes",
+  "name": "Notes",
+  "id": "app.notes",
+  "editors": [{"field": "entry", "path": "root/detail/text"}],
+  "session": "session",
+  "focus": "focus",
+  "status": "status"
+}
