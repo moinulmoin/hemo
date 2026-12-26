@@ -1,0 +1,10 @@
+Package {
+    name: "notes"
+    entry: "notes.main"
+    deps: [
+        Dep { name: "ui", source: .Path { path: "../pkg/ui" }, allow_ffi: true }
+    ]
+    ffi: Ffi {
+        symbols: ["apple_*", "app_session", "note_read", "note_write", "device_start", "device_poll", "device_close", "blood_ios_event", "blood_ios_open", "blood_ios_close", "blood_ios_snapshot"]
+    }
+}

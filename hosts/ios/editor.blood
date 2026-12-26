@@ -1,0 +1,78 @@
+namespace notes
+
+struct Editor {
+    value: str
+    selection: ui.FieldSelection
+    revision: u64 = 1
+}
+enum Edit { Native(Editor) }
+fn editor(text: str, anchor: u64, caret: u64) -> Editor {
+    Editor { value: text.clone(), selection: ui.FieldSelection { anchor, caret } }
+}
+fn editor_text(e: Editor) -> str { e.value.clone() }
+fn editor_revision(e: Editor) -> u64 { e.revision }
+fn set_editor_revision(mut e: Editor, rev: u64) { e.revision = rev }
+fn editor_selection(e: Editor) -> ui.FieldSelection { e.selection }
+fn show_editor(e: Editor, mut v: ui.View<Msg>, key: str, label: str) {
+    v.platform_field(key, label, e.value, e.selection, e.revision, true, ui.FieldSpec { h: .Fill })
+}
+fn apply_edit(mut e: Editor, change: Edit, mut _cmds: ui.Cmds<Msg>) -> bool {
+    let .Native(next) = change else { return false }
+    if next.revision != e.revision { return false }
+    let changed = e.value != next.value
+    e = next.clone()
+    changed
+}
+extern service Apple {
+    fn setup() = "apple_setup"
+    fn dark() -> bool = "apple_dark"
+    fn reduced() -> bool = "apple_reduced"
+    fn scale() -> f32 = "apple_scale"
+    fn begin(session: u64) = "apple_begin"
+    fn node(uid: u64, id: [u8], label: [u8], role: u8, x: f32, y: f32, w: f32, h: f32, focused: bool) = "apple_node"
+    fn field(uid: u64, revision: u64, text: [u8], anchor: u64, caret: u64, focus: bool) = "apple_field"
+    fn finish(text: [u8], status: [u8], pending: u64) = "apple_finish"
+    fn dirty(session: u64, uid: u64, revision: u64) -> bool = "apple_dirty"
+    fn focused(uid: u64) -> bool = "apple_focused"
+    fn read(uid: u64, mut data: [u8], mut positions: [u64]) -> u64 = "apple_read"
+    fn draft(mut data: [u8]) -> u64 = "apple_draft"
+    fn save(data: [u8]) = "apple_save"
+}
+fn environment(platform: Platform) -> Env needs { Apple } {
+    Env { platform: platform.clone(), dark: Apple.dark(), reduced_motion: Apple.reduced(), text_scale: Apple.scale() }
+}
+fn receive_edit(mut r: Runtime, i: u64) -> Option<Msg> needs { Apple } {
+    let uid = field_id(i).bits
+    let e = field_editor(r.state, i)
+    if !Apple.dirty(r.session, uid, e.revision) { return .None }
+    if i == 0 { set_app_focus(mut r.state, Apple.focused(uid)) }
+    let bytes: Vec<u8> = []
+    bytes.resize_u8(65536, 0u8)
+    let pos: Vec<u64> = [0u64, 0u64]
+    let n = Apple.read(uid, mut bytes, mut pos)
+    if n > bytes.len() || pos[0] > n || pos[1] > n { return .None }
+    let value = try { std.text.from_utf8_slice(bytes[0..n])? } catch { std.Malformed => return .None }
+    if value == e.value && e.selection.anchor == pos[0] && e.selection.caret == pos[1] { return .None }
+    let next = editor(value, pos[0], pos[1])
+    next.revision = e.revision
+    .Some(editor_message(i, .Native(move next)))
+}
+fn project(w: ui.Scene<Msg>, r: Runtime) needs { Apple } {
+    Apple.begin(r.session)
+    let nodes: Vec<ui.engine.A11yNode> = []
+    ui.ios.visible(w, mut nodes)
+    let raw = w.a11y.curr.name_bytes()
+    for n in nodes {
+        let at = n.label_at.to_u64()
+        let id = agent_id(ui.Id { bits: n.id })
+        Apple.node(n.id, std.bytes.of_str(id), raw[at..at + n.label_len.to_u64()], n.role,
+            n.x, n.y, n.w, n.h, w.focused().bits == n.id)
+        for i in 0..editor_count() {
+            if n.id != field_id(i).bits { continue }
+            let e = field_editor(r.state, i)
+            Apple.field(n.id, e.revision, std.bytes.of_str(e.value), e.selection.anchor, e.selection.caret,
+                i == 0 && app_focus(r.state))
+        }
+    }
+    Apple.finish(std.bytes.of_str(app_text(r.state)), std.bytes.of_str(app_status(r.state)), pending_count(r))
+}

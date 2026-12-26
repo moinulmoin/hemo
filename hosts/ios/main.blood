@@ -1,0 +1,59 @@
+namespace notes
+
+pub fn main() -> u8 { 0u8 }
+priv struct Host {
+    priv surface: ui.ios.Surface<Msg>
+    priv app: Runtime
+}
+@export("blood_ios_open")
+pub fn ios_open(snapshot: [u8]) -> u64 needs { Storage, Apple } {
+    Apple.setup()
+    let env = environment(.IOS)
+    let surface = ui.ios.Surface.new<Msg>(256, if env.dark { .Dark } else { .Light })
+    std.hot.box_new<Host>(Host { surface: move surface, app: start(launch_data(), env, snapshot) })
+}
+@export("blood_ios_close")
+pub fn ios_close(handle: u64) -> bool needs { Storage } {
+    let .Some(h) = std.hot.try_box_take<Host>(handle) else { return false }
+    service_close(mut h.app)
+    let _ = std.hot.try_box_put<Host>(handle, move h)
+    std.hot.try_box_drop<Host>(handle)
+}
+@export("blood_ios_event")
+pub fn ios_event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: u64, reduce_motion: bool, _text: [u8]) -> u32 needs { Storage, Apple, ui.WindowHost } {
+    let .Some(h) = std.hot.try_box_take<Host>(handle) else { return 0 }
+    h.app.env.dark = Apple.dark()
+    h.app.env.text_scale = Apple.scale()
+    h.app.env.reduced_motion = reduce_motion
+    h.surface.shell.core.theme = if h.app.env.dark { .Dark } else { .Light }
+    h.surface.window.prefer(if reduce_motion { .Reduced } else { .Full })
+    for i in 0..editor_count() {
+        if receive_edit(mut h.app, i) is .Some(msg) { ui.dispatch(mut h.surface.window, mut h.app, msg) }
+    }
+    if kind == ui.engine.EV_RESIZE {
+        ui.dispatch(mut h.surface.window, mut h.app, .Host(.Window(a.to_f32() / 16.0, true)))
+    }
+    if kind == 257u32 {
+        ui.dispatch(mut h.surface.window, mut h.app, .Host(.Paused))
+    } else if kind == 258u32 {
+        if can_back(h.app.state) { ui.dispatch(mut h.surface.window, mut h.app, .Host(.Back)) }
+    } else {
+        ui.ios.route(mut h.surface.window, mut h.app, ui.engine.HostEvent { kind, mods, a, b, t_ns: now_ns })
+    }
+    if service_step(mut h.app) is .Some(msg) { ui.dispatch(mut h.surface.window, mut h.app, msg) }
+    h.surface.frame(h.app, handle)
+    project(h.surface.window, h.app)
+    let reply = h.surface.requests(0, kind == 257u32)
+    if pending_count(h.app) > 0 { reply = reply | ui.ios.REQ_WANTS_FRAME }
+    let _ = std.hot.try_box_put<Host>(handle, move h)
+    reply
+}
+@export("blood_ios_snapshot")
+pub fn ios_snapshot(handle: u64, mut out: [u8]) -> u64 {
+    let .Some(h) = std.hot.try_box_take<Host>(handle) else { return 0 }
+    let bytes = draft_bytes(h.app.state)
+    let n = bytes.len()
+    if out.len >= n { for i in 0..n { out[i] = bytes[i] } }
+    let _ = std.hot.try_box_put<Host>(handle, move h)
+    n
+}
