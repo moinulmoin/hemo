@@ -5,6 +5,7 @@ enum SizeClass { Compact, Regular }
 struct Env {
     platform: Platform
     size: SizeClass = .Compact
+    height: f32 = 0.0
     dark: bool = true
     text_scale: f32 = 1.0
     reduced_motion: bool = false
