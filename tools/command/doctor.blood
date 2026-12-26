@@ -19,7 +19,6 @@ fn package_name(dep: str) -> str {
     if dep == "makensis" { return "nsis" }
     if dep == "convert" || dep == "import" { return "imagemagick" }
     if dep == "mksquashfs" { return "squashfs-tools" }
-    if dep == "javac" || dep == "keytool" { return "openjdk-21-jdk" }
     dep.clone()
 }
 
@@ -97,9 +96,11 @@ fn doctor(o: Options) -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Process,
             missing.push("export XWIN=~/.xwin/splat && xwin --arch x86_64 splat ${flags}--output ~/.xwin/splat")
         }
     } else if t == "android" && (host == "Linux" || host == "Darwin") {
-        deps.push("javac")
-        deps.push("keytool")
+        if !works(["javac", "-version"]) || std.sys.which("keytool", .AllowScripts) is .None {
+            missing.push(if host == "Darwin" { "brew install --cask temurin@21" } else { "sudo apt-get install openjdk-21-jdk" })
+        }
         deps.push("zip")
+        deps.push("unzip")
         let home = std.sys.Env.var("HOME") ?? ""
         let sdk = std.sys.Env.var_non_empty("ANDROID_HOME") ?? (std.sys.Env.var_non_empty("ANDROID_SDK_ROOT") ?? "$home/android-sdk")
         let ndk = std.sys.Env.var_non_empty("ANDROID_NDK_HOME") ?? "$sdk/ndk/29.0.14206865"
@@ -119,7 +120,6 @@ fn doctor(o: Options) -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Process,
     for dep in deps {
         if std.sys.which(dep, .AllowScripts) is .None {
             if host == "Linux" { missing.push("sudo apt-get install ${package_name(dep)}") }
-            else if dep == "javac" || dep == "keytool" { missing.push("brew install --cask temurin@21") }
             else { missing.push("brew install $dep") }
         }
     }

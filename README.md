@@ -49,7 +49,7 @@ xcrun simctl bootstatus "$APP_SIMULATOR"
 
 ### Android from Mac or Linux
 
-Install JDK 21 (`brew install --cask temurin@21` on Mac or
+Install JDK 17 or 21 (`brew install --cask temurin@21` on Mac or
 `sudo apt-get install openjdk-21-jdk` on Ubuntu). Use an existing Android
 SDK or install its command-line tools from the framework checkout. Review
 Google's licenses yourself when `sdkmanager` asks. The build needs no device;
@@ -140,7 +140,7 @@ also carry protocol-specific codes. Never check signing material into a project.
 - macOS and iOS require Apple Silicon with Xcode. Release builds create a
   disk image or archive. An archive is not a signed device IPA. Physical
   iPhone control and notarization are outside this preview.
-- Android: JDK 21, `ANDROID_HOME` (default `~/android-sdk`) with SDK 35,
+- Android: JDK 17 or 21, `ANDROID_HOME` (default `~/android-sdk`) with SDK 35,
   build-tools 35.0.0 and NDK 29.0.14206865. The APK targets arm64. Use
   `--dev` for local debug signing. Release requires `ANDROID_KEYSTORE`,
   `ANDROID_KEY_ALIAS`, `ANDROID_STORE_PASSWORD` and optionally
