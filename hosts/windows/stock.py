@@ -1,14 +1,18 @@
 """Run each upstream WARP smoke case in its own process on stock and patched renderers.
 
 The upstream smoke binary (win/smoke_win.c) runs every case in one process. On hosted
-WARP runners the ClearType case intermittently never returns from ui_gpu_destroy for a
-composition surface, in the unmodified upstream renderer, so the combined binary cannot
-report which case stalled and one hang fails the whole suite. This harness compiles a
-generated driver that calls a single case per process, once against the byte-identical
-upstream sources and once against the patched release sources, with a bounded timeout
-and one retry per case. It is a regression gate: the run fails only when the patched
-renderer does worse than the stock renderer on the same runner. Upstream stalls are
-reported as warnings with the last teardown phase reached, never hidden.
+WARP runners test_cleartype_render(true) intermittently hangs inside ui_gpu_destroy for
+a composition surface in unmodified Blood 0.0.24, so the combined binary cannot report
+which case stalled and one hang fails the whole suite. This harness compiles a generated
+driver that calls a single case per process, once against the byte-identical upstream
+sources and once against the patched renderer sources (windows-atlas.patch; note that
+composition.patch only modifies shell_win.c, which smoke_win.c does not compile or
+exercise), with a bounded timeout and one retry per case.
+
+Gate rule: every patched case must pass on its final attempt. The sole allowed
+exception is test_cleartype_render(true) timing out on both stock and patched, which
+emits a warning with the last teardown phase reached. Any patched case that times out
+before passing on retry also emits a warning. Everything else fails the run.
 
 Diagnostic teardown markers are injected into in-memory copies only; the sources on
 disk stay byte-identical to the pinned archive and the checksummed patches.
@@ -213,7 +217,57 @@ def judge(tree, found):
     return rows
 
 
-VERDICT = {"pass": 0, "timeout": 1, "fail": 2}
+EXCUSED_UPSTREAM_TIMEOUT = "test_cleartype_render(true)"
+
+
+def last_phase(row):
+    for item in reversed(row.get("attempts", [])):
+        if item.get("last_destroy_phase"):
+            return item["last_destroy_phase"]
+    return None
+
+
+def warn(message):
+    print(f"::warning::{message}", flush=True)
+    print(f"WARNING {message}", flush=True)
+
+
+def evaluate(found, results):
+    """Return (failures, warnings, passed_count) from per-case stock and patched results.
+
+    Every patched case must pass. The only excused non-pass is
+    EXCUSED_UPSTREAM_TIMEOUT timing out on both stock and patched, which emits a
+    warning. Any patched timeout that later passes on retry also emits a warning.
+    """
+    failures = []
+    warnings = []
+    passed = 0
+    for index, expression in enumerate(found):
+        stock_row = results["stock"][index]
+        patched_row = results["patched"][index]
+        before = stock_row["result"]
+        after = patched_row["result"]
+        attempts = patched_row.get("attempts", [])
+        retried = len(attempts) > 1 and any(a.get("result") == "timeout" for a in attempts[:-1])
+        phase = last_phase(patched_row) or last_phase(stock_row)
+        phase_note = f" last-phase={phase}" if phase else ""
+        if after == "pass":
+            passed += 1
+            if retried:
+                warnings.append(
+                    f"patched retry flake: {expression} timed out before passing "
+                    f"on attempt {len(attempts)}/{RETRIES} (stock={before}){phase_note}"
+                )
+        elif expression == EXCUSED_UPSTREAM_TIMEOUT and before == "timeout" and after == "timeout":
+            stock_phase = last_phase(stock_row)
+            patched_phase = last_phase(patched_row)
+            warnings.append(
+                f"upstream flake: {expression} timed out on both stock and patched "
+                f"(stock-phase={stock_phase or 'unknown'} patched-phase={patched_phase or 'unknown'})"
+            )
+        else:
+            failures.append(f"{expression}: stock={before} patched={after}{phase_note}")
+    return failures, warnings, passed
 
 
 def main():
@@ -232,6 +286,11 @@ def main():
         if sha256(tmp) != pins["source_sha"]:
             raise SystemExit("Checksum mismatch: Blood source archive")
         tmp.replace(archive)
+    print(
+        "NOTE: patches/composition.patch modifies only pkg/ui/win/shell_win.c, "
+        "which smoke_win.c does not compile; this gate tests windows-atlas.patch only.",
+        flush=True,
+    )
     with tempfile.TemporaryDirectory(dir=cache) as tmp:
         work = Path(tmp)
         stock = work / "stock"
@@ -250,27 +309,27 @@ def main():
         results = {}
         for tree in (stock, patched):
             results[tree.name] = judge(tree, found)
-        report = {"timeout_s": TIMEOUT_S, "retries": RETRIES, "cases": found, "results": results}
+        failures, warnings, passed = evaluate(found, results)
+        report = {
+            "timeout_s": TIMEOUT_S,
+            "retries": RETRIES,
+            "excused_upstream_timeout": EXCUSED_UPSTREAM_TIMEOUT,
+            "untested_patches": ["patches/composition.patch (shell_win.c not compiled by smoke_win.c)"],
+            "cases": found,
+            "results": results,
+            "warnings": warnings,
+            "failures": failures,
+        }
         out = ROOT / "warp-smoke.json"
         out.write_text(json.dumps(report, indent=2), encoding="utf8")
         print(f"Wrote {out}")
-        regressed = []
-        warnings = []
-        for index, expression in enumerate(found):
-            before = results["stock"][index]["result"]
-            after = results["patched"][index]["result"]
-            if VERDICT[after] > VERDICT[before]:
-                regressed.append((expression, before, after))
-            elif after != "pass":
-                warnings.append((expression, before, after))
-        for expression, before, after in warnings:
-            print(f"WARNING upstream flake: {expression}: stock={before} patched={after}")
-        if regressed:
-            for expression, before, after in regressed:
-                print(f"REGRESSION {expression}: stock={before} patched={after}")
-            raise SystemExit(f"Patched renderer regressed in {len(regressed)} case(s)")
-        passed = sum(1 for row in results["patched"] if row["result"] == "pass")
-        print(f"STOCK-SMOKE ok: {passed}/16 patched cases pass; no regression against stock")
+        for message in warnings:
+            warn(message)
+        if failures:
+            for item in failures:
+                print(f"FAILURE {item}", flush=True)
+            raise SystemExit(f"WARP smoke gate failed in {len(failures)} case(s)")
+        print(f"STOCK-SMOKE ok: {passed}/{len(found)} patched cases pass ({len(warnings)} warning(s))")
 
 
 if __name__ == "__main__":

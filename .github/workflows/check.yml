@@ -36,7 +36,8 @@ jobs:
       - name: Run tests/check, record Notes once, replay and run library trace on Linux
         run: xvfb-run -a -s '-screen 0 1200x830x24' dbus-run-session -- bash .github/linux.sh
       - name: Report library trace result
-        run: python3 agent/trace_report.py "$RUNNER_TEMP/library-linux.jsonl" linux "$GITHUB_STEP_SUMMARY" examples/notes/library.json || true
+        if: always()
+        run: python3 agent/trace_report.py "$RUNNER_TEMP/library-linux.jsonl" linux "$GITHUB_STEP_SUMMARY" examples/notes/library.json
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
           name: notes-trace
@@ -80,11 +81,11 @@ jobs:
         run: |
           tools/build macos dev
           python3 agent/ui.py replay "$RUNNER_TEMP/notes.json" --on macos --json
-      - name: Run the library trace and report blocked steps
-        continue-on-error: true
-        run: |
-          python3 agent/ui.py ui examples/notes/library.json --on macos --json > "$RUNNER_TEMP/library-macos.jsonl" || true
-          python3 agent/trace_report.py "$RUNNER_TEMP/library-macos.jsonl" macos "$GITHUB_STEP_SUMMARY" examples/notes/library.json
+      - name: Run the 25-step library trace on macOS
+        run: python3 agent/ui.py ui examples/notes/library.json --on macos --json > "$RUNNER_TEMP/library-macos.jsonl"
+      - name: Report library trace result
+        if: always()
+        run: python3 agent/trace_report.py "$RUNNER_TEMP/library-macos.jsonl" macos "$GITHUB_STEP_SUMMARY" examples/notes/library.json
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
           name: library-macos
@@ -122,12 +123,13 @@ jobs:
         run: |
           python -X utf8 hosts/windows/native.py dev
           python -X utf8 agent/ui.py replay "$env:RUNNER_TEMP/notes.json" --on windows --json
-      - name: Run the library trace and report blocked steps
-        continue-on-error: true
+      - name: Run the 25-step library trace on Windows
         shell: bash
-        run: |
-          python -X utf8 agent/ui.py ui examples/notes/library.json --on windows --json > "$RUNNER_TEMP/library-windows.jsonl" || true
-          python -X utf8 agent/trace_report.py "$RUNNER_TEMP/library-windows.jsonl" windows "$GITHUB_STEP_SUMMARY" examples/notes/library.json
+        run: python -X utf8 agent/ui.py ui examples/notes/library.json --on windows --json > "$RUNNER_TEMP/library-windows.jsonl"
+      - name: Report library trace result
+        if: always()
+        shell: bash
+        run: python -X utf8 agent/trace_report.py "$RUNNER_TEMP/library-windows.jsonl" windows "$GITHUB_STEP_SUMMARY" examples/notes/library.json
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
           name: library-windows
