@@ -5,7 +5,7 @@ struct Editor {
     selection: ui.FieldSelection
     revision: u64 = 1
 }
-enum Edit { Buffer(str) }
+enum Edit { Buffer(u64, str, ui.FieldSelection) }
 fn editor(text: str, anchor: u64, caret: u64) -> Editor {
     Editor { value: text.clone(), selection: ui.FieldSelection { anchor, caret } }
 }
@@ -17,40 +17,71 @@ fn show_editor(e: Editor, mut v: ui.View<Msg>, key: str, label: str) {
     v.platform_field(key, label, e.value, e.selection, e.revision, true, ui.FieldSpec { h: .Fill })
 }
 fn apply_edit(mut e: Editor, change: Edit, mut _cmds: ui.Cmds<Msg>) -> bool {
-    let .Buffer(t) = change else { return false }
+    let .Buffer(basis, t, sel) = change else { return false }
+    if basis != e.revision { return false }
+    e.selection = sel
     if e.value == t { return false }
     e.value = t.clone()
-    e.selection = ui.FieldSelection { anchor: t.len, caret: t.len }
     true
 }
 extern service Native {
-    fn mount(text: [u8], revision: u64) -> bool = "notes_editor"
-    fn modified() -> bool = "notes_modified"
-    fn read(mut out: [u8]) -> u64 = "notes_read"
+    fn begin(count: u64) -> bool = "win_begin"
+    fn mount(index: u64, id: u64, generation: u64, text: [u8], anchor: u64, caret: u64, box: [f32]) -> bool = "win_mount"
+    fn read(index: u64, generation: u64, mut out: [u8], mut sel: [u64]) -> u64 = "win_read"
+    fn finish() = "win_end"
+    fn close() = "win_close"
+    fn dark() -> bool = "win_dark"
+    fn focused(index: u64) -> bool = "win_focus"
+}
+fn project(w: ui.Scene<Msg>, s: State) -> bool needs { Native } {
+    if !Native.begin(editor_count()) { return false }
+    for i in 0..editor_count() {
+        let id = field_id(i)
+        for j in 0..w.slab.v.decl.len() {
+            if w.slab.shown.id[j] != id || w.slab.shown.alpha[j] <= 0.0 { continue }
+            let r = w.slab.shown.presented[j]
+            let c = ui.engine.clip_to(w.slab.shown.clip[j], r)
+            if c.w <= 0.0 || c.h <= 0.0 { continue }
+            let e = field_editor(s, i)
+            let rect: [f32; 8] = [r.x, r.y, r.w, r.h, c.x, c.y, c.w, c.h]
+            if !Native.mount(i, id.bits, e.revision, std.bytes.of_str(e.value), e.selection.anchor, e.selection.caret, rect) { return false }
+            break
+        }
+    }
+    Native.finish()
+    true
 }
 pub fn main() -> u8 {
     provide { ui.WindowHost, Storage, Native } {
-        let r = start(launch_data(), Env { platform: .Windows }, [])
+        let r = start(launch_data(), Env { platform: .Windows, dark: Native.dark() }, [])
+        defer service_close(mut r)
         let rt = ui.app.Runner.open<ui.app.Main, Msg>()
         defer rt.close()
+        defer Native.close()
         let buf: Vec<u8> = []
-        buf.resize_u8(262144, 0u8)
+        buf.resize_u8(393216, 0u8)
         while rt.next(mut r, shell, desktop_draw, update) {
-            let crlf = std.text.replace(r.state.entry.value, "\n", "\r\n")
-            if !Native.mount(std.bytes.of_str(crlf), r.state.entry.revision) { return 4u8 }
-            if Native.modified() {
-                let n = Native.read(mut buf)
-                if n > buf.len() { return 5u8 }
-                let t = std.text.replace(std.text.from_utf8_lossy(buf[0..n]), "\r\n", "\n")
-                if t != r.state.entry.value {
-                    let _ = rt.send(mut r, ui.app.MAIN, .Host(.Edit(.Buffer(move t))), update)
-                    for req in mut r.out {
-                        if req is .Write { ticket, .. } {
-                            req = .Write { ticket, text: editor_text(r.state.entry) }
-                            r.state.status = "Saving"
-                        }
-                    }
-                }
+            let dark = Native.dark()
+            if dark != r.env.dark {
+                r.env.dark = dark
+                rt.invalidate_all()
+                rt.wake_now()
+            }
+            let .Some(ix) = rt.find_slot(ui.app.MAIN) else { continue }
+            let .Some(slot) = rt.take_slot(ix) else { continue }
+            let ok = project(slot.session.scene, r.state)
+            rt.restore_slot(ix, move slot)
+            if !ok { return 4u8 }
+            set_app_focus(mut r.state, Native.focused(0))
+            for i in 0..editor_count() {
+                let sel: [u64; 2] = [0, 0]
+                let rev = editor_revision(field_editor(r.state, i))
+                let n = Native.read(i, rev, mut buf, mut sel)
+                if n == 0 { continue }
+                if n > buf.len() + 1 { return 5u8 }
+                let text = std.text.from_utf8_lossy(buf[0..n-1])
+                let change = Edit.Buffer(rev, move text, ui.FieldSelection { anchor: sel[0], caret: sel[1] })
+                let _ = rt.send(mut r, ui.app.MAIN, editor_message(i, change), update)
             }
             drain(mut rt, mut r)
         }
