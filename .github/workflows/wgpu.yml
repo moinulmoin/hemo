@@ -1,0 +1,38 @@
+name: Linux wgpu dependency
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      matrix:
+        copy: [1, 2]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Build pinned Vulkan and WGSL libraries and collect notices
+        env:
+          WGPU_PREFIX: ${{ runner.temp }}/wgpu
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libclang-19-dev
+          bash hosts/linux/install-wgpu.sh
+          cp "$WGPU_PREFIX/share/licenses/wgpu-native/NOTICES.txt" .
+          tar -C "$WGPU_PREFIX" --sort=name --mtime=@0 --owner=0 --group=0 \
+            --numeric-owner -cJf "$PWD/wgpu-linux-x86_64.tar.xz" include lib share
+          sha256sum wgpu-linux-x86_64.tar.xz NOTICES.txt > SHA256SUMS
+          cat SHA256SUMS
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: wgpu-linux-x86_64-${{ matrix.copy }}
+          path: |
+            wgpu-linux-x86_64.tar.xz
+            SHA256SUMS
+            NOTICES.txt
+          if-no-files-found: error
