@@ -7,6 +7,6 @@
   "title": "root/detail/title",
   "delete": "root/detail/actions/delete",
   "back": "root/detail/actions/back",
-  "cancel": "root/dialog/choices/cancel",
-  "confirm": "root/dialog/choices/confirm"
+  "cancel": "root/dialog/card/choices/cancel",
+  "confirm": "root/dialog/card/choices/confirm"
 }

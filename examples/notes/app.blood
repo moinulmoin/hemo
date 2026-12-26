@@ -19,7 +19,7 @@ struct State {
     deleting: bool = false
     dirty: bool = false
 }
-enum Msg { Save, New, Select(u64), Browse, Search(ui.FieldChange), Theme, Delete, Confirm, Cancel, Host(Event) }
+enum Msg { Save, New, Select(u64), Browse, Find, Search(ui.FieldChange), Theme, Delete, Confirm, Cancel, EditFocus, Host(Event) }
 @derive(std.Json)
 struct Snapshot { version: u64, book: Book, anchor: u64, caret: u64, focus: bool, query: str, browsing: bool, flipped: bool, dirty: bool }
 const HEADER: str = "NOTES/1\n"
@@ -87,6 +87,14 @@ fn note_title(note: Note) -> str {
     text[0..end].clone()
 }
 fn can_back(s: State) -> bool { s.confirming || !s.browsing || s.query.value.len > 0 }
+fn dynamic_id(s: State, id: ui.Id) -> str {
+    let list = ui.key("root").child("sidebar").child("list")
+    for row in s.book.rows {
+        let name = "note-${row.id}"
+        if list.child(name) == id { return name }
+    }
+    ""
+}
 fn sidebar(s: State, mut v: ui.View<Msg>, p: Paper, wide: bool) {
     let rail = v.style(ui.Style { bg: .Some(p.rail), pad: ui.Insets.all(16.0) })
     let width: ui.Sizing = if wide { .Fixed(264.0) } else { .Fill }
@@ -97,13 +105,16 @@ fn sidebar(s: State, mut v: ui.View<Msg>, p: Paper, wide: bool) {
             v.describe_heading()
             kit_button(mut v, "new", "+ New", .New, p, .Primary)
         }
-        kit_search(mut v, "search", s.query, p, |move change| .Search(move change))
         let query = std.text.trim_view(s.query.value)
         let matches: Vec<u64> = []
         for i in 0..s.book.rows.len() {
             let row = s.book.rows[i]
             if query.len == 0 || (try std.text.find_fold_from(row.body, query, 0)).is_ok() ||
                 (try std.text.find_fold_from(note_title(row), query, 0)).is_ok() { matches.push(i) }
+        }
+        kit_search(mut v, "search", s.query, p, |move change| .Search(move change))
+        if matches.len() > 0 {
+            v.on_key(.Enter, ui.Mods {}, .Select(matches[0]))
         }
         if matches.len() == 0 {
             notice(mut v, "empty", if query.len > 0 { "No matches" } else { "No notes" },
@@ -118,7 +129,8 @@ fn sidebar(s: State, mut v: ui.View<Msg>, p: Paper, wide: bool) {
             }
         }
         ui.kit.divider_h(mut v, "rule", p.theme)
-        form_row(mut v, "footer", "${matches.len()} notes", p) { mut v =>
+        let count = if matches.len() == 1 { "1 note" } else { "${matches.len()} notes" }
+        form_row(mut v, "footer", count, p) { mut v =>
             kit_button(mut v, "theme", if p.theme is .Dark { "Light" } else { "Dark" }, .Theme, p, .Ghost)
         }
     }
@@ -152,20 +164,22 @@ fn draw(s: State, env: Env, mut v: ui.View<Msg>) {
         if s.blocked {
             notice(mut v, "error", "Cannot open notes", "Check the file before saving.", p, true)
         } else if s.confirming {
-            v.col("dialog", ui.Box { pad: ui.Insets.all(24.0), gap: 16.0, h: .Fill, justify: .Center }) { mut v =>
-                notice(mut v, "warning", "Delete this note?", "This cannot be undone.", p, false)
-                v.row("choices", ui.Box { gap: 12.0 }) { mut v =>
-                    kit_button(mut v, "cancel", "Cancel", .Cancel, p, .Secondary)
-                    kit_button(mut v, "confirm", "Delete", .Confirm, p, .Danger)
-                }
+            kit_dialog(mut v, "dialog", "Delete this note?", "This cannot be undone.", p) { mut v =>
+                kit_button(mut v, "cancel", "Cancel", .Cancel, p, .Secondary)
+                kit_button(mut v, "confirm", "Delete", .Confirm, p, .Danger)
             }
         } else {
-            if wide || s.browsing || s.book.rows.len() == 0 { sidebar(s, mut v, p, wide) }
-            if wide || (!s.browsing && s.book.rows.len() > 0) { detail(s, mut v, p, wide) }
+            kit_navigation(mut v, wide, s.browsing || s.book.rows.len() == 0,
+                |mut v| sidebar(s, mut v, p, wide), |mut v| detail(s, mut v, p, wide))
             let mods = ui.Mods { cmd: true }
             v.key(.Char { ch: 115 }, mods, .Save)
             v.key(.Char { ch: 110 }, mods, .New)
-            v.key(.Char { ch: 102 }, mods, .Browse)
+            v.key(.Char { ch: 102 }, mods, .Find)
+            v.key(.Char { ch: 116 }, mods, .Theme)
+            if s.book.rows.len() > 0 {
+                v.key(.Char { ch: 101 }, mods, .EditFocus)
+                v.key(.Char { ch: 100 }, ui.Mods { cmd: true, shift: true }, .Delete)
+            }
         }
     }
 }
@@ -185,6 +199,10 @@ fn remove_current(mut book: Book) {
     let _ = try book.rows.remove(book.current)
     book.current = 0
 }
+fn focus_entry(mut cmds: ui.Cmds<Msg>) {
+    cmds.focus(editor_id())
+    cmds.focus(editor_id().child("line0"))
+}
 fn on(mut s: State, msg: Msg, mut cmds: ui.Cmds<Msg>, mut out: Vec<Request>) {
     if s.blocked || (s.deleting && !(msg is .Host(.Result(_, _)))) { return }
     match msg {
@@ -200,18 +218,31 @@ fn on(mut s: State, msg: Msg, mut cmds: ui.Cmds<Msg>, mut out: Vec<Request>) {
             if !(try s.book.rows.insert(0, Note { id: s.book.serial, body: "" })).is_ok() { return }
             s.query.set("")
             select_note(mut s, 0)
+            focus_entry(mut cmds)
             s.status = "Edited"
             s.dirty = true
         }
-        .Browse => {
+        .Browse => { s.browsing = true; s.focus = false }
+        .Find => {
             s.browsing = true
             s.focus = false
             cmds.focus(ui.key("root").child("sidebar").child("search"))
         }
+        .EditFocus => { s.browsing = false; focus_entry(mut cmds) }
         .Search(change) => { let _ = s.query.apply_change(change) }
-        .Select(i) => { if i < s.book.rows.len() { select_note(mut s, i) } }
+        .Select(i) => {
+            if i < s.book.rows.len() {
+                select_note(mut s, i)
+                focus_entry(mut cmds)
+            }
+        }
         .Theme => { s.flipped = !s.flipped }
-        .Delete => { s.confirming = true; s.focus = false }
+        .Delete => {
+            if s.book.rows.len() == 0 { return }
+            s.confirming = true
+            s.focus = false
+            cmds.focus(ui.key("root").child("dialog").child("card").child("choices").child("cancel"))
+        }
         .Confirm => {
             if !s.confirming { return }
             let copy = s.book.clone()
