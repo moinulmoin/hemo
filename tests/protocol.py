@@ -9,6 +9,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "agent"))
 from ui import Host, OUTPUT
+from generate import declarations
 
 
 def reject(host, step, reason):
@@ -19,6 +20,13 @@ def reject(host, step, reason):
     else:
         raise AssertionError(step)
 
+
+with tempfile.TemporaryDirectory() as tmp:
+    directory = Path(tmp)
+    panel = 'fn panel(mut v: ui.View<Msg>) {\n    v.button("next", "Next", .Next)\n}\n'
+    (directory / "panel.blood").write_text(panel)
+    (directory / "test.blood").write_text(panel)
+    assert declarations(directory)[1]["next"] == ("panel.blood", 2, "panel")
 
 binary = OUTPUT / "headless/dev/notes/Notes"
 bad = subprocess.run([binary], env={**os.environ, "APP_AGENT_TOKEN": "a" * 64},
