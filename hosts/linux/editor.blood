@@ -17,14 +17,17 @@ struct Editor {
     doc: ui.doc.Document
     selection: ui.FieldSelection
     rows: Vec<Row> = []
-    columns: u64 = 48
+    width: f32 = 0.0
+    drag: Option<(u64, ui.DragEvent)> = .None
     pending: Option<(u64, Motion)> = .None
 }
 enum Edit {
     Line(u64, u64, u64, ui.FieldChange)
     Key(u64, Motion)
     Move(u64, u64, Motion, ui.FieldSelection)
-    Resize(u64, u64, bool)
+    Resize(u64, f32, Vec<Row>, bool)
+    Drag(u64, ui.DragEvent)
+    Select(u64, ui.FieldSelection, bool)
     Replace(u64, u64, str, ui.FieldSelection)
 }
 fn editor(text: str, anchor: u64, caret: u64) -> Editor {
@@ -46,32 +49,68 @@ fn local_offset(r: Row, pos: u64) -> u64 {
 }
 fn reflow(mut e: Editor) {
     e.rows.clear()
+    e.width = 0.0
     let text = e.doc.text()
     let start = 0u64
-    let col = 0u64
-    let at = 0u64
-    let word = 0u64
-    while at < text.len {
-        let b = text.byte(at)
-        let next = std.text.next_grapheme(text, at)
-        let width = if b >= 224u8 || b == 87u8 || b == 77u8 { 2u64 } else { 1u64 }
-        if b == 10u8 || col + width > e.columns {
-            if b != 10u8 && word > start && word < at {
-                e.rows.push(Row { start, end: word })
-                start = word
-                at = word
-                col = 0
-                continue
-            }
+    for at in 0..text.len {
+        if text.byte(at) == 10u8 {
             e.rows.push(Row { start, end: at })
-            start = if b == 10u8 { next } else { at }
-            col = 0
+            start = at + 1
         }
-        if b != 10u8 { col += width }
-        if b == 32u8 || b == 9u8 || b == 45u8 { word = next }
-        at = next
     }
     e.rows.push(Row { start, end: text.len })
+}
+fn advance(sh: ui.Window, text: str) -> f32 needs { ui.WindowHost } {
+    sh.measure_bytes(text, 16.0, 32u8, b"")
+}
+fn fitted(sh: ui.Window, text: str, start: u64, end: u64, width: f32) -> u64 needs { ui.WindowHost } {
+    let lo = start
+    let hi = end
+    let step = 64u64
+    while start + step < end {
+        let p = ui.doc.boundary(text, start + step, .After)
+        if advance(sh, text[start..p]) > width { hi = p; break }
+        lo = p
+        step *= 2
+    }
+    if advance(sh, text[start..hi]) <= width { return hi }
+    while hi > lo + 1 {
+        let mid = ui.doc.boundary(text, (lo + hi) / 2, .Before)
+        let p = if mid > lo { mid } else { std.text.next_grapheme(text, lo) }
+        if p >= hi { break }
+        if advance(sh, text[start..p]) <= width { lo = p } else { hi = p }
+    }
+    lo
+}
+fn measured_rows(sh: ui.Window, text: str, width: f32) -> Vec<Row> needs { ui.WindowHost } {
+    let rows: Vec<Row> = []
+    let start = 0u64
+    for end in 0..text.len + 1 {
+        if end < text.len && text.byte(end) != 10u8 { continue }
+        while start < end {
+            let fit = fitted(sh, text, start, end, width)
+            if fit == end { break }
+            let cut = fit
+            while cut > start {
+                let b = text.byte(cut - 1)
+                if b == 32u8 || b == 9u8 || b == 45u8 { break }
+                cut -= 1
+            }
+            if cut == start { cut = if fit > start { fit } else { std.text.next_grapheme(text, start) } }
+            rows.push(Row { start, end: cut })
+            start = cut
+        }
+        rows.push(Row { start, end })
+        start = end + 1
+    }
+    move rows
+}
+fn hit_row(sh: ui.Window, text: str, row: Row, x: f32) -> u64 needs { ui.WindowHost } {
+    if x <= 0.0 { return row.start }
+    let at = fitted(sh, text, row.start, row.end, x)
+    if at == row.end { return at }
+    let next = std.text.next_grapheme(text, at)
+    if advance(sh, text[row.start..at]) + advance(sh, text[row.start..next]) <= 2.0 * x { next } else { at }
 }
 fn active_row(e: Editor) -> u64 {
     let i = e.rows.len() - 1
@@ -102,6 +141,7 @@ fn show_editor(e: Editor, mut v: ui.View<Msg>, key: str, label: str) {
             }
             let spec = ui.FieldSpec { blank_hint: e.doc.len() > 0, style, font: .Some(ui.Font.sized(16.0, 32u8)) }
             v.text_field("line${i}", label, f, spec, |move change| editor_message(index, .Line(index, rev, i, move change)))
+            v.on_drag(|ev| .Some(editor_message(index, .Drag(i, ev))))
             v.on_key(.Enter, ui.Mods {}, editor_message(index, .Key(i, .Break)))
             v.on_key(.Char { ch: 97 }, ui.Mods { cmd: true }, editor_message(index, .Key(i, .All)))
             v.on_key(.Char { ch: 99 }, ui.Mods { cmd: true }, editor_message(index, .Key(i, .Copy(false))))
@@ -194,10 +234,19 @@ fn apply_edit(mut e: Editor, change: Edit, mut cmds: ui.Cmds<Msg>) -> bool {
             cmds.focus(row_id(index, active_row(e)))
             false
         }
-        .Resize(index, cols, focused) => {
-            e.columns = cols
-            reflow(mut e)
+        .Resize(index, width, rows, focused) => {
+            e.width = width
+            e.rows = rows.clone()
             if focused { cmds.focus(row_id(index, active_row(e))) }
+            false
+        }
+        .Drag(i, ev) => {
+            if ev.kind is .Cancel { e.drag = .None } else { e.drag = .Some((i, ev)) }
+            false
+        }
+        .Select(index, sel, done) => {
+            e.selection = sel
+            if done { cmds.focus(row_id(index, active_row(e))) }
             false
         }
         .Replace(index, rev, text, sel) => {
@@ -238,7 +287,16 @@ fn sync_editor(mut rt: ui.app.Runner<ui.app.Main, Msg>, mut r: Runtime) needs { 
         let focused = slot.session.scene.focused()
         let pending = e.pending
         let action: Option<Edit> = .None
-        if pending is .Some((i, key)) && i < e.rows.len() {
+        if e.drag is .Some((i, ev)) && i < e.rows.len() && r.env.platform is .Linux {
+            let start = hit_row(slot.sh, e.doc.text(), e.rows[i], ev.start_x - ev.rect.x)
+            let j = i
+            while j > 0 && ev.y < ev.rect.y - (i - j).to_f32() * ev.rect.h { j -= 1 }
+            while j >= i && j + 1 < e.rows.len() && ev.y >= ev.rect.y + (j - i + 1).to_f32() * ev.rect.h { j += 1 }
+            let end = hit_row(slot.sh, e.doc.text(), e.rows[j], ev.x - ev.rect.x)
+            e.drag = .None
+            set_field_editor(mut r.state, index, e)
+            action = .Some(.Select(index, ui.FieldSelection { anchor: start, caret: end }, ev.kind is .End))
+        } else if pending is .Some((i, key)) && i < e.rows.len() {
             let id = row_id(index, i)
             let row = e.rows[i]
             let sel = ui.FieldSelection { anchor: local_offset(row, e.selection.anchor), caret: local_offset(row, e.selection.caret) }
@@ -258,9 +316,14 @@ fn sync_editor(mut rt: ui.app.Runner<ui.app.Main, Msg>, mut r: Runtime) needs { 
             }
             e.pending = .None
             set_field_editor(mut r.state, index, e)
-        } else if bounds is .Some(rect) && rect.w > 48.0 {
-            let cols = ((rect.w - 22.0) / 9.0).to_u64()
-            if cols != e.columns { action = .Some(.Resize(index, cols, focused == row_id(index, active_row(e)))) }
+        } else if bounds is .Some(rect) && rect.w > 8.0 && e.width != rect.w && r.env.platform is .Linux {
+            let rows = measured_rows(slot.sh, e.doc.text(), rect.w - 4.0)
+            if e.width == 0.0 && rows.len() == e.rows.len() {
+                e.width = rect.w
+                set_field_editor(mut r.state, index, e)
+            } else {
+                action = .Some(.Resize(index, rect.w, move rows, focused == row_id(index, active_row(e))))
+            }
         }
         if bounds is .Some(_) && r.env.platform is .Linux && action is .None {
                 let id = row_id(index, 0).bits

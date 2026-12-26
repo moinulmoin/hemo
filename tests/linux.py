@@ -130,14 +130,31 @@ try:
     shot("08-selection")
     keys("BackSpace")
     await_value(lambda: read_text() == "testalpha\nbeta")
+    text = editor().queryText()
+    assert edit.setTextContents("hello\nmy\nworld")
+    await_value(lambda: read_text() == "hello\nmy\nworld")
+    x, y, w, h = editor().queryComponent().getExtents(pyatspi.WINDOW_COORDS)
+    cmd("xdotool", "mousemove", "--window", win, str(x + 1), str(y + 10),
+        "mousedown", "1", "sleep", ".15", "mousemove", "--window", win,
+        str(x + w // 2), str(y + h - 10), "sleep", ".15", "mouseup", "1")
+    await_value(lambda: text.getNSelections() == 1 and tuple(text.getSelection(0)) == (0, 14))
+    shot("09-drag")
+    type_keys("x")
+    await_value(lambda: read_text() == "x")
+    assert edit.setTextContents("i" * 60)
+    keys("ctrl+Home", "Down")
+    await_value(lambda: text.caretOffset == 0)
+    assert edit.setTextContents("W" * 60)
+    keys("ctrl+Home", "Down")
+    await_value(lambda: 0 < text.caretOffset < 60)
     long_line = "Lunch at the lighthouse. " * 5
     assert edit.setTextContents(long_line)
     await_value(lambda: read_text() == long_line)
     cmd("xdotool", "windowsize", "--sync", win, "710", "480")
     cmd("gsettings", "set", theme, "color-scheme", "prefer-dark")
-    shot("09-dark-wrap")
+    shot("10-dark-wrap")
     assert read_text() == long_line
-    print("EditableText, paste, undo/redo, selection, resize passed")
+    print("EditableText, paste, undo/redo, keyboard and drag selection, measured wrap, resize passed")
 finally:
     if pid:
         pid.kill()
