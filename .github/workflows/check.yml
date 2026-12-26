@@ -74,7 +74,15 @@ jobs:
         with:
           persist-credentials: false
       - name: Build Notes with the installed Windows SDK
-        run: python -X utf8 hosts/windows/native.py release
+        run: |
+          python -X utf8 hosts/windows/native.py release
+          $slug = Get-Content tools/name
+          Copy-Item ".$slug/windows/release/notes/Notes.exe" "$env:RUNNER_TEMP/Notes.exe"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: windows-notes-x64
+          path: ${{ runner.temp }}/Notes.exe
+          if-no-files-found: error
 
   android:
     needs: linux
