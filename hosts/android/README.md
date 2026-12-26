@@ -51,6 +51,14 @@ sandbox and a one-shot draft of at most 65,536 bytes, passed through
 `run-as` rather than command-line arguments. A failed compile leaves the
 old app running; a failed install is a separate device error.
 
+Run `hosts/android/check-watch` separately on a disposable, unlocked
+emulator to test the real CLI loop. It installs a uniquely named counter,
+taps it before and after a deliberate syntax error, and verifies that both
+processes survive the failure. Repair must replace both processes and
+restore both taps. The counter writes a diagnostic for the test to read but
+never loads it; only the draft can restore the count. The test uninstalls
+its own package and removes its temporary session on exit.
+
 ## Layout
 
 The activity resizes the single BloodView around the union of system bars,

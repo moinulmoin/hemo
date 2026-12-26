@@ -1,0 +1,27 @@
+namespace watchprobe
+
+@derive(std.Json)
+struct State { session: u64, taps: u64 = 0, serial: u64 = 0 }
+enum Msg { Tap, Host(Event) }
+fn init(launch: Launch) -> State { State { session: launch.session } }
+fn draw(s: State, _env: Env, mut v: ui.View<Msg>) {
+    v.col("root", ui.Box { h: .Fill }) { mut v =>
+        v.button_box("tap", "Taps: ${s.taps}", .Fill, .Fill, ui.StyleId.none(), .Tap)
+    }
+}
+fn started(mut s: State, mut out: Vec<Request>) {
+    s.serial += 1
+    out.push(.Write { ticket: Ticket { session: s.session, id: s.serial }, text: "before:${s.taps}" })
+}
+fn on(mut s: State, msg: Msg, mut _cmds: ui.Cmds<Msg>, mut out: Vec<Request>) {
+    if msg is .Tap {
+        s.taps += 1
+        started(mut s, mut out)
+    }
+}
+fn can_back(_s: State) -> bool { false }
+fn save(s: State) -> Vec<u8> { std.bytes.of_str(std.json.encode(s)) }
+fn load(bytes: [u8]) -> Option<State> {
+    let text = try { std.text.from_utf8_slice(bytes)? } catch { std.Malformed => return .None }
+    (try std.json.decode<State>(text)).ok()
+}
