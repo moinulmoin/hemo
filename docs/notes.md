@@ -4,6 +4,10 @@ Find the function below and read only that function first. Paths are
 relative to the SDK checkout. For a project created from the Notes template,
 edit its own app.blood instead of the example. Never edit generated copies.
 
+For keyed controls, run `ui source save text` first. It locates the
+declaration in the app without building or launching it. If the change
+belongs inside a shared widget, use the kit function below instead.
+
 | Change | File | Function |
 | --- | --- | --- |
 | Sidebar row height | kit/paper.blood | `kit_item`: fixed button height |
