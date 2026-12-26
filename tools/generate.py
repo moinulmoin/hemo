@@ -138,10 +138,6 @@ def assemble(src, dest, target, mode):
                 code = code.replace('"app_session"', '"app_session", "device_start", "device_poll", "device_close"')
         if file.name == "runner.blood":
             code = code.replace('"Notes"', json.dumps(d["name"]))
-        if file.name == "editor.blood" and "r.state.entry.split" in code:
-            code = code.replace("r.state.entry", "entry")
-            code = code.replace("let .Some(i) = entry.split", "let entry = field_editor(r.state, 0)\n    let .Some(i) = entry.split")
-            code = code.replace("entry.split = .None", "entry.split = .None\n    set_field_editor(mut r.state, 0, entry)")
         file.write_text(code)
     (app / "bindings.blood").write_text("\n".join(bindings(d)) + "\n")
     shutil.copy2(src / "app.blood", app)
