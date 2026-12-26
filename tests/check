@@ -13,5 +13,6 @@ for target in headless linux; do
 done
 /usr/bin/python3 tests/protocol.py
 agent/ui.py record tests/notes.json --out "$tmp/record.json" > /dev/null
-agent/ui.py replay "$tmp/record.json" --on all
+agent/ui.py replay "$tmp/record.json" --on headless,linux
+if [[ -x docs/check ]]; then docs/check; fi
 /usr/bin/python3 -u tests/linux.py "$out/linux/release/notes/Notes" "${1:-$tmp/shots}"
