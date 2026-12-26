@@ -4,8 +4,9 @@ import subprocess
 
 root = Path(__file__).resolve().parent
 out = root / "generated"
+flutter = shutil.which("flutter") or "flutter"
 if not (out / ".metadata").exists():
-    subprocess.run(["flutter", "create", "--project-name", "notes", "--org",
+    subprocess.run([flutter, "create", "--project-name", "notes", "--org",
                     "org.notesbench", "--platforms", "linux,windows,macos,android,ios",
                     "--empty", "--no-pub", str(out)], check=True)
 for name in ("pubspec.yaml", "pubspec.lock", "lib/main.dart"):
@@ -18,4 +19,4 @@ for name, old, new in [
 ]:
     file = out / name
     file.write_text(file.read_text().replace(old, new))
-subprocess.run(["flutter", "pub", "get"], cwd=out, check=True)
+subprocess.run([flutter, "pub", "get"], cwd=out, check=True)
