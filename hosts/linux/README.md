@@ -1,13 +1,28 @@
 # Linux x86-64
 
-Use the Ubuntu 24.04 dependencies in the root README. For release packaging,
-use `bash hosts/linux/install-wgpu.sh` **instead of** the upstream zip. This
-builds the pinned, locked Rust library with Vulkan, WGSL and warning/error logging.
-It needs rustup, Git and libclang. Set `WGPU_PREFIX` to an absolute,
-user-writable prefix before installing and building to avoid the default
-system-wide install into `/usr/local`. `finish.sh` copies the installed
-library alongside the executable, so changing the system copy requires a
-rebuild. Check `patchelf --print-rpath` for `$ORIGIN`.
+Use the Ubuntu 24.04 dependencies in the root README. For smaller releases,
+install rustup, Git, binutils and libclang 19, then run from the SDK checkout:
+
+```sh
+export WGPU_PREFIX="$HOME/.local/share/hemo/wgpu-release"
+bash hosts/linux/install-wgpu.sh
+bash install
+tools/build linux release
+```
+
+Keep `WGPU_PREFIX` set for later builds. It must be absolute; the installer
+defaults to a system-wide install in `/usr/local`. The script installs
+Rust nightly-2026-02-12 with `rust-src` via rustup. It rebuilds std with
+immediate abort and no forced unwind tables for wgpu only. This removes Rust
+panic diagnostics and backtraces, not Vulkan driver errors or warning logs.
+The pinned wgpu build includes Vulkan and WGSL.
+
+Release builds use `hemo-wgpu.a` to link an app-local `libwgpu_native.so`
+exporting only the symbols the executable imports. Unused sections are
+discarded. Development builds and prefixes without this archive still copy
+the complete shared library. Rebuild after updating the prefix and keep the
+matching library beside each executable; `patchelf --print-rpath` should
+print `$ORIGIN`.
 
 `tools/cli build --target linux --package` creates a type-2 AppImage using
 the descriptor's PNG icon or a default SVG. The runtime download is verified;
