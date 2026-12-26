@@ -47,7 +47,7 @@ class Host(Transport):
         if timeout is None:
             timeout = 30 if self.external else 6
             if self.starting and self.target == "android":
-                timeout = 300
+                timeout = 60
         frame = self.request("see", {}, timeout=timeout)
         self.starting = False
         for node in frame["nodes"]:
