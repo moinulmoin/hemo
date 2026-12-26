@@ -1,0 +1,85 @@
+name: Native checks
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Install build and desktop dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-19 lld-19 patchelf squashfs-tools pkg-config \
+            libcurl4-openssl-dev libwayland-dev wayland-protocols libxcb1-dev 'libxcb-*-dev' \
+            libxkbcommon-dev libxkbcommon-x11-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev \
+            mesa-vulkan-drivers xvfb xauth openbox dbus-x11 ibus ibus-hangul libibus-1.0-dev \
+            libatk-bridge2.0-dev python3-pyatspi at-spi2-core xdotool xclip fonts-noto-cjk imagemagick
+          echo /usr/bin >> "$GITHUB_PATH"
+      - name: Compile development and release builds
+        run: |
+          bash install
+          tools/cli doctor --json
+          for target in headless linux; do
+            tools/build "$target" release
+            tools/build "$target" dev
+          done
+      - name: Run tests/check and record Notes for Android
+        run: xvfb-run -a -s '-screen 0 1200x830x24' dbus-run-session -- bash .github/linux.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: notes-trace
+          path: ${{ runner.temp }}/notes.json
+          if-no-files-found: error
+
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Run the installed command on a new counter
+        run: |
+          bash install
+          app="$HOME/.local/bin/$(<tools/name)"
+          "$app" doctor --json
+          "$app" new "$RUNNER_TEMP/counter"
+          cd "$RUNNER_TEMP/counter"
+          "$app" check
+          "$app" test
+          "$app" build --target headless --dev
+          "$app" ui see --on headless --json
+      - name: Verify Notes, docs examples and signed application
+        run: |
+          tools/build headless dev
+          docs/check
+          hosts/macos/check
+
+  android:
+    needs: linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: notes-trace
+          path: ${{ runner.temp }}
+      - name: Install Blood and run Notes over adb with KVM
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-19 lld-19
+          bash install
+          bash .github/android.sh
