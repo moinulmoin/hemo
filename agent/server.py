@@ -15,7 +15,7 @@ def tool(name, description):
                     "op": {"enum": ["see", "tap", "type", "activate", "back", "wait", "shot", "reopen"]},
                     "target": {"description": "stable id string, {ref}, or {role,name}"},
                     "text": {"type": "string"}, "left": {"type": "integer"}, "end": {"type": "boolean"},
-                    "until": {"type": "object", "description": "nonempty subset of text, status, pending"},
+                    "until": {"type": "object", "description": "subset of text/status/pending or {control: ID, name: exact visible name}"},
                     "timeout_ms": {"type": "integer", "minimum": 1, "maximum": 60000},
                     "expect": {"type": "object"},
                 },

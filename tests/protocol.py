@@ -38,6 +38,8 @@ with tempfile.TemporaryDirectory() as tmp, contextlib.closing(Host("headless", t
     del os.environ["APP_DRAFT_FILE"]
     reject(host, {"op": "tap", "target": {"role": "editor", "name": "Note"}}, "ambiguous")
     reject(host, {"op": "wait", "until": {}, "timeout_ms": 10}, "invalid")
+    host.step({"op": "wait", "until": {"control": "save", "name": "Save"}, "timeout_ms": 1000})
+    reject(host, {"op": "wait", "until": {"control": "save", "name": "Missing"}, "timeout_ms": 80}, "pending")
     reject(host, {"op": "wait", "until": {"status": "Saved"}, "timeout_ms": 60}, "pending")
     host.step({"op": "reopen"})
     reject(host, {"op": "tap", "target": {"ref": ref}}, "stale")
@@ -50,6 +52,12 @@ with tempfile.TemporaryDirectory() as tmp, contextlib.closing(Host("headless", t
         Path(tmp, "file-note-index").mkdir()
     host.step({"op": "reopen"})
     assert host.step({"op": "wait", "until": {"status": "Read failed"}, "timeout_ms": 2500})["status"] == "Read failed"
+
+batch = subprocess.run([sys.executable, "agent/ui.py", "ui", "run", "--json", "tap text", "type text two words",
+                        "expect status Edited", "see"], capture_output=True, text=True, check=True, timeout=10)
+rows = [json.loads(line) for line in batch.stdout.splitlines()]
+assert len(rows) == 4 and rows[-1]["result"]["text"] == "two words"
+
 
 def rpc(server, method, **params):
     request = dict(jsonrpc="2.0", id=1, method=method, params=params)

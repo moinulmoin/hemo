@@ -135,12 +135,18 @@ class Host(Transport):
         if op == "wait":
             expect = step["until"]
             limit = step["timeout_ms"]
-            if (not isinstance(expect, dict) or not expect or set(expect) - {"status", "text", "pending"}
+            label = isinstance(expect, dict) and set(expect) == {"control", "name"}
+            if (not isinstance(expect, dict) or not expect or (not label and set(expect) - {"status", "text", "pending"})
                     or any(type(v) is not (int if k == "pending" else str) for k, v in expect.items())
+                    or (label and not expect["control"])
                     or type(limit) is not int or not 0 < limit <= 60000):
                 raise Failure("InvalidWait", "invalid wait: provide until and timeout_ms (1–60000)")
+            if label:
+                self.control = expect["control"]
+                self.source = source(self.control)
             deadline = time.monotonic() + limit / 1000
             frame = {}
+            observed = {}
             while time.monotonic() < deadline:
                 try:
                     frame = self.send(timeout=max(0, deadline - time.monotonic()))
@@ -148,10 +154,17 @@ class Host(Transport):
                     if str(error) != "host timeout":
                         raise
                     break
-                if all(frame[k] == v for k, v in expect.items()):
+                if label:
+                    matches = [n for n in frame["nodes"] if n["id"] == self.control]
+                    if len(matches) > 1:
+                        raise Failure("Ambiguous", "multiple controls have this ID")
+                    observed = dict(control=self.control, name=matches[0]["name"] if matches else None)
+                else:
+                    observed = summary(frame)
+                if all(observed[k] == v for k, v in expect.items()):
                     return frame
                 time.sleep(min(.015, max(0, deadline - time.monotonic())))
-            raise Failure("Timeout", "wait condition pending", until=expect, observed=summary(frame))
+            raise Failure("Timeout", "wait condition pending", until=expect, observed=observed)
         if op == "reopen":
             self.close()
             self.open()
@@ -310,7 +323,7 @@ def run(trace, target, record=False, emit=print, live=None, replay=False):
                 control = host.control or step.get("control") or step.get("target")
                 if isinstance(control, dict) and "id" in control:
                     control = control["id"]
-                if step["op"] == "wait" and isinstance(step.get("until"), dict):
+                if step["op"] == "wait" and not control and isinstance(step.get("until"), dict):
                     control = next((k for k in step["until"] if source(k)), None)
                 details = e.details if isinstance(e, Failure) else dict(code="InvalidStep", message=str(e))
                 details.update(host=target, step=index, action=step["op"], control=control,
@@ -323,17 +336,57 @@ class Parser(argparse.ArgumentParser):
         raise Failure("InvalidArguments", message)
 
 
+def inline_steps(args):
+    steps = []
+    for item in args.args:
+        op, _, rest = item.partition(" ")
+        key, _, value = rest.partition(" ")
+        if op in ("see", "reopen", "shot", "back") and not rest:
+            steps.append(dict(op=op))
+        elif op in ("tap", "activate") and key and not value:
+            steps.append(dict(op=op, target=key))
+        elif op == "type" and key and value:
+            steps.append(dict(op=op, target=key, text=value))
+        elif op == "expect" and key and " " in rest:
+            steps.append(dict(op="wait", until=dict(control=key, name=value),
+                              timeout_ms=2500 if args.timeout_ms is None else args.timeout_ms))
+        else:
+            raise Failure("InvalidArguments", "quote each step: 'tap ID', 'type ID TEXT', 'expect ID NAME', see, activate, back, reopen, shot")
+    shots = sum(step["op"] == "shot" for step in steps)
+    if shots != int(bool(args.out)):
+        raise Failure("InvalidArguments", "use one shot with --out FILE, or omit both")
+    return dict(version=1, steps=steps)
+
+
+def compact(row):
+    result = row["result"]
+    nodes = result.pop("nodes", [])
+    if len(result.get("text", "")) > 160:
+        result["text_length"] = len(result.pop("text"))
+    print(row["step"], row["op"], json.dumps(result, ensure_ascii=False, separators=(",", ":")) if result else "ok")
+    for node in nodes:
+        name = json.dumps(node["name"], ensure_ascii=False)
+        print(node["id"] or "-", node["role"], name + (" *" if node["focused"] else ""))
+
+
 def main():
-    parser = Parser()
+    parser = Parser(epilog="ui run --build --on linux see 'tap ID' 'expect ID NAME' shot --out proof.png; tap before type.")
     parser.add_argument("command", choices=["ui", "record", "replay", "mcp"])
     parser.add_argument("trace", nargs="?")
     parser.add_argument("args", nargs="*")
     parser.add_argument("--on", default="headless")
     parser.add_argument("--json", action="store_true")
+    parser.add_argument("--compact", action="store_true")
+    parser.add_argument("--build", action="store_true")
     parser.add_argument("--until", type=json.loads)
     parser.add_argument("--timeout-ms", type=int)
     parser.add_argument("--out", type=Path)
-    args = parser.parse_args()
+    args = parser.parse_intermixed_args()
+    inline = args.command == "ui" and args.trace == "run"
+    if args.build and not inline:
+        parser.error("--build is for ui run")
+    if args.compact and (args.command != "ui" or args.json):
+        parser.error("--compact requires ui without --json")
     if args.command == "mcp":
         from server import serve
         return serve(sys.modules[__name__], args.on)
@@ -344,7 +397,9 @@ def main():
         sys.exit(int(any("failure" in row for row in rows)))
     if not args.trace:
         parser.error("provide an action, trace path, or - for stdin")
-    if args.command == "ui" and args.trace in ("see", "tap", "activate", "back", "type", "wait", "shot", "reopen"):
+    if inline:
+        trace = inline_steps(args)
+    elif args.command == "ui" and args.trace in ("see", "tap", "activate", "back", "type", "wait", "shot", "reopen"):
         step = {"op": args.trace}
         n = {"tap": 1, "activate": 1, "type": 2}.get(args.trace, 0)
         if len(args.args) != n:
@@ -362,14 +417,23 @@ def main():
     validate(trace, args.command == "replay")
     recording = args.command == "record"
     targets = TARGETS if args.on == "all" else args.on.split(",")
+    if inline and args.on not in TARGETS:
+        parser.error("ui run requires one target")
+    if args.build:
+        built = sp.run([ROOT / "tools/cli", "build", "--app", (ROOT / SOURCE).parent,
+                        "--target", args.on, "--dev"], stdout=sp.PIPE, stderr=sp.STDOUT, text=True)
+        if built.returncode:
+            raise Failure("BuildFailed", built.stdout.strip())
     if recording and (not args.out or len(targets) != 1):
         raise ValueError("record requires one host and --out")
     def emit(line):
-        if args.trace == "shot" and args.out:
-            data = json.loads(line)
+        data = json.loads(line)
+        if args.command == "ui" and data["op"] == "shot" and args.out:
             args.out.write_bytes(base64.b64decode(data["result"].pop("png")))
             data["result"]["path"] = str(args.out)
             line = json.dumps(data)
+        if args.compact or (inline and not args.json):
+            return compact(data)
         print(line, flush=True)
     failures = 0
     for target in targets:
@@ -390,6 +454,9 @@ if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8")
     try:
         main()
+    except BrokenPipeError:
+        sys.stdout = None
+        sys.exit(0)
     except Exception as e:
         details = e.details if isinstance(e, Failure) else dict(code="InvalidInput", message=str(e))
         print(json.dumps({"version": 1, "failure": details}, default=str))
