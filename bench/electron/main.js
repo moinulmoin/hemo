@@ -2,6 +2,13 @@ const { app, BrowserWindow, ipcMain } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs/promises');
 
+if (process.env.NOTES_PORTABLE_DIR) {
+  app.setPath('userData', process.env.NOTES_PORTABLE_DIR);
+  app.setPath('sessionData', process.env.NOTES_PORTABLE_DIR);
+  app.setPath('crashDumps', process.env.NOTES_PORTABLE_DIR);
+  app.setAppLogsPath(process.env.NOTES_PORTABLE_DIR);
+}
+
 app.whenReady().then(() => {
   const file = path.join(app.getPath('userData'), 'notes.json');
   ipcMain.handle('load', async () => {

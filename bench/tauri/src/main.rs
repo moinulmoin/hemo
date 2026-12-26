@@ -3,6 +3,9 @@ use std::{fs, io::Write, path::PathBuf};
 use tauri::Manager;
 
 fn path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    if let Some(dir) = std::env::var_os("NOTES_PORTABLE_DIR") {
+        return Ok(PathBuf::from(dir).join("notes.json"));
+    }
     app.path()
         .app_data_dir()
         .map(|p| p.join("notes.json"))
@@ -37,6 +40,15 @@ fn save(app: tauri::AppHandle, data: String) -> Result<(), String> {
 
 fn main() {
     tauri::Builder::default()
+        .setup(|app| {
+            let mut window =
+                tauri::WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?;
+            if let Some(dir) = std::env::var_os("NOTES_PORTABLE_DIR") {
+                window = window.data_directory(PathBuf::from(dir).join("webview"));
+            }
+            window.build()?;
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![load, save])
         .run(tauri::generate_context!())
         .expect("start Notes");

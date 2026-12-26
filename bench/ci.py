@@ -1,10 +1,13 @@
 """Build fresh desktop Notes releases on disposable hosted runners."""
 
 import json
+import os
 import platform
 import shutil
 import subprocess
 import sys
+import tempfile
+import time
 import zipfile
 
 from builds import ROOT, build, command, path
@@ -30,9 +33,18 @@ def prepare(app, system):
         spec["clean"] = [
             sys.executable,
             "-c",
-            spec["clean"][2].replace("linux/", "macos/"),
+            spec["clean"][2].replace("linux/", system + "/"),
         ]
         exe = output / "Contents/MacOS/Notes"
+        if windows:
+            output = exe = path("{out}/windows/release/notes/Notes.exe")
+            spec["build"] = [
+                sys.executable,
+                "-X",
+                "utf8",
+                "hosts/windows/native.py",
+                "release",
+            ]
     elif app == "tauri":
         if windows:
             icon = BENCH / "tauri/icons/icon.png"
@@ -92,6 +104,55 @@ def package(output, app, emit):
         archive.unlink()
 
 
+def smoke(exe):
+    import ctypes
+    from ctypes import wintypes
+
+    user = ctypes.windll.user32
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        env = dict(
+            os.environ,
+            APP_FILES_DIR=tmp,
+            NOTES_PORTABLE_DIR=tmp,
+            WEBVIEW2_USER_DATA_FOLDER=tmp,
+        )
+        proc = subprocess.Popen([str(exe)], cwd=tmp, env=env)
+        found = []
+
+        @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        def visit(hwnd, _):
+            pid = wintypes.DWORD()
+            user.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            rect = wintypes.RECT()
+            if (
+                pid.value == proc.pid
+                and user.IsWindowVisible(hwnd)
+                and user.GetClientRect(hwnd, ctypes.byref(rect))
+                and rect.right >= 500
+                and rect.bottom >= 300
+            ):
+                found.append(True)
+            return True
+
+        try:
+            for _ in range(120):
+                if proc.poll() is not None:
+                    raise ValueError(f"Release exited with {proc.returncode}")
+                user.EnumWindows(visit, 0)
+                if found:
+                    time.sleep(2)
+                    if proc.poll() is None:
+                        return
+                time.sleep(0.25)
+            raise ValueError("No visible release window")
+        finally:
+            if proc.poll() is None:
+                subprocess.run(
+                    ["taskkill", "/T", "/F", "/PID", str(proc.pid)], check=False
+                )
+                proc.wait(timeout=10)
+
+
 def main():
     system = {"Darwin": "macos", "Windows": "windows"}[platform.system()]
     DIST.mkdir(exist_ok=True)
@@ -120,7 +181,8 @@ def main():
 
         apps = {}
         failed = []
-        for app in (["blood"] if system == "macos" else []) + [
+        for app in [
+            "blood",
             "electron",
             "flutter",
             "tauri",
@@ -131,6 +193,9 @@ def main():
                 if not exe.is_file():
                     raise FileNotFoundError(exe)
                 package(output, app, emit)
+                if system == "windows":
+                    smoke(exe)
+                    emit("visible_window", 1)
                 apps[app] = str(exe)
             except (OSError, ValueError, subprocess.SubprocessError) as exc:
                 print(f"{app}: {exc}", file=sys.stderr)

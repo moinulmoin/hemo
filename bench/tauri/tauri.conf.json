@@ -4,7 +4,7 @@
   "build": {"frontendDist": "../web"},
   "app": {
     "withGlobalTauri": true,
-    "windows": [{"title":"Notes","width":900,"height":600}],
+    "windows": [{"title":"Notes","width":900,"height":600,"create":false}],
     "security": {"csp":"default-src 'self'; connect-src ipc: http://ipc.localhost"}
   }
 }
