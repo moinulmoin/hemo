@@ -366,7 +366,7 @@ index 0000000..02b635e
 +    return true;
 +}
 diff --git a/pkg/ui/linux/shell_linux.c b/pkg/ui/linux/shell_linux.c
-index f79f072..3909282 100644
+index f79f072..6d9e312 100644
 --- a/pkg/ui/linux/shell_linux.c
 +++ b/pkg/ui/linux/shell_linux.c
 @@ -695,6 +695,7 @@ UI_LINUX_INTERNAL void key_down(LinuxShell *s, uint32_t key) {
@@ -389,7 +389,39 @@ index f79f072..3909282 100644
      }
      if (!ok) {
          destroy_shell(s, false);
-@@ -1191,6 +1195,7 @@ uint64_t blood_linux_poll(uint64_t host, uint64_t wait_ms, HostEvent *ev_buf, ui
+@@ -1016,7 +1020,7 @@ static void reset_fd_watches(uint64_t host) {
+ // Wait on the display, wake pipe and this window's armed watches together. A zero
+ // host is a Wayland protocol-only wait: it must not consume a wake-only watch.
+ UI_LINUX_INTERNAL int ui_linux_poll_fds(LinuxShell *s, uint64_t host, struct pollfd *display, int timeout) {
+-    struct pollfd fds[2 + UI_FD_WATCH_CAP];
++    struct pollfd fds[2 + UI_FD_WATCH_CAP + 32];
+     uint64_t handles[UI_FD_WATCH_CAP];
+     fds[0] = display ? *display : (struct pollfd){ .fd = -1 };
+     fds[1] = (struct pollfd){ .fd = s->wake_fds[0], .events = POLLIN };
+@@ -1035,7 +1039,21 @@ UI_LINUX_INTERNAL int ui_linux_poll_fds(LinuxShell *s, uint64_t host, struct pol
+         pthread_mutex_unlock(&g_fd_mu);
+     }
+ 
+-    int ready = poll(fds, n, timeout);
++    nfds_t total = n;
++    GMainContext *context = g_main_context_default();
++    bool acquired = host && timeout && g_main_context_acquire(context);
++    if (acquired) {
++        GPollFD extra[32];
++        int priority, delay;
++        if (g_main_context_prepare(context, &priority)) timeout = 0;
++        int count = g_main_context_query(context, priority, &delay, extra, G_N_ELEMENTS(extra));
++        if (delay >= 0) timeout = MIN(timeout, delay);
++        if (count > G_N_ELEMENTS(extra)) timeout = MIN(timeout, 25);
++        for (int i = 0; i < MIN(count, G_N_ELEMENTS(extra)); i++)
++            fds[total++] = (struct pollfd){ .fd = extra[i].fd, .events = extra[i].events };
++    }
++    int ready = poll(fds, total, timeout);
++    if (acquired) g_main_context_release(context);
+     if (host) {
+         pthread_mutex_lock(&g_fd_mu);
+         s->fd_waiting = false;
+@@ -1191,6 +1209,7 @@ uint64_t blood_linux_poll(uint64_t host, uint64_t wait_ms, HostEvent *ev_buf, ui
          return drain_events(s, host, ev_buf, ev_cap);
      }
      if (ui_shell_core_is_closing(&s->core)) return 0;
@@ -397,19 +429,7 @@ index f79f072..3909282 100644
      if (!s->dead && s->kind == UI_SURFACE_XCB) {
          pump_x11(s);
          if (xcb_connection_has_error(s->xcb)) shell_die(s);
-@@ -1221,9 +1226,9 @@ uint64_t blood_linux_poll(uint64_t host, uint64_t wait_ms, HostEvent *ev_buf, ui
-             // Its fd would report hangup at once on every read: sleep out the wait, never spin.
-             (void)ui_linux_poll_fds(s, host, NULL, timeout);
-         } else if (s->kind == UI_SURFACE_WAYLAND) {
--            if (!wayland_wait(s, host, timeout)) shell_die(s);
-+            if (!wayland_wait(s, host, timeout > 25 ? 25 : timeout)) shell_die(s);
-         } else {
--            x11_wait(s, host, timeout);
-+            x11_wait(s, host, timeout > 25 ? 25 : timeout);
-         }
-     } else {
-         (void)ui_linux_poll_fds(s, host, NULL, 0);
-@@ -1699,6 +1704,10 @@ static uint64_t present_scene(
+@@ -1699,6 +1718,10 @@ static uint64_t present_scene(
      // No frame, no commit: the compositor will never answer this request.
      if (us == 0 && s->kind == UI_SURFACE_WAYLAND) wayland_drop_frame(s);
      if (us > 0) s->wl_scale_pending = false;
@@ -420,7 +440,7 @@ index f79f072..3909282 100644
      if (s->kind == UI_SURFACE_WAYLAND && wl_display_flush(s->wl_dpy) < 0 && errno != EAGAIN) {
          shell_die(s);
      }
-@@ -1890,11 +1899,7 @@ uint64_t blood_ui_capabilities(void) {
+@@ -1890,11 +1913,7 @@ uint64_t blood_ui_capabilities(void) {
      const char *wl = getenv("WAYLAND_DISPLAY");
      const char *x = getenv("DISPLAY");
      if (x && *x && !(wl && *wl)) caps |= UI_CAP_PANEL_ORIGIN;
@@ -433,7 +453,7 @@ index f79f072..3909282 100644
  #if UI_LINUX_HAS_TEXT_INPUT
      caps |= UI_CAP_IME;
  #endif
-@@ -2328,10 +2333,9 @@ uint64_t blood_ui_a11y_update(
+@@ -2328,10 +2347,9 @@ uint64_t blood_ui_a11y_update(
      return ok;
  #endif
  #if !(UI_LINUX_HAS_ATSPI && UI_LINUX_A11Y_ENABLED)
@@ -447,7 +467,7 @@ index f79f072..3909282 100644
  #endif
  }
  uint64_t blood_ui_a11y_announce(uint64_t host, const uint8_t *text, uint64_t text_len, uint64_t polite) {
-@@ -2364,6 +2368,7 @@ uint64_t blood_ui_set_ime_cursor(uint64_t host, const UiImeCursor *cursor, uint6
+@@ -2364,6 +2382,7 @@ uint64_t blood_ui_set_ime_cursor(uint64_t host, const UiImeCursor *cursor, uint6
          pthread_mutex_unlock(&s->mu);
      }
      if (s->kind == UI_SURFACE_WAYLAND) return wayland_sync_ime_cursor(s, next);
@@ -467,6 +487,23 @@ index 7d1373e..764062e 100644
      xcb_window_t      xroot;
      bool              x11_positioned;
      uint16_t          xscr_w, xscr_h;
+diff --git a/pkg/ui/linux/text_linux.c b/pkg/ui/linux/text_linux.c
+index ca2a9d2..75ba92a 100644
+--- a/pkg/ui/linux/text_linux.c
++++ b/pkg/ui/linux/text_linux.c
+@@ -204,7 +204,11 @@ UiText *ui_text_create(float scale) {
+     fc_find(FC_FAMILY, "monospace", FC_WEIGHT_REGULAR, false, &t->faces[UI_FACE_MONO]);
+     fc_find(FC_FAMILY, "sans-serif", FC_WEIGHT_LIGHT, false, &t->faces[UI_FACE_LIGHT]);
+     fc_find(FC_FAMILY, "monospace", FC_WEIGHT_REGULAR, false, &t->faces[UI_FACE_TABULAR_MONO]);
+-    if (!fc_find(FC_FAMILY, "DejaVu Sans", FC_WEIGHT_REGULAR, true, &t->fallback) &&
++    if (!fc_find(FC_FAMILY, "Noto Sans CJK KR", FC_WEIGHT_REGULAR, true, &t->fallback) &&
++        !fc_find(FC_FAMILY, "Noto Sans CJK SC", FC_WEIGHT_REGULAR, true, &t->fallback) &&
++        !fc_find(FC_FAMILY, "Noto Sans CJK JP", FC_WEIGHT_REGULAR, true, &t->fallback) &&
++        !fc_find(FC_FAMILY, "Source Han Sans", FC_WEIGHT_REGULAR, true, &t->fallback) &&
++        !fc_find(FC_FAMILY, "DejaVu Sans", FC_WEIGHT_REGULAR, true, &t->fallback) &&
+         !fc_find(FC_FAMILY, "Noto Sans", FC_WEIGHT_REGULAR, true, &t->fallback)) {
+         t->fallback = t->faces[0];
+     }
 diff --git a/pkg/ui/linux/wayland_linux.c b/pkg/ui/linux/wayland_linux.c
 index c0696bc..52e17ad 100644
 --- a/pkg/ui/linux/wayland_linux.c
@@ -555,3 +592,25 @@ index 2a9aef2..4247a46 100644
      if clean.len == 0u64 { return .None }
      field_change(mut w, field, ui.FieldOperation.Paste, move clean)
  }
+diff --git a/pkg/ui/view.blood b/pkg/ui/view.blood
+index 03c2644..c73e9a0 100644
+--- a/pkg/ui/view.blood
++++ b/pkg/ui/view.blood
+@@ -2430,6 +2430,7 @@ priv fn declare_field_with_hint<Msg>(mut v: View<Msg>, key: str, label: str, hin
+ /// font inherited from `style` or `Font.body()` when `style` is unset).
+ @derive(Copy)
+ pub struct FieldSpec {
++    blank_hint: bool = false
+     w: ui.Sizing = ui.Sizing.Fill
+     h: ui.Sizing = ui.Sizing.Fixed { pt: 34.0 }
+     /// Explicit font override; `.None` uses `style`'s font (or `ui.Font.body()` when unset).
+@@ -2486,7 +2487,8 @@ pub fn View.platform_field_with_hint<Msg>(mut v: View<Msg>, key: str, label: str
+ 
+ priv fn text_field_declare<Msg>(mut v: View<Msg>, key: str, label: str, f: ui.TextField, spec: ui.FieldSpec) -> Option<ui.FieldChange> {
+     let (slot, font) = resolve_field_slot_font(v.decl, spec)
+-    declare_field_styled(mut v, key, label, spec.w, spec.h, font, slot, f.value, f.selection, f.rev, .SingleLine, f.read_only)
++    declare_field_with_hint(mut v, key, label, if spec.blank_hint { "" } else { label },
++        spec.w, spec.h, font, slot, f.value, f.selection, f.rev, .SingleLine, f.read_only, .Scene)
+     if v.request is .Some(_) {
+         return take_field_change(mut v, f)
+     }

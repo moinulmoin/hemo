@@ -17,8 +17,10 @@ ln -s usr/bin/app "$dir/AppRun"
 printf '[Desktop Entry]\nType=Application\nName=%s\nExec=AppRun\nIcon=app\nCategories=Utility;\n' "$exe" > "$dir/app.desktop"
 if [[ -n "$icon" ]]; then
     cp "$icon" "$dir/app.png"
+    ln -s app.png "$dir/.DirIcon"
 else
     printf '%s\n' '<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128"><rect width="128" height="128" rx="24" fill="#265b77"/><path d="M30 40h68M30 64h68M30 88h40" stroke="white" stroke-width="8"/></svg>' > "$dir/app.svg"
+    ln -s app.svg "$dir/.DirIcon"
 fi
 runtime=${APPIMAGE_RUNTIME:-$tmp/runtime}
 if [[ ! -f "$runtime" ]]; then
