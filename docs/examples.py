@@ -8,8 +8,9 @@ import sys
 sys.dont_write_bytecode = True
 from search import search
 
-for term in ("state", "layout", "lists", "text", "files", "requests", "testing", "packaging", "blood", "dev"):
-    assert search(term)[0]["path"] == f"docs/{term}.md", term
+for term in ("state", "layout", "lists", "text", "files", "requests", "testing", "packaging", "blood", "dev", "notes"):
+    assert [item["path"] for item in search(term)] == [f"docs/{term}.md"], term
+assert [item["title"] for item in search("Ticket")] == ["Ticket"]
 assert not search("nosuchsymbol123")
 assert "Ticket" in {item["title"] for item in search("api")}
 
