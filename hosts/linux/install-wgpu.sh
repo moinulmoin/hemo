@@ -9,7 +9,7 @@ git submodule update --init ffi/webgpu-headers
 export CARGO_PROFILE_RELEASE_OPT_LEVEL=z CARGO_PROFILE_RELEASE_LTO=fat
 export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 CARGO_PROFILE_RELEASE_PANIC=abort
 export CARGO_PROFILE_RELEASE_STRIP=symbols
-cargo build --locked --release --no-default-features --features vulkan,wgsl
+cargo build --locked --release --no-default-features --features vulkan,wgsl,log/release_max_level_warn
 prefix=${WGPU_PREFIX:-/usr/local}
 [[ $prefix == /* ]] || { echo "WGPU_PREFIX must be absolute" >&2; exit 2; }
 admin=()

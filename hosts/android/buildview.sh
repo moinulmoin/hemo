@@ -32,7 +32,12 @@ fi
 blood pkg lock
 javac -source 17 -target 17 -cp "$J" -d classes ./*.java "$U"/android/java/org/bloodlang/ui/*.java
 "$B/d8" --lib "$J" --min-api 28 --output stage $(find classes -name '*.class')
-blood build "${APP_NAMESPACE:-notes}.main" --emit cdylib --target android-arm64 -o libnotes.so
+if [[ $APP_MODE == release ]]; then
+    blood build "${APP_NAMESPACE:-notes}.main" --opt z --emit cdylib --target android-arm64 -o libnotes.so
+    "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin/llvm-strip --strip-unneeded libnotes.so
+else
+    blood build "${APP_NAMESPACE:-notes}.main" --emit cdylib --target android-arm64 -o libnotes.so
+fi
 cp libnotes.so stage/lib/arm64-v8a/
 resources=()
 if [[ -d res ]]; then

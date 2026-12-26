@@ -39,14 +39,20 @@ if [[ $target == windows ]]; then
     exec bash "$app/package.sh" "$mode" "$APP_NAMESPACE" "$APP_NAME" "$APP_ID" "$APP_ICON"
 fi
 patch -d "$dest" -p1 < patches/linux-host.patch
+patch -d "$dest" -p1 < patches/linux-renderer.patch
 prefix="$dest/pkg/ui/linux/third_party/text-input-unstable-v3"
 xml=/usr/share/wayland-protocols/unstable/text-input/text-input-unstable-v3.xml
 wayland-scanner client-header "$xml" "$prefix-client-protocol.h"
 wayland-scanner private-code "$xml" "$prefix-protocol.c"
-if [[ -x $root/hosts/linux/blood-cc ]]; then export BLOOD_CC="$root/hosts/linux/blood-cc"; fi
+export BLOOD_CC="$root/hosts/linux/blood-cc"
 if [[ -f hosts/linux/prepare.sh ]]; then bash hosts/linux/prepare.sh "$dest"; fi
 cd "$app"
 blood pkg lock
-blood build "$APP_NAMESPACE.main" -o "$APP_NAME"
+flags=()
+if [[ $mode == release ]]; then
+    export BLOOD_CC="$root/hosts/linux/clang-hemo"
+    flags=(--opt z --lto full)
+fi
+blood build "$APP_NAMESPACE.main" "${flags[@]}" -o "$APP_NAME"
 if [[ $mode == release ]] && grep -aq APP_AGENT_TOKEN "$APP_NAME"; then exit 1; fi
 if [[ -f $root/hosts/linux/finish.sh ]]; then bash "$root/hosts/linux/finish.sh" "$dest" "$app" "$APP_NAME"; fi

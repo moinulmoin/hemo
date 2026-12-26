@@ -1,0 +1,95 @@
+diff -ur a/pkg/ui/linux/text_linux.c b/pkg/ui/linux/text_linux.c
+--- a/pkg/ui/linux/text_linux.c
++++ b/pkg/ui/linux/text_linux.c
+@@ -217,7 +217,9 @@
+         ui_text_destroy(t);
+         return NULL;
+     }
+-    forget_glyphs(t);
++    t->shelf_x = 1;
++    t->shelf_y = 1;
++    t->dirty_y0 = UI_ATLAS_DIM;
+     return t;
+ }
+ 
+diff -ur a/pkg/ui/linux/wgpu_linux.c b/pkg/ui/linux/wgpu_linux.c
+--- a/pkg/ui/linux/wgpu_linux.c
++++ b/pkg/ui/linux/wgpu_linux.c
+@@ -43,13 +43,13 @@
+ #include "../ui_clips.h"
+ 
+ // Instances each buffer starts with; reserve_instances grows it for a larger frame.
+-#define INITIAL_QUADS   4096u
+-#define INITIAL_TRIS    4096u
+-#define INITIAL_STROKES 4096u
++#define INITIAL_QUADS   512u
++#define INITIAL_TRIS    128u
++#define INITIAL_STROKES 128u
+ #define MAX_GLYPHS      32768u
+ #define MAX_CLIPS       16384u
+ _Static_assert(MAX_CLIPS == UI_CLIP_CAP, "MAX_CLIPS must match ui_clips.h UI_CLIP_CAP");
+-#define INITIAL_IMAGE_INSTS 1024u
++#define INITIAL_IMAGE_INSTS 64u
+ // Image ids are 1..MAX_IMAGES; 0 names none.
+ #define MAX_IMAGES      256u
+ 
+@@ -528,17 +528,34 @@
+     g->image_pl = wgpuDeviceCreatePipelineLayout(g->device, &pld);
+     if (!g->frame_pl || !g->image_pl) return false;
+ 
++    g->quad_pso = make_pso(g, g->frame_pl, "quad_vs", "quad_fs");
++    g->glyph_pso = make_pso(g, g->frame_pl, "glyph_vs", "glyph_fs");
++    return g->quad_pso && g->glyph_pso;
++}
++
++static bool prepare_pipelines(UiGpu *g, uint32_t quads, uint32_t tris, uint32_t strokes, uint32_t images) {
++    if (tris && !g->tri_pso) {
++        g->tri_pso = make_pso(g, g->frame_pl, "tri_vs", "tri_fs");
++        if (!g->tri_pso) return false;
++    }
++    if (strokes && !g->stroke_pso) {
++        g->stroke_pso = make_pso(g, g->frame_pl, "stroke_vs", "stroke_fs");
++        if (!g->stroke_pso) return false;
++    }
++    if (images && !g->image_pso) {
++        g->image_pso = make_pso(g, g->image_pl, "image_vs", "image_fs");
++        if (!g->image_pso) return false;
++    }
++    if (g->vibrancy_pso) return true;
++    uint32_t i = 0;
++    while (i < quads && g->quads[i].kind != 1u) i++;
++    if (i == quads) return true;
+     WGPUBlendState vib_blend = {
+         .color = { .operation = WGPUBlendOperation_Add, .srcFactor = WGPUBlendFactor_Zero, .dstFactor = WGPUBlendFactor_OneMinusSrcAlpha },
+         .alpha = { .operation = WGPUBlendOperation_Add, .srcFactor = WGPUBlendFactor_Zero, .dstFactor = WGPUBlendFactor_OneMinusSrcAlpha },
+     };
+-    g->quad_pso = make_pso(g, g->frame_pl, "quad_vs", "quad_fs");
+     g->vibrancy_pso = make_pso_with_blend(g, g->frame_pl, "quad_vs", "vibrancy_fs", vib_blend);
+-    g->glyph_pso = make_pso(g, g->frame_pl, "glyph_vs", "glyph_fs");
+-    g->tri_pso = make_pso(g, g->frame_pl, "tri_vs", "tri_fs");
+-    g->stroke_pso = make_pso(g, g->frame_pl, "stroke_vs", "stroke_fs");
+-    g->image_pso = make_pso(g, g->image_pl, "image_vs", "image_fs");
+-    return g->tri_pso && g->quad_pso && g->vibrancy_pso && g->glyph_pso && g->stroke_pso && g->image_pso;
++    return g->vibrancy_pso != NULL;
+ }
+ 
+ static WGPUBindGroup make_frame_group(UiGpu *g) {
+@@ -735,6 +752,10 @@
+     pthread_mutex_lock(&g_instance_mu);
+     if (!g_instance) {
+         WGPUInstanceDescriptor idesc = WGPU_INSTANCE_DESCRIPTOR_INIT;
++        WGPUInstanceExtras extras = {0};
++        extras.chain.sType = (WGPUSType)WGPUSType_InstanceExtras;
++        extras.backends = WGPUInstanceBackend_Vulkan;
++        idesc.nextInChain = &extras.chain;
+         g_instance = wgpuCreateInstance(&idesc);
+     }
+     WGPUInstance instance = g_instance;
+@@ -1375,6 +1396,7 @@
+         if (ov_t_max > ov_max_band) ov_max_band = ov_t_max;
+     }
+ 
++    if (!prepare_pipelines(g, qn, tn, sn, in_n)) return 0;
+     uint32_t base_ig_mask[UI_BAND_MASK_WORDS] = { 0 };
+     uint32_t ov_ig_mask[UI_BAND_MASK_WORDS] = { 0 };
+     uint32_t base_g_mask[UI_BAND_MASK_WORDS] = { 0 };

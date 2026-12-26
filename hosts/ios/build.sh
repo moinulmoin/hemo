@@ -12,12 +12,17 @@ else
     printf 'fn agent_resolve(_s: State, _id: ui.Id) -> str { "" }\n' >> meta.blood
 fi
 blood pkg lock
+build_app() {
+    if [[ $APP_MODE == release ]]; then set -- --opt z "$@"; fi
+    blood build "$APP_NAMESPACE.main" "$@"
+}
 bundle="$APP_NAME.app"
 if [[ $APP_TARGET == macos ]]; then
     patch -d .. -p1 < "$root/patches/apple/native-ax.patch"
     export MACOSX_DEPLOYMENT_TARGET=15.0
     mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
-    blood build "$APP_NAMESPACE.main" -o "$bundle/Contents/MacOS/$APP_NAME"
+    build_app -o "$bundle/Contents/MacOS/$APP_NAME"
+    if [[ $APP_MODE == release ]]; then strip -x "$bundle/Contents/MacOS/$APP_NAME"; fi
     python3 "$root/hosts/ios/plist.py" macos "$bundle/Contents"
     codesign --force --sign - "$bundle"
     if [[ $APP_MODE == release ]]; then
@@ -32,15 +37,19 @@ fi
 build_ios() {
     local sdk=$1 target=$2 triple=$3 dir=$4
     mkdir -p "$dir"
-    blood build "$APP_NAMESPACE.main" --emit staticlib --target "$target" --emit-header BloodApp.h -o libapp.a
+    build_app --emit staticlib --target "$target" --emit-header BloodApp.h -o libapp.a
     xcrun --sdk "$sdk" clang -target "$triple" -std=c23 -fobjc-arc -I. -I../pkg/ui -Wl,-dead_strip \
+        "$clang_opt" \
         Apple.m storage.c apple_device.m ../pkg/ui/ios/BloodViewController.m ../pkg/ui/mac/metal_mac.m libapp.a \
         -framework UIKit -framework Foundation -framework Metal -framework QuartzCore -framework CoreText \
         -framework CoreGraphics -framework ImageIO -framework UniformTypeIdentifiers -framework CoreVideo \
         -framework IOSurface -o "$dir/$APP_NAME"
+    if [[ $APP_MODE == release ]]; then strip -x "$dir/$APP_NAME"; fi
     python3 "$root/hosts/ios/plist.py" "$sdk" "$dir"
     if [[ $APP_MODE == release ]] && grep -aq APP_AGENT_TOKEN "$dir/$APP_NAME"; then exit 1; fi
 }
+clang_opt=-O0
+if [[ $APP_MODE == release ]]; then clang_opt=-Oz; fi
 build_ios iphonesimulator ios-sim-arm64 arm64-apple-ios17.4-simulator "$bundle"
 codesign --force --sign - "$bundle"
 if [[ $APP_MODE == release ]]; then
