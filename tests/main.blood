@@ -35,6 +35,12 @@ fn test_devices(mut r: Runtime) needs { Storage } {
     assert service_step(mut r) is .Some(.Host(.Result(_, .Failed(.Cancelled))))
     assert service_step(mut r) is .None
     assert r.memory is .Some(m) && m.document == "first"
+    let c = Ticket { session: r.session, id: r.high + 1 }
+    r.out = [.Cancel(c), .Device(c, .OpenLink("https://example.org"))]
+    assert service_step(mut r) is .None
+    assert service_step(mut r) is .Some(.Host(.Result(_, .Failed(.Cancelled))))
+    assert service_step(mut r) is .None
+    assert r.memory is .Some(m) && m.links.len() == 1
     assert decode_reply(20000004, std.bytes.of_str("ok")) is .Response(status, text) && status == 200 && text == "ok"
     assert decode_reply(3, [255u8]) is .Failed(.InvalidText)
     r.memory = .None
