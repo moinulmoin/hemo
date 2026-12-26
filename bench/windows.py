@@ -271,6 +271,8 @@ def probe(app, guard, screen, expected, *, portable=True, stages=None):
         while clock() - start < 15:
             guard.check(hwnd)
             row = screen.grab(box).rgb
+            if sent and stages is not None and row != expected[0]:
+                stages.setdefault("first_change_ms", (clock() - sent) * 1000)
             if sent and row == expected[1]:
                 elapsed = (clock() - start) * 1000
                 if stages is not None:

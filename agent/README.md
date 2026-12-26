@@ -5,6 +5,7 @@ Run from the repo root with disposable app data. Use the system Python with
 
 ```sh
 agent/ui.py ui see --on headless
+agent/ui.py ui run --on linux --build see 'tap text' 'type text field notes' 'tap save' 'expect status Saved' shot --out /tmp/saved.png
 agent/ui.py ui source save text note-1
 agent/ui.py ui type text 'First line'
 agent/ui.py ui shot --on linux --out /tmp/notes.png
@@ -18,6 +19,15 @@ It returns one row per ID in order: file, one-based line and enclosing function.
 Missing or ambiguous declarations yield `UnknownSource` and a nonzero exit;
 other IDs still return results. MCP `source` takes `{"ids":["save","text"]}`.
 These are widget declarations, not event handlers or runtime visibility checks.
+
+`ui run` executes quoted steps in a single dev app and stops on the first
+failure. `--build` builds that target once before launch; omit to use an
+existing dev build. `expect ID NAME` waits for an exact visible accessibility
+name (default 2500 ms, override with `--timeout-ms`); in a trace or MCP, use
+`{"op":"wait","until":{"control":"status","name":"Saved"},"timeout_ms":2500}`.
+Use `shot` once with `--out FILE`. `run` prints compact changes by default;
+`--json` returns full protocol rows. `ui see --compact` lists IDs, roles and
+names only, with `*` indicating focus.
 
 Other UI invocations start a fresh dev app. `ui TRACE` accepts JSON v1 (or `-` for
 stdin); put dependent steps in a single trace. Direct `ui type ID TEXT` taps
