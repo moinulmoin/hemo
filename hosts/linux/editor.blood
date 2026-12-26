@@ -1,117 +1,244 @@
 namespace notes
 
+extern service LinuxEditor {
+    fn show(id: u64, x: f32, y: f32, w: f32, h: f32) = "linux_editor_show";
+    fn present() = "linux_editor_present";
+    fn dark() -> i32 = "linux_editor_dark";
+    fn sync(id: u64, generation: u64, revision: u64, text: [u8], anchor: u64, caret: u64, focus: u64) -> u64 = "linux_editor_sync";
+    fn take(id: u64, mut buf: [u8]) -> u64 = "linux_editor_take";
+}
+
+@derive(Copy)
+struct Row { start: u64, end: u64 }
+@derive(Copy)
+enum Motion { Break, Vertical(bool, bool), All, Edge(bool, bool) }
 struct Editor {
     revision: u64 = 1
-    lines: Vec<ui.TextField> = []
-    current: u64 = 0
-    split: Option<u64> = .None
+    doc: ui.doc.Document
+    selection: ui.FieldSelection
+    rows: Vec<Row> = []
+    columns: u64 = 48
+    pending: Option<(u64, Motion)> = .None
 }
-enum Edit { Line(u64, ui.FieldChange), Split(u64), BreakAt(u64, ui.FieldSelection), Move(u64), Join(u64) }
+enum Edit {
+    Line(u64, u64, u64, ui.FieldChange)
+    Key(u64, Motion)
+    Move(u64, u64, Motion, ui.FieldSelection)
+    Resize(u64, u64, bool)
+    Replace(u64, u64, str, ui.FieldSelection)
+}
 fn editor(text: str, anchor: u64, caret: u64) -> Editor {
-    let e = Editor {}
-    let pos = 0u64
-    for part in std.text.split(text, "\n") {
-        let f = ui.TextField {}
-        f.set(part)
-        if caret >= pos && caret <= pos + part.len {
-            e.current = e.lines.len()
-            f.select(if anchor >= pos { anchor - pos } else { 0u64 }, caret - pos)
-        }
-        e.lines.push(move f)
-        pos += part.len + 1
+    let e = Editor {
+        doc: ui.doc.Document.new(text.clone(), ui.doc.HistoryLimit {})
+        selection: ui.FieldSelection { anchor, caret }
     }
-    if e.lines.len() == 0 { e.lines.push(ui.TextField {}) }
+    reflow(mut e)
     move e
 }
-fn editor_text(e: Editor) -> str {
-    let parts: Vec<str> = []
-    for f in e.lines { parts.push(f.value.clone()) }
-    std.text.join(parts, "\n")
-}
-fn editor_selection(e: Editor) -> ui.FieldSelection {
-    let pos = 0u64
-    for i in 0..e.current { pos += e.lines[i].value.len + 1 }
-    let s = e.lines[e.current].selection
-    ui.FieldSelection { anchor: pos + s.anchor, caret: pos + s.caret }
-}
+fn editor_text(e: Editor) -> str { e.doc.to_str() }
+fn editor_selection(e: Editor) -> ui.FieldSelection { e.selection }
 fn editor_revision(e: Editor) -> u64 { e.revision }
 fn set_editor_revision(mut e: Editor, rev: u64) { e.revision = rev }
-fn line_id(i: u64) -> ui.Id { editor_id().child("line${i}") }
-fn join_lines(mut e: Editor, i: u64, mut cmds: ui.Cmds<Msg>) -> bool {
-    if i == 0 || i >= e.lines.len() { return false }
-    let j = i - 1
-    let at = e.lines[j].value.len
-    let joined = "${e.lines[j].value}${e.lines[i].value}"
-    if !(try e.lines.remove(i)).is_ok() { return false }
-    e.lines[j].set(joined)
-    e.lines[j].select(at, at)
-    e.current = j
-    cmds.focus(line_id(j))
-    true
+fn row_id(index: u64, i: u64) -> ui.Id { field_id(index).child("line${i}") }
+fn line_id(i: u64) -> ui.Id { row_id(0, i) }
+fn local_offset(r: Row, pos: u64) -> u64 {
+    if pos <= r.start { 0u64 } else if pos >= r.end { r.end - r.start } else { pos - r.start }
+}
+fn reflow(mut e: Editor) {
+    e.rows.clear()
+    let text = e.doc.text()
+    let start = 0u64
+    let col = 0u64
+    let at = 0u64
+    while at < text.len {
+        let b = text.byte(at)
+        let next = std.text.next_grapheme(text, at)
+        let width = if b >= 224u8 { 2u64 } else { 1u64 }
+        if b == 10u8 || col + width > e.columns {
+            e.rows.push(Row { start, end: at })
+            start = if b == 10u8 { next } else { at }
+            col = 0
+        }
+        if b != 10u8 { col += width }
+        at = next
+    }
+    e.rows.push(Row { start, end: text.len })
+}
+fn active_row(e: Editor) -> u64 {
+    let i = e.rows.len() - 1
+    while i > 0 && e.rows[i].start > e.selection.caret { i -= 1 }
+    i
 }
 fn show_editor(e: Editor, mut v: ui.View<Msg>, key: str, label: str) {
-    v.scroll(key, ui.Box { h: .Fill, gap: 3.0 }) { mut v =>
-        for i in 0..e.lines.len() {
-            let spec = ui.FieldSpec { font: .Some(ui.Font.sized(16.0, 32u8)) }
-            v.text_field("line${i}", label, e.lines[i], spec, |move change| .Host(.Edit(.Line(i, move change))))
-            v.on_key(.Enter, ui.Mods {}, .Host(.Edit(.Split(i))))
-            if i > 0 {
-                v.on_key(.Up, ui.Mods {}, .Host(.Edit(.Move(i - 1))))
-                v.on_key(.Backspace, ui.Mods { shift: true }, .Host(.Edit(.Join(i))))
+    let index = field_index(key)
+    let rev = e.revision
+    v.scroll(key, ui.Box { h: .Fill }) { mut v =>
+        for i in 0..e.rows.len() {
+            let row = e.rows[i]
+            let f = ui.TextField {
+                value: e.doc.text()[row.start..row.end].clone()
+                rev: e.doc.rev() + 1
+                selection: ui.FieldSelection {
+                    anchor: local_offset(row, e.selection.anchor)
+                    caret: local_offset(row, e.selection.caret)
+                }
             }
-            if i + 1 < e.lines.len() { v.on_key(.Down, ui.Mods {}, .Host(.Edit(.Move(i + 1)))) }
+            let spec = ui.FieldSpec { style: kit_editor_style(mut v), font: .Some(ui.Font.sized(16.0, 32u8)) }
+            v.text_field("line${i}", label, f, spec, |move change| editor_message(index, .Line(index, rev, i, move change)))
+            v.on_key(.Enter, ui.Mods {}, editor_message(index, .Key(i, .Break)))
+            v.on_key(.Char { ch: 97 }, ui.Mods { cmd: true }, editor_message(index, .Key(i, .All)))
+            for k in 0..2 {
+                let shift = k == 1
+                let mods = ui.Mods { shift }
+                v.on_key(.Up, mods, editor_message(index, .Key(i, .Vertical(false, shift))))
+                v.on_key(.Down, mods, editor_message(index, .Key(i, .Vertical(true, shift))))
+                v.on_key(.Home, ui.Mods { cmd: true, shift }, editor_message(index, .Key(i, .Edge(false, shift))))
+                v.on_key(.End, ui.Mods { cmd: true, shift }, editor_message(index, .Key(i, .Edge(true, shift))))
+            }
         }
     }
+}
+fn commit_document(mut e: Editor, index: u64, op: ui.doc.Edit, mut cmds: ui.Cmds<Msg>) -> bool {
+    let rev = e.doc.rev()
+    let .Some(d) = e.doc.apply(rev, op) else { return false }
+    let pos = ui.doc.boundary(e.doc.text(), d.at + d.inserted_len, .After)
+    e.selection = ui.FieldSelection { anchor: pos, caret: pos }
+    reflow(mut e)
+    cmds.focus(row_id(index, active_row(e)))
+    true
+}
+fn splice(mut e: Editor, index: u64, sel: ui.FieldSelection, text: str, mut cmds: ui.Cmds<Msg>) -> bool {
+    let clean = std.text.replace(std.text.replace(text, "\r\n", "\n"), "\r", "\n")
+    let range = ui.doc.Selection { anchor: sel.anchor, caret: sel.caret }
+    commit_document(mut e, index, .Replace { selection: range, text: move clean }, mut cmds)
+}
+fn absolute_selection(e: Editor, i: u64, sel: ui.FieldSelection) -> ui.FieldSelection {
+    let r = e.rows[i]
+    if active_row(e) == i && local_offset(r, e.selection.anchor) == sel.anchor &&
+        local_offset(r, e.selection.caret) == sel.caret { return e.selection }
+    ui.FieldSelection { anchor: r.start + sel.anchor, caret: r.start + sel.caret }
 }
 fn apply_edit(mut e: Editor, change: Edit, mut cmds: ui.Cmds<Msg>) -> bool {
     match change {
-        .Line(i, c) => {
-            if i >= e.lines.len() { return false }
-            e.current = i
-            if c.basis is .Some(rev) && rev != e.lines[i].rev { return false }
-            if c.selection.empty() {
-                if c.operation is .Backspace && c.selection.caret == 0 { return join_lines(mut e, i, mut cmds) }
-                if c.operation is .ForwardDelete && c.selection.caret == e.lines[i].value.len {
-                    return join_lines(mut e, i + 1, mut cmds)
+        .Line(index, rev, i, c) => {
+            if rev != e.revision || i >= e.rows.len() { return false }
+            if c.basis is .Some(b) && b != e.doc.rev() + 1 { return false }
+            let sel = absolute_selection(e, i, c.selection)
+            if sel.end() > e.doc.len() { return false }
+            match c.operation {
+                .Select => { e.selection = sel; false }
+                .Undo => commit_document(mut e, index, .Undo, mut cmds)
+                .Redo => commit_document(mut e, index, .Redo, mut cmds)
+                .Backspace | .ForwardDelete => {
+                    if sel.empty() {
+                        sel.anchor = ui.edit_step(e.doc.text(), 0, e.doc.len(), sel.caret, c.operation is .ForwardDelete, .Grapheme)
+                    }
+                    splice(mut e, index, sel, "", mut cmds)
+                }
+                _ => splice(mut e, index, sel, c.text, mut cmds)
+            }
+        }
+        .Key(i, key) => { e.pending = .Some((i, key)); false }
+        .Move(index, i, key, s) => {
+            if i >= e.rows.len() { return false }
+            let sel = absolute_selection(e, i, s)
+            match key {
+                .Break => return splice(mut e, index, sel, "\n", mut cmds)
+                .All => { sel.anchor = 0; sel.caret = e.doc.len() }
+                .Vertical(down, shift) => {
+                    let j = if down && i + 1 < e.rows.len() { i + 1 } else if !down && i > 0 { i - 1 } else { i }
+                    let r = e.rows[j]
+                    let at = r.start + s.caret
+                    sel.caret = if at >= r.end { r.end } else { ui.doc.boundary(e.doc.text(), at, .Before) }
+                    if !shift { sel.anchor = sel.caret }
+                }
+                .Edge(end, shift) => {
+                    sel.caret = if end { e.doc.len() } else { 0u64 }
+                    if !shift { sel.anchor = sel.caret }
                 }
             }
-            e.lines[i].apply_change(c) is .Changed
-        }
-        .Split(i) => { e.split = .Some(i); false }
-        .BreakAt(i, sel) => {
-            if i >= e.lines.len() || sel.end() > e.lines[i].value.len { return false }
-            let a = e.lines[i].value[0..sel.start()].clone()
-            let b = e.lines[i].value[sel.end()..].clone()
-            let f = ui.TextField {}
-            f.set(b)
-            f.select(0, 0)
-            if !(try e.lines.insert(i + 1, move f)).is_ok() { return false }
-            e.lines[i].set(a)
-            e.current = i + 1
-            cmds.focus(line_id(e.current))
-            true
-        }
-        .Move(i) => {
-            if i < e.lines.len() { e.current = i; cmds.focus(line_id(i)) }
+            e.selection = sel
+            cmds.focus(row_id(index, active_row(e)))
             false
         }
-        .Join(i) => join_lines(mut e, i, mut cmds)
+        .Resize(index, cols, focused) => {
+            e.columns = cols
+            reflow(mut e)
+            if focused { cmds.focus(row_id(index, active_row(e))) }
+            false
+        }
+        .Replace(index, rev, text, sel) => {
+            if rev != e.revision || sel.end() > text.len { return false }
+            let all = ui.FieldSelection { anchor: 0, caret: e.doc.len() }
+            let changed = splice(mut e, index, all, text, mut cmds)
+            e.selection = sel
+            cmds.focus(row_id(index, active_row(e)))
+            changed
+        }
     }
 }
-fn sync_editor(mut rt: ui.app.Runner<ui.app.Main, Msg>, mut r: Runtime) needs { ui.WindowHost } {
-    let .Some(i) = r.state.entry.split else { return }
-    r.state.entry.split = .None
-    if i >= r.state.entry.lines.len() { return }
-    let .Some(ix) = rt.find_slot(ui.app.MAIN) else { return }
-    let .Some(slot) = rt.take_slot(ix) else { return }
-    let id = line_id(i)
-    let sel = r.state.entry.lines[i].selection
-    if slot.session.scene.eph.caret is .Some(c) && c.field == id {
-        sel = ui.FieldSelection { anchor: c.at.to_u64(), caret: c.at.to_u64() }
+fn sync_editor(mut rt: ui.app.Runner<ui.app.Main, Msg>, mut r: Runtime) needs { ui.WindowHost, LinuxEditor } {
+    if r.env.platform is .Linux {
+        let dark = LinuxEditor.dark() != 0
+        if r.env.dark != dark { r.env.dark = dark; rt.invalidate_all() }
+        if rt.find_slot(ui.app.MAIN) is .Some(ix) && rt.take_slot(ix) is .Some(slot) {
+            let nodes: Vec<ui.engine.A11yNode> = []
+            ui.ios.visible(slot.session.scene, mut nodes)
+            for n in nodes {
+                let id = n.id
+                if n.role == 8u8 {
+                    for index in 0..editor_count() {
+                        if n.parent == field_id(index).bits { id = row_id(index, 0).bits }
+                    }
+                }
+                LinuxEditor.show(id, n.x, n.y, n.w, n.h)
+            }
+            LinuxEditor.present()
+            rt.restore_slot(ix, move slot)
+        }
     }
-    if slot.session.scene.eph.selection is .Some(b) && b.field == id {
-        sel = ui.FieldSelection { anchor: b.anchor.to_u64(), caret: b.head.to_u64() }
+    for index in 0..editor_count() {
+        let e = field_editor(r.state, index)
+        let .Some(ix) = rt.find_slot(ui.app.MAIN) else { return }
+        let .Some(slot) = rt.take_slot(ix) else { return }
+        let bounds = slot.session.scene.rect_of(field_id(index))
+        let focused = slot.session.scene.focused()
+        let pending = e.pending
+        let action: Option<Edit> = .None
+        if pending is .Some((i, key)) && i < e.rows.len() {
+            let id = row_id(index, i)
+            let row = e.rows[i]
+            let sel = ui.FieldSelection { anchor: local_offset(row, e.selection.anchor), caret: local_offset(row, e.selection.caret) }
+            if slot.session.scene.eph.caret is .Some(c) && c.field == id {
+                sel = ui.FieldSelection { anchor: c.at.to_u64(), caret: c.at.to_u64() }
+            }
+            if slot.session.scene.eph.selection is .Some(b) && b.field == id {
+                sel = ui.FieldSelection { anchor: b.anchor.to_u64(), caret: b.head.to_u64() }
+            }
+            action = .Some(.Move(index, i, key, sel))
+            e.pending = .None
+            set_field_editor(mut r.state, index, e)
+        } else if bounds is .Some(rect) && rect.w > 48.0 {
+            let cols = ((rect.w - 28.0) / 11.0).to_u64()
+            if cols != e.columns { action = .Some(.Resize(index, cols, focused == row_id(index, active_row(e)))) }
+        }
+        if bounds is .Some(_) && r.env.platform is .Linux && action is .None {
+                let id = row_id(index, 0).bits
+                let n = LinuxEditor.sync(id, e.revision, e.doc.rev(), e.doc.text(), e.selection.anchor, e.selection.caret,
+                    if focused == row_id(index, active_row(e)) { 1u64 } else { 0u64 })
+                if n > 0 && n <= 65537 {
+                    let buf: Vec<u8> = []
+                    buf.resize_u8(n, 0u8)
+                    let pos = LinuxEditor.take(id, mut buf)
+                    let text = std.text.from_utf8_lossy(buf[0..n - 1])
+                    action = .Some(.Replace(index, e.revision, move text, ui.FieldSelection {
+                        anchor: pos / 4294967296u64, caret: pos % 4294967296u64
+                    }))
+                }
+        }
+        rt.restore_slot(ix, move slot)
+        if action is .Some(a) {
+            let _ = rt.send(mut r, ui.app.MAIN, editor_message(index, a.clone()), update)
+        }
     }
-    rt.restore_slot(ix, move slot)
-    let _ = rt.send(mut r, ui.app.MAIN, .Host(.Edit(.BreakAt(i, sel))), update)
 }

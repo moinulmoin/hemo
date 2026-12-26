@@ -1,8 +1,8 @@
 namespace notes
 
 pub fn main() -> u8 {
-    provide { ui.WindowHost, Storage } {
-        let r = start(launch_data(), Env { platform: .Linux }, [])
+    provide { ui.WindowHost, Storage, LinuxEditor } {
+        let r = start(launch_data(), Env { platform: .Linux, dark: LinuxEditor.dark() != 0 }, [])
         let rt = ui.app.Runner.open<ui.app.Main, Msg>()
         defer rt.close()
         rt.font(32u8, "Noto Sans CJK KR")
