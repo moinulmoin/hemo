@@ -112,3 +112,19 @@ logic versus Flutter's 5,490 and the web fixtures' 4,080. Its default title
 prefix edit touched four locations. This measures whole-template context and
 exact line replacement, not agent productivity. The web fixtures share source;
 one-token and one-second differences are not meaningful.
+
+### Repeat after CLI lookup and documentation integration
+
+[90 fresh attempts](raw/agent-repeat.jsonl), revision `0c474c7`, same
+task order, model, budget and scoring. All six again passed 15/15.
+
+| Measurement | Hemo | Tauri | Electron | Flutter | Expo | Vein | Best observed |
+|---|---:|---:|---:|---:|---:|---:|---|
+| Median total tokens | 23256 | 15914 | 15913 | 16134 | 16186 | 16105 | Electron |
+| Median seconds | 6 | 6 | 6 | 6 | 6 | 7 | Five-way tie |
+
+The new `ui source` lookup and guides are outside this no-tools protocol.
+Hemo's 15 request hashes were unchanged, including the four title branches;
+there was no reduction in median context cost. Only Flutter's requests
+changed, due to portable-path handling. This repeat cannot measure a workflow
+that uses lookup to avoid reading whole files.
