@@ -1,6 +1,7 @@
 namespace notes
 
 extern service Wire {
+    fn attached() -> i32 = "agent_attached";
     fn draft(mut data: [u8]) -> u64 = "agent_draft";
     fn read(mut data: [u8], block: i32) -> u64 = "agent_read";
     fn write(data: [u8]) = "agent_write";
@@ -41,6 +42,7 @@ fn simulate(mut w: ui.Scene<Msg>, mut r: Runtime, a: Action) {
     else if a.op == "back" { w.input(mut r, .Key { key: .Escape }) }
 }
 fn serve(mut rt: ui.app.Runner<ui.app.Main, Msg>, headless: bool) needs { ui.WindowHost, Storage, Wire, LinuxEditor } {
+    let attached = headless || Wire.attached() != 0
     let buf: Vec<u8> = []
     buf.resize_u8(65536, 0u8)
     let size = Wire.draft(mut buf)
@@ -50,6 +52,7 @@ fn serve(mut rt: ui.app.Runner<ui.app.Main, Msg>, headless: bool) needs { ui.Win
     while rt.next(mut r, shell, desktop_draw, update) {
         sync_editor(mut rt, mut r)
         drain(mut rt, mut r)
+        if !attached { continue }
         let n = Wire.read(mut buf, if headless && pending_count(r) == 0 { 1 } else { 0 })
         if n == 0 { continue }
         if n > buf.len() { break }

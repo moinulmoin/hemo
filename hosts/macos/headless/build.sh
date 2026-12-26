@@ -19,6 +19,6 @@ cd "$APP_DEST"
 export MACOSX_DEPLOYMENT_TARGET=15.0
 bash "$root/tools/lock"
 flags=()
-if [[ $APP_MODE == dev ]]; then flags=(--dev); fi
+if [[ $APP_MODE != release ]]; then flags=(--dev); fi
 blood build "$APP_NAMESPACE.main" ${flags[@]+"${flags[@]}"} -o "$APP_NAME"
 if [[ $APP_MODE == release ]] && grep -aq APP_AGENT_TOKEN "$APP_NAME"; then exit 1; fi

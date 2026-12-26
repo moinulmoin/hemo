@@ -124,7 +124,7 @@ def assemble(src, dest, target, mode):
                 file.replace(out)
         manifest.write_text("\n".join(names))
     sources = {str(app / p.name): str(p) for p in app_sources(src)}
-    if target == "headless" and mode == "release" and (src / "test.blood").exists():
+    if target == "headless" and mode != "dev" and (src / "test.blood").exists():
         sources[str(app / "main.blood")] = str(src / "test.blood")
     (dest / "sources.json").write_text(json.dumps(sources))
     return env
@@ -200,7 +200,7 @@ def generate(src, app, target, mode, d, runtime):
                 copy("hosts/macos/headless")
     template = re.search(r"^namespace (\w+)", (runtime / "runtime.blood").read_text(), re.M)[1]
     for file in app.glob("*.blood"):
-        if file.name == "main.blood" and target == "headless" and mode == "release" and (src / "test.blood").exists():
+        if file.name == "main.blood" and target == "headless" and mode != "dev" and (src / "test.blood").exists():
             continue
         code = re.sub(r"^namespace \w+", "namespace " + ns, file.read_text(), flags=re.M)
         code = re.sub(rf'\b{template}\.(draw|on|main)\b', ns + r'.\1', code)

@@ -71,7 +71,7 @@ def build(mode):
 
 
 def check():
-    binary = build("release")
+    binary = build("check")
     if VERB == "check":
         sources = app_sources(SRC)
         run(["blood", "lint", *(p.name for p in sources)], binary.parent)

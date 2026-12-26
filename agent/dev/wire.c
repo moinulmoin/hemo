@@ -5,6 +5,10 @@
 #include <string.h>
 #include <unistd.h>
 
+int32_t agent_attached(void) {
+    return getenv("APP_AGENT_TOKEN") != NULL;
+}
+
 uint64_t agent_draft(uint8_t *out, uint64_t cap) {
     const char *path = getenv("APP_DRAFT_FILE");
     if (!path || path[0] != '/') return 0;
@@ -22,7 +26,11 @@ uint64_t agent_read(uint8_t *out, uint64_t cap, int32_t block) {
         setvbuf(stdin, NULL, _IONBF, 0);
         const char *token = getenv("APP_AGENT_TOKEN");
         char buf[128];
-        if (!token || strlen(token) != 64 || !fgets(buf, sizeof buf, stdin)
+        if (!token) {
+            fputs("Headless dev builds require an agent. Run ui see --on headless through the CLI.\n", stderr);
+            return cap + 1;
+        }
+        if (strlen(token) != 64 || !fgets(buf, sizeof buf, stdin)
                 || strlen(buf) != 65 || memcmp(buf, token, 64)) return cap + 1;
         authenticated = 1;
     }
