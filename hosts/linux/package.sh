@@ -29,7 +29,7 @@ if [[ ! -f "$runtime" ]]; then
 fi
 echo "617aa77314d57c8b8e4fae9c3f0b35af7b30d5529cb69e98f64f92510ed98a46  $runtime" | sha256sum -c -
 out=$dest/$exe.AppImage
-mksquashfs "$dir" "$tmp/fs" -comp zstd -Xcompression-level 19 -noappend -all-root -no-progress -quiet
+mksquashfs "$dir" "$tmp/fs" -b 1M -comp zstd -Xcompression-level 22 -noappend -all-root -no-progress -quiet
 cat "$runtime" "$tmp/fs" > "$out"
 chmod +x "$out"
 echo "$out"

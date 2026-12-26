@@ -2,7 +2,7 @@
 
 Use the Ubuntu 24.04 dependencies in the root README. For release packaging,
 use `bash hosts/linux/install-wgpu.sh` **instead of** the upstream zip. This
-builds the pinned, locked Rust library with only Vulkan and WGSL enabled.
+builds the pinned, locked Rust library with Vulkan, WGSL and warning/error logging.
 It needs rustup, Git and libclang. Set `WGPU_PREFIX` to an absolute,
 user-writable prefix before installing and building to avoid the default
 system-wide install into `/usr/local`. `finish.sh` copies the installed
@@ -56,4 +56,8 @@ AT-SPI and Wayland bindings, not the X11-specific or editor fixes. Remove
 the remaining host changes once first-present mapping, CJK fallback, field
 drag routing and unmodified paste payloads are supported upstream. The
 `blood-cc` shim can go when the compiler no longer forces packed relative
-relocations (which require glibc 2.36). No GPU pipeline fork.
+relocations (which require glibc 2.36). Its `clang-hemo` alias enables
+release LTO. The separate `linux-renderer.patch` requests only Vulkan,
+creates optional pipelines on first use, starts growable buffers smaller and
+uploads only dirty rows from the zero-initialized glyph atlas. Retire it when
+the pinned renderer includes equivalent behavior.
