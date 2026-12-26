@@ -7,7 +7,9 @@ for a; do
         -lmsvcrt) a=-llibcmt ;;
         -lucrt) a=-llibucrt ;;
         -lvcruntime) a=-llibvcruntime ;;
-        -Wl,*/NODEFAULTLIB:libcmt*) a=-Wl,/Brepro,/NODEFAULTLIB:msvcrt,/subsystem:windows,/entry:mainCRTStartup ;;
+        -Wl,*/NODEFAULTLIB:libcmt*)
+            args+=("$(dirname "$0")/app.res")
+            a=-Wl,/Brepro,/NODEFAULTLIB:msvcrt,/subsystem:windows,/entry:mainCRTStartup ;;
     esac
     args+=("$a")
 done

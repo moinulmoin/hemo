@@ -14,7 +14,8 @@ fn editor_revision(e: Editor) -> u64 { e.revision }
 fn set_editor_revision(mut e: Editor, rev: u64) { e.revision = rev }
 fn editor_selection(e: Editor) -> ui.FieldSelection { e.selection }
 fn show_editor(e: Editor, mut v: ui.View<Msg>, key: str, label: str) {
-    v.platform_field(key, label, e.value, e.selection, e.revision, true, ui.FieldSpec { h: .Fill })
+    let style = kit_editor_style(mut v)
+    v.platform_field(key, label, e.value, e.selection, e.revision, true, ui.FieldSpec { style, h: .Fill })
 }
 fn apply_edit(mut e: Editor, change: Edit, mut _cmds: ui.Cmds<Msg>) -> bool {
     let .Buffer(basis, t, sel) = change else { return false }
@@ -28,7 +29,7 @@ extern service Native {
     fn begin(count: u64) -> bool = "win_begin"
     fn mount(index: u64, id: u64, generation: u64, text: [u8], anchor: u64, caret: u64, box: [f32]) -> bool = "win_mount"
     fn read(index: u64, generation: u64, mut out: [u8], mut sel: [u64]) -> u64 = "win_read"
-    fn finish() = "win_end"
+    fn finish(focus: u64) = "win_end"
     fn close() = "win_close"
     fn dark() -> bool = "win_dark"
     fn focused(index: u64) -> bool = "win_focus"
@@ -43,12 +44,15 @@ fn project(w: ui.Scene<Msg>, s: State) -> bool needs { Native } {
             let c = ui.engine.clip_to(w.slab.shown.clip[j], r)
             if c.w <= 0.0 || c.h <= 0.0 { continue }
             let e = field_editor(s, i)
-            let rect: [f32; 8] = [r.x, r.y, r.w, r.h, c.x, c.y, c.w, c.h]
+            let style = w.slab.v.decl.style_of(j)
+            let bg = style.bg ?? ui.Color.clear()
+            let fg = style.color ?? ui.Color.clear()
+            let rect: [f32; 16] = [r.x, r.y, r.w, r.h, c.x, c.y, c.w, c.h,
+                bg.r, bg.g, bg.b, bg.a, fg.r, fg.g, fg.b, fg.a]
             if !Native.mount(i, id.bits, e.revision, std.bytes.of_str(e.value), e.selection.anchor, e.selection.caret, rect) { return false }
             break
         }
     }
-    Native.finish()
     true
 }
 pub fn main() -> u8 {
@@ -70,9 +74,9 @@ pub fn main() -> u8 {
             let .Some(ix) = rt.find_slot(ui.app.MAIN) else { continue }
             let .Some(slot) = rt.take_slot(ix) else { continue }
             let ok = project(slot.session.scene, r.state)
+            let focus = slot.session.scene.focused().bits
             rt.restore_slot(ix, move slot)
             if !ok { return 4u8 }
-            set_app_focus(mut r.state, Native.focused(0))
             for i in 0..editor_count() {
                 let sel: [u64; 2] = [0, 0]
                 let rev = editor_revision(field_editor(r.state, i))
@@ -83,7 +87,10 @@ pub fn main() -> u8 {
                 let change = Edit.Buffer(rev, move text, ui.FieldSelection { anchor: sel[0], caret: sel[1] })
                 let _ = rt.send(mut r, ui.app.MAIN, editor_message(i, change), update)
             }
+            Native.finish(focus)
+            set_app_focus(mut r.state, Native.focused(0))
             drain(mut rt, mut r)
+            win_frame(mut rt, r)
         }
     }
     0u8

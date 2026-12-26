@@ -1,3 +1,4 @@
+param([switch]$Install)
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 $env:APP_FILES_DIR=$PSScriptRoot
@@ -53,8 +54,24 @@ function ReadNote {
     [IO.File]::ReadAllText("$PSScriptRoot\note.txt").Replace("`n","`r`n")
 }
 if (Test-Path note.txt) { throw 'Run in a fresh directory' }
+$exe="$PSScriptRoot\Notes.exe"
+$folder="$env:LOCALAPPDATA\Programs\app.notes"
+$key="HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\app.notes"
+$menu=Join-Path ([Environment]::GetFolderPath('Programs')) 'app.notes'
+if ($Install -and ((Test-Path $folder) -or (Test-Path $key) -or (Test-Path $menu))) {
+    throw 'Existing installation: refusing to overwrite'
+}
+try {
+if ($Install) {
+    $setup=Start-Process "$PSScriptRoot\Notes-Setup.exe" -ArgumentList '/S' -Wait -PassThru
+    $exe="$folder\Notes.exe"
+    if ($setup.ExitCode -or !(Test-Path $exe) -or !(Test-Path $key) -or !(Test-Path "$menu\Notes.lnk")) {
+        throw 'Installation failed'
+    }
+    'Per-user installation verified'
+}
 foreach ($pass in 1,2) {
-    $proc=Start-Process "$PSScriptRoot\Notes.exe" -WorkingDirectory $PSScriptRoot -PassThru
+    $proc=Start-Process $exe -WorkingDirectory $PSScriptRoot -PassThru
     try {
         Await { $proc.Refresh(); $proc.MainWindowHandle -ne 0 }
         $hw=$proc.MainWindowHandle
@@ -64,6 +81,7 @@ foreach ($pass in 1,2) {
         $ed=[Native]::Child($hw)
         $child=[Windows.Automation.AutomationElement]::FromHandle($ed)
         "Edit visible: $(!$child.Current.IsOffscreen), bounds $($child.Current.BoundingRectangle)"
+        "DPI: $([Native]::GetDpiForWindow($hw))"
         if ($child.Current.IsOffscreen) { throw 'editor hidden' }
         [void][Native]::SendMessage($ed,513,1,0x00080008)
         [void][Native]::SendMessage($ed,514,0,0x00080008)
@@ -107,6 +125,16 @@ foreach ($pass in 1,2) {
             Await { $null -ne (Named 'Saved') }
             "Invoke saved: $updated"
             Shot 'invoked'
+            $theme=Named 'Dark'
+            if (!$theme) { $theme=Named 'Light' }
+            $oldName=$theme.Current.Name
+            $theme.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+            Await { $null -eq (Named $oldName) }
+            Shot 'theme'
+            [void][Native]::SendMessage($ed,177,0,7)
+            TypeText 'Select'
+            $updated='Select'+$updated.Substring(7)
+            if ([Native]::Read($ed) -cne $updated) { throw 'replacement failed' }
             $old=$child.Current.BoundingRectangle.Width
             $r=$root.Current.BoundingRectangle
             [void][Native]::MoveWindow($hw,$r.X,$r.Y,540,400,$true)
@@ -117,5 +145,14 @@ foreach ($pass in 1,2) {
     } finally {
         if (!$proc.HasExited) { [void]$proc.CloseMainWindow(); if (!$proc.WaitForExit(1500)) { $proc.Kill() } }
         $proc.Dispose()
+    }
+}
+} finally {
+    if ($Install -and (Test-Path "$folder\Uninstall.exe")) {
+        $uninstall=Start-Process "$folder\Uninstall.exe" -ArgumentList '/S' -Wait -PassThru
+        if ($uninstall.ExitCode -or (Test-Path $folder) -or (Test-Path $key) -or (Test-Path $menu)) {
+            throw 'Incomplete uninstall'
+        }
+        'Uninstalled: no program folder, Start menu folder or registry entry'
     }
 }
