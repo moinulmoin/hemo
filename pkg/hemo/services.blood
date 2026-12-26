@@ -1,0 +1,135 @@
+namespace notes
+
+enum DeviceAction {
+    ReadFile(str)
+    WriteFile(str, str)
+    DeleteFile(str)
+    ListFiles
+    GetSetting(str)
+    SetSetting(str, str)
+    DeleteSetting(str)
+    Get(str)
+    Post(str, str)
+    ReadClipboard
+    WriteClipboard(str)
+    OpenLink(str)
+}
+struct DeviceCall { op: i32, key: str = "", data: str = "" }
+fn device_call(action: DeviceAction) -> DeviceCall {
+    match action {
+        .ReadFile(k) => DeviceCall { op: 2, key: k.clone() }
+        .WriteFile(k, v) => DeviceCall { op: 3, key: k.clone(), data: v.clone() }
+        .DeleteFile(k) => DeviceCall { op: 4, key: k.clone() }
+        .ListFiles => DeviceCall { op: 5 }
+        .GetSetting(k) => DeviceCall { op: 6, key: k.clone() }
+        .SetSetting(k, v) => DeviceCall { op: 7, key: k.clone(), data: v.clone() }
+        .DeleteSetting(k) => DeviceCall { op: 8, key: k.clone() }
+        .Get(url) => DeviceCall { op: 9, key: url.clone() }
+        .Post(url, v) => DeviceCall { op: 10, key: url.clone(), data: v.clone() }
+        .ReadClipboard => DeviceCall { op: 11 }
+        .WriteClipboard(v) => DeviceCall { op: 12, data: v.clone() }
+        .OpenLink(url) => DeviceCall { op: 13, key: url.clone() }
+    }
+}
+fn valid_key(key: str) -> bool {
+    if key.len == 0 || key.len > 96 || key.ends_with(".") { return false }
+    for b in std.bytes.of_str(key) {
+        if !(b >= 97 && b <= 122 || b >= 48 && b <= 57 || b == 95 || b == 46 || b == 45) { return false }
+    }
+    true
+}
+fn validate_call(c: DeviceCall) -> Option<Failure> {
+    if c.data.len > 65536 { return .Some(.TooLarge) }
+    if c.op >= 2 && c.op <= 8 && c.op != 5 && !valid_key(c.key) { return .Some(.InvalidKey) }
+    if c.op == 9 || c.op == 10 || c.op == 13 {
+        if c.key.len > 2048 || c.key.len <= 8 || !c.key.starts_with("https://") { return .Some(.InvalidUrl) }
+        let authority = true
+        let bytes = std.bytes.of_str(c.key)
+        for i in 8..bytes.len() {
+            let b = bytes[i]
+            if b <= 32 || b >= 127 || b == 92 { return .Some(.InvalidUrl) }
+            if b == 47 || b == 63 || b == 35 {
+                if i == 8 { return .Some(.InvalidUrl) }
+                authority = false
+            }
+            if authority && b == 64 { return .Some(.InvalidUrl) }
+        }
+    }
+    if c.op == 12 {
+        for b in std.bytes.of_str(c.data) { if b == 0 { return .Some(.InvalidText) } }
+    }
+    .None
+}
+fn decode_reply(code: i32, buf: [u8]) -> Outcome {
+    if code == 1 { return .Saved }
+    if code < 2 {
+        if code == -2 { return .Failed(.Unsupported) }
+        if code == -3 { return .Failed(.NotFound) }
+        if code == -4 { return .Failed(.TooLarge) }
+        if code == -5 { return .Failed(.Network) }
+        if code == -6 { return .Failed(.Denied) }
+        if code == -7 { return .Failed(.InvalidUrl) }
+        return .Failed(.Io)
+    }
+    let n = (code % 100000 - 2).to_u64()
+    if n > buf.len { return .Failed(.TooLarge) }
+    let text = try { std.text.from_utf8_slice(buf[0..n])? } catch {
+        std.Malformed => return .Failed(.InvalidText)
+    }
+    if code >= 10000000 { return .Response(code / 100000, text.clone()) }
+    if code >= 100000 {
+        let names: Vec<str> = []
+        for name in text.split("\n") { if valid_key(name) { names.push(name.clone()) } }
+        names.sort()
+        return .Files(move names)
+    }
+    .Text(text.clone())
+}
+
+struct MemoryItem { key: str, value: str }
+struct Memory {
+    document: str = ""
+    files: Vec<MemoryItem> = []
+    settings: Vec<MemoryItem> = []
+    clipboard: Option<str> = .None
+    links: Vec<str> = []
+    requests: Vec<DeviceCall> = []
+    responses: Vec<Outcome> = []
+}
+fn memory_item(mut items: Vec<MemoryItem>, c: DeviceCall) -> Outcome {
+    for i in 0..items.len() {
+        if items[i].key == c.key {
+            if c.op == 2 || c.op == 6 { return .Text(items[i].value.clone()) }
+            let _ = try { items.remove(i)? } catch { std.NotFound {} => return .Failed(.NotFound) }
+            if c.op == 4 || c.op == 8 { return .Saved }
+            break
+        }
+    }
+    if c.op != 3 && c.op != 7 { return .Failed(.NotFound) }
+    items.push(MemoryItem { key: c.key.clone(), value: c.data.clone() })
+    .Saved
+}
+fn memory_call(mut m: Memory, c: DeviceCall) -> Outcome {
+    if c.op == 1 { m.document = c.data.clone(); return .Saved }
+    if c.op <= 4 { return memory_item(mut m.files, c) }
+    if c.op == 5 {
+        let names: Vec<str> = []
+        let size = 0u64
+        for f in m.files { size += f.key.len + 1; names.push(f.key.clone()) }
+        if size > 65536 { return .Failed(.TooLarge) }
+        names.sort()
+        return .Files(move names)
+    }
+    if c.op <= 8 { return memory_item(mut m.settings, c) }
+    if c.op <= 10 {
+        m.requests.push(c.clone())
+        return try { m.responses.remove(0u64)? } catch { std.NotFound {} => .Failed(.Network) }
+    }
+    if c.op == 11 {
+        if m.clipboard is .Some(value) { return .Text(value.clone()) }
+        return .Failed(.NotFound)
+    }
+    if c.op == 12 { m.clipboard = .Some(c.data.clone()); return .Saved }
+    if c.op == 13 { m.links.push(c.key.clone()); return .Saved }
+    .Failed(.Unsupported)
+}
