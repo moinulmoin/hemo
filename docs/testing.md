@@ -1,5 +1,12 @@
 # Testing: check, record and replay
 
+For a live check, build and verify in one session. From a blank counter
+project on Linux, pass the CLI these arguments:
+`ui run --on linux --build 'tap increment' 'expect value Count: 1' shot --out proof.png`.
+Replace the IDs and expected accessible name for your app. Tap before
+typing. Use `ui run see` for a compact listing or `--json` for full output.
+Skip `--build` only when the dev binary is current.
+
 To locate a control before building, use `ui source ID` or pass several
 IDs separated by spaces. This offline lookup needs no running session.
 Each ID gets a version 1 JSON line with `id`, `file`, `line` and `function`
