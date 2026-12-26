@@ -1,0 +1,218 @@
+--- a/pkg/ui/package.blood
++++ b/pkg/ui/package.blood
+@@ -33,8 +33,9 @@
+         linux: Link {
+             c_sources: ["linux/wayland_stubs.c", "linux/shell_linux.c", "linux/wgpu_linux.c", "linux/text_linux.c", "linux/a11y_linux.c", "linux/protocols_linux.c"]
+             include_dirs: ["linux", "linux/third_party", "mac"]
+-            c_flags: ["-std=c23", "-I/usr/include/freetype2", "-I/usr/include/harfbuzz", "-I/usr/local/include"]
++            c_flags: ["-std=c23", "-I/usr/include/freetype2", "-I/usr/include/harfbuzz", "-I/usr/local/include", "-I/usr/include/ibus-1.0", "-I/usr/include/glib-2.0", "-I/usr/lib/x86_64-linux-gnu/glib-2.0/include", "-I/usr/include/atk-1.0", "-I/usr/include/at-spi2-atk/2.0"]
+             libs: [
++                "ibus-1.0", "atk-bridge-2.0", "atk-1.0", "gobject-2.0", "glib-2.0",
+                 "optional=wayland-client",
+                 "optional=xkbcommon",
+                 "optional=xcb",
+--- a/pkg/ui/linux/desktop_bridge.h
++++ b/pkg/ui/linux/desktop_bridge.h
+@@ -0,0 +1,119 @@
++#include <ibus.h>
++#include <atk/atk.h>
++#include <atk-bridge.h>
++
++static IBusInputContext *ic;
++static uint64_t editing;
++
++static void committed(IBusInputContext *context, IBusText *text, gpointer data) {
++    BORROW_SHELL(s, editing);
++    if (!s || s->dead) return;
++    const char *t = ibus_text_get_text(text);
++    pthread_mutex_lock(&s->mu);
++    ui_linux_ime_queue_commit_locked(s, (const uint8_t *)t, strlen(t), true, mono_ns());
++    pthread_mutex_unlock(&s->mu);
++}
++
++static void marked(IBusInputContext *context, IBusText *text, guint cursor, gboolean visible, gpointer data) {
++    BORROW_SHELL(s, editing);
++    if (!s || s->dead) return;
++    const char *t = visible ? ibus_text_get_text(text) : "";
++    uint32_t n = ui_utf8_clamp((const uint8_t *)t, strlen(t), UI_IME_BUF_CAP - 1);
++    int pos = g_utf8_offset_to_pointer(t, MIN(cursor, g_utf8_strlen(t, n))) - t;
++    pthread_mutex_lock(&s->mu);
++    memcpy(s->ime_preedit, t, n);
++    s->ime_preedit[n] = 0;
++    s->ime_preedit_len = n;
++    push_locked(s, (HostEvent){.kind = UI_EV_PREEDIT, .mods = n, .a = pos, .b = pos, .t_ns = mono_ns()});
++    pthread_mutex_unlock(&s->mu);
++}
++
++static bool bridge_focus(uint64_t host, bool active) {
++    if (active && !ic) {
++        ibus_init();
++        IBusBus *bus = ibus_bus_new();
++        if (!ibus_bus_is_connected(bus)) return false;
++        ic = ibus_bus_create_input_context(bus, "Blood");
++        if (!ic) return false;
++        g_signal_connect(ic, "commit-text", G_CALLBACK(committed), NULL);
++        g_signal_connect(ic, "update-preedit-text", G_CALLBACK(marked), NULL);
++        ibus_input_context_set_capabilities(ic, IBUS_CAP_FOCUS | IBUS_CAP_PREEDIT_TEXT);
++    }
++    if (active && !editing) {
++        editing = host;
++        ibus_input_context_focus_in(ic);
++    } else if (!active && editing == host) {
++        ibus_input_context_focus_out(ic);
++        editing = 0;
++    }
++    return true;
++}
++
++static bool bridge_key(LinuxShell *shell, uint32_t sym, uint32_t code, uint32_t state) {
++    if (!editing) return false;
++    BORROW_SHELL(s, editing);
++    if (s != shell) return false;
++    bool used = ibus_input_context_process_key_event(ic, sym, code - 8, state);
++    while (g_main_context_iteration(NULL, FALSE)) {}
++    return used;
++}
++
++typedef struct { AtkObject base; uint64_t host, id; } BloodAccess;
++typedef AtkObjectClass BloodAccessClass;
++static BloodAccess *application, *button;
++static AtkObject *root_access(void) { return ATK_OBJECT(application); }
++static int children(AtkObject *o) { return o == root_access() && button != NULL; }
++static AtkObject *child(AtkObject *o, int i) {
++    return !i && children(o) ? ATK_OBJECT(g_object_ref(button)) : NULL;
++}
++static int actions(AtkAction *o) { return (BloodAccess *)o == button; }
++static const char *action_name(AtkAction *o, int i) { return !i && actions(o) ? "press" : NULL; }
++static gboolean press(AtkAction *o, int i) {
++    if (i || !actions(o)) return FALSE;
++    BORROW_SHELL(s, button->host);
++    if (!s || s->dead) return FALSE;
++    push(s, (HostEvent){.kind = UI_EV_A11Y_ACTION, .mods = UI_A11Y_ACT_PRESS,
++        .a = (int32_t)button->id, .b = (int32_t)(button->id >> 32), .t_ns = mono_ns()});
++    return TRUE;
++}
++static void action_init(AtkActionIface *a) {
++    a->get_n_actions = actions;
++    a->get_name = action_name;
++    a->do_action = press;
++}
++G_DEFINE_TYPE_WITH_CODE(BloodAccess, blood_access, ATK_TYPE_OBJECT, G_IMPLEMENT_INTERFACE(ATK_TYPE_ACTION, action_init))
++static void blood_access_init(BloodAccess *a) {}
++static void blood_access_class_init(BloodAccessClass *c) {
++    c->get_n_children = children;
++    c->ref_child = child;
++}
++static bool bridge_update(uint64_t host, const char *title, const UiA11yNode *nodes,
++    uint64_t count, const uint64_t *removed, uint64_t n_removed, const uint8_t *bytes, uint64_t len) {
++    for (uint64_t i = 0; i < n_removed; ++i)
++        if (button && removed[i] == button->id) g_clear_object(&button);
++    for (uint64_t i = 0; i < count; ++i) {
++        const UiA11yNode *n = nodes + i;
++        if (n->role != UI_A11Y_ROLE_BUTTON || (uint64_t)n->label_at + n->label_len > len) continue;
++        if (n->flags & UI_A11Y_FLAG_DISABLED) { g_clear_object(&button); continue; }
++        if (!application) {
++            application = g_object_new(blood_access_get_type(), NULL);
++            atk_object_set_role(root_access(), ATK_ROLE_APPLICATION);
++            atk_object_set_name(root_access(), title);
++            ATK_UTIL_CLASS(g_type_class_ref(ATK_TYPE_UTIL))->get_root = root_access;
++        }
++        if (!button) {
++            button = g_object_new(blood_access_get_type(), NULL);
++            atk_object_set_role(ATK_OBJECT(button), ATK_ROLE_PUSH_BUTTON);
++            atk_object_set_parent(ATK_OBJECT(button), root_access());
++        }
++        button->host = host;
++        button->id = n->id;
++        char *name = g_strndup((const char *)bytes + n->label_at, n->label_len);
++        atk_object_set_name(ATK_OBJECT(button), name);
++        g_free(name);
++        static bool started;
++        if (!started) started = atk_bridge_adaptor_init(NULL, NULL) == 0;
++        return started;
++    }
++    return true;
++}
+--- a/pkg/ui/linux/shell_linux.c
++++ b/pkg/ui/linux/shell_linux.c
+@@ -695,6 +695,7 @@
+ 
+ #ifdef UI_LINUX_SHELL_UNITY
+ #include "wayland_linux.c"
++#include "desktop_bridge.h"
+ #include "x11_linux.c"
+ #endif
+ 
+@@ -1192,6 +1193,7 @@
+     }
+     if (ui_shell_core_is_closing(&s->core)) return 0;
+     if (!s->dead && s->kind == UI_SURFACE_XCB) {
++        while (g_main_context_iteration(NULL, FALSE)) {}
+         pump_x11(s);
+         if (xcb_connection_has_error(s->xcb)) shell_die(s);
+     }
+@@ -1223,7 +1225,7 @@
+         } else if (s->kind == UI_SURFACE_WAYLAND) {
+             if (!wayland_wait(s, host, timeout)) shell_die(s);
+         } else {
+-            x11_wait(s, host, timeout);
++            x11_wait(s, host, timeout > 25 ? 25 : timeout);
+         }
+     } else {
+         (void)ui_linux_poll_fds(s, host, NULL, 0);
+@@ -1890,11 +1892,7 @@
+     const char *wl = getenv("WAYLAND_DISPLAY");
+     const char *x = getenv("DISPLAY");
+     if (x && *x && !(wl && *wl)) caps |= UI_CAP_PANEL_ORIGIN;
+-    // UI_CAP_A11Y stays gated off until a real org.a11y.Bus AT-SPI2 adapter with object
+-    // registration and siiva{sv} signals is wired (UI_LINUX_A11Y_ENABLED == 0).
+-#if UI_LINUX_HAS_ATSPI && UI_LINUX_A11Y_ENABLED
+-    caps |= UI_CAP_A11Y;
+-#endif
++    if (x && *x && !(wl && *wl)) caps |= UI_CAP_A11Y;
+ #if UI_LINUX_HAS_TEXT_INPUT
+     caps |= UI_CAP_IME;
+ #endif
+@@ -2328,10 +2326,9 @@
+     return ok;
+ #endif
+ #if !(UI_LINUX_HAS_ATSPI && UI_LINUX_A11Y_ENABLED)
+-    (void)host; (void)nodes; (void)node_count; (void)removed; (void)removed_count;
+-    (void)text_bytes; (void)text_len; (void)focus_id; (void)focus_changed;
+-    errno = ENOSYS;
+-    return 0u;
++    BORROW_SHELL(s, host);
++    if (!s || s->dead || s->kind != UI_SURFACE_XCB) return 0;
++    return bridge_update(host, s->title, nodes, node_count, removed, removed_count, text_bytes, text_len);
+ #endif
+ }
+ uint64_t blood_ui_a11y_announce(uint64_t host, const uint8_t *text, uint64_t text_len, uint64_t polite) {
+@@ -2364,6 +2361,7 @@
+         pthread_mutex_unlock(&s->mu);
+     }
+     if (s->kind == UI_SURFACE_WAYLAND) return wayland_sync_ime_cursor(s, next);
++    if (s->kind == UI_SURFACE_XCB) return bridge_focus(host, next.active);
+     return 0u;
+ #endif
+ #if !UI_LINUX_HAS_TEXT_INPUT
+--- a/pkg/ui/linux/x11_linux.c
++++ b/pkg/ui/linux/x11_linux.c
+@@ -1312,6 +1312,10 @@
+                 xkb_keysym_t xkb_sym = xkb_state_key_get_one_sym(s->xkb_st, kp->detail);
+                 bool core_override = false;
+                 xkb_keysym_t core_sym = x11_lookup_core_keysym(s, kp->detail, kp->state, xkb_sym, &core_override);
++                if (bridge_key(s, core_override ? core_sym : xkb_sym, kp->detail, kp->state)) {
++                    free(ev);
++                    continue;
++                }
+                 if (core_override) {
+                     if (core_sym != XKB_KEY_NoSymbol) {
+                         key_down_sym_repeat(s, core_sym, xkb_keysym_to_utf32(core_sym), is_rep);
+@@ -1322,6 +1326,7 @@
+             }
+         } else if (type == XCB_KEY_RELEASE) {
+             const xcb_key_release_event_t *kr = (const xcb_key_release_event_t *)ev;
++            if (s->xkb_st) bridge_key(s, xkb_state_key_get_one_sym(s->xkb_st, kr->detail), kr->detail, kr->state | IBUS_RELEASE_MASK);
+             x11_repeat_record_release(
+                 &s->x11_has_rel, &s->x11_last_rel_detail, &s->x11_last_rel_time,
+                 s->no_key, synthetic, (uint8_t)kr->detail, (uint32_t)kr->time, (uint32_t)XCB_CURRENT_TIME);

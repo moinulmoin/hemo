@@ -1,0 +1,18 @@
+namespace notes
+
+struct Editor { native: ui.android.Editor }
+enum Edit { Changed }
+fn editor(text: str, anchor: u64, caret: u64) -> Editor {
+    let native = ui.android.Editor {
+        keyboard: .Message, action: .Newline, height: 144.0, max_height: 144.0,
+        follow_caret: true, no_cap_sentences: true
+    }
+    native.set(text.clone(), anchor, caret)
+    Editor { native: move native }
+}
+fn editor_text(e: Editor) -> str { e.native.value.clone() }
+fn editor_selection(e: Editor) -> ui.FieldSelection { e.native.selection }
+fn show_editor(e: Editor, mut v: ui.View<Msg>, key: str, label: str) {
+    e.native.declare(mut v, key, label, ui.Style {})
+}
+fn apply_edit(mut _e: Editor, _change: Edit, mut _cmds: ui.Cmds<Msg>) -> bool { true }

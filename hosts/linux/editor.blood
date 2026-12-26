@@ -1,0 +1,106 @@
+namespace notes
+
+struct Editor {
+    lines: Vec<ui.TextField> = []
+    current: u64 = 0
+    split: Option<u64> = .None
+}
+enum Edit { Line(u64, ui.FieldChange), Split(u64), BreakAt(u64, ui.FieldSelection), Move(u64), Join(u64) }
+fn editor(text: str, anchor: u64, caret: u64) -> Editor {
+    let e = Editor {}
+    let pos = 0u64
+    for part in std.text.split(text, "\n") {
+        let f = ui.TextField {}
+        f.set(part)
+        if caret >= pos && caret <= pos + part.len {
+            e.current = e.lines.len()
+            f.select(if anchor >= pos { anchor - pos } else { 0u64 }, caret - pos)
+        }
+        e.lines.push(move f)
+        pos += part.len + 1
+    }
+    if e.lines.len() == 0 { e.lines.push(ui.TextField {}) }
+    move e
+}
+fn editor_text(e: Editor) -> str {
+    let parts: Vec<str> = []
+    for f in e.lines { parts.push(f.value.clone()) }
+    std.text.join(parts, "\n")
+}
+fn editor_selection(e: Editor) -> ui.FieldSelection {
+    let pos = 0u64
+    for i in 0..e.current { pos += e.lines[i].value.len + 1 }
+    let s = e.lines[e.current].selection
+    ui.FieldSelection { anchor: pos + s.anchor, caret: pos + s.caret }
+}
+fn line_id(i: u64) -> ui.Id { ui.key("root").child("text").child("line${i}") }
+fn show_editor(e: Editor, mut v: ui.View<Msg>, key: str, label: str) {
+    v.scroll(key, ui.Box { h: .Fill, gap: 3.0 }) { mut v =>
+        for i in 0..e.lines.len() {
+            let spec = ui.FieldSpec { font: .Some(ui.Font.sized(16.0, 32u8)) }
+            v.text_field("line${i}", label, e.lines[i], spec, |move change| .Host(.Edit(.Line(i, move change))))
+            v.on_key(.Enter, ui.Mods {}, .Host(.Edit(.Split(i))))
+            if i > 0 {
+                v.on_key(.Up, ui.Mods {}, .Host(.Edit(.Move(i - 1))))
+                v.on_key(.Backspace, ui.Mods { shift: true }, .Host(.Edit(.Join(i))))
+            }
+            if i + 1 < e.lines.len() { v.on_key(.Down, ui.Mods {}, .Host(.Edit(.Move(i + 1)))) }
+        }
+    }
+}
+fn apply_edit(mut e: Editor, change: Edit, mut cmds: ui.Cmds<Msg>) -> bool {
+    match change {
+        .Line(i, c) => {
+            if i >= e.lines.len() { return false }
+            e.current = i
+            e.lines[i].apply_change(c) is .Changed
+        }
+        .Split(i) => { e.split = .Some(i); false }
+        .BreakAt(i, sel) => {
+            if i >= e.lines.len() || sel.end() > e.lines[i].value.len { return false }
+            let a = e.lines[i].value[0..sel.start()].clone()
+            let b = e.lines[i].value[sel.end()..].clone()
+            let f = ui.TextField {}
+            f.set(b)
+            f.select(0, 0)
+            if !(try e.lines.insert(i + 1, move f)).is_ok() { return false }
+            e.lines[i].set(a)
+            e.current = i + 1
+            cmds.focus(line_id(e.current))
+            true
+        }
+        .Move(i) => {
+            if i < e.lines.len() { e.current = i; cmds.focus(line_id(i)) }
+            false
+        }
+        .Join(i) => {
+            if i == 0 || i >= e.lines.len() { return false }
+            let j = i - 1
+            let at = e.lines[j].value.len
+            let joined = "${e.lines[j].value}${e.lines[i].value}"
+            if !(try e.lines.remove(i)).is_ok() { return false }
+            e.lines[j].set(joined)
+            e.lines[j].select(at, at)
+            e.current = j
+            cmds.focus(line_id(j))
+            true
+        }
+    }
+}
+fn sync_editor(mut rt: ui.app.Runner<ui.app.Main, Msg>, mut r: Runtime) needs { ui.WindowHost } {
+    let .Some(i) = r.state.entry.split else { return }
+    r.state.entry.split = .None
+    if i >= r.state.entry.lines.len() { return }
+    let .Some(ix) = rt.find_slot(ui.app.MAIN) else { return }
+    let .Some(slot) = rt.take_slot(ix) else { return }
+    let id = line_id(i)
+    let sel = r.state.entry.lines[i].selection
+    if slot.session.scene.eph.caret is .Some(c) && c.field == id {
+        sel = ui.FieldSelection { anchor: c.at.to_u64(), caret: c.at.to_u64() }
+    }
+    if slot.session.scene.eph.selection is .Some(b) && b.field == id {
+        sel = ui.FieldSelection { anchor: b.anchor.to_u64(), caret: b.head.to_u64() }
+    }
+    rt.restore_slot(ix, move slot)
+    let _ = rt.send(mut r, ui.app.MAIN, .Host(.Edit(.BreakAt(i, sel))), update)
+}

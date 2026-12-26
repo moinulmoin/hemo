@@ -1,0 +1,67 @@
+namespace notes
+
+struct State {
+    session: u64 = 0
+    entry: Editor
+    status: str = "Ready"
+    next_id: u64 = 0
+    focus: bool = false
+    blocked: bool = false
+}
+enum Msg { Save, Host(Event) }
+@derive(std.Json)
+struct Snapshot { version: u64, text: str, anchor: u64, caret: u64, focus: bool }
+
+fn init(launch: Launch) -> State {
+    State {
+        session: launch.session
+        entry: editor(launch.text, launch.text.len, launch.text.len)
+        blocked: launch.read_error
+        status: if launch.read_error { "Read failed" } else { "Ready" }
+    }
+}
+fn can_back(_s: State) -> bool { false }
+fn draw(s: State, env: Env, mut v: ui.View<Msg>) {
+    let t = if env.dark { ui.Theme.dark() } else { ui.Theme.light() }
+    let root = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(16.0) })
+    v.col("root", ui.Box { h: .Fill, gap: 12.0, style: root }) { mut v =>
+        v.row("actions", ui.Box { gap: 12.0 }) { mut v =>
+            v.text("title", "Notes", ui.StyleId.none())
+            v.describe_heading()
+            v.button("save", "Save", .Save)
+            v.text("status", s.status, ui.StyleId.none())
+        }
+        show_editor(s.entry, mut v, "text", "Note")
+    }
+}
+fn on(mut s: State, msg: Msg, mut cmds: ui.Cmds<Msg>, mut out: Vec<Request>) {
+    match msg {
+        .Host(.Edit(change)) => {
+            if apply_edit(mut s.entry, change, mut cmds) { s.status = "Edited" }
+        }
+        .Save => {
+            if s.blocked { s.status = "Read failed"; return }
+            s.next_id += 1
+            s.status = "Saving"
+            out.push(.Write { ticket: Ticket { session: s.session, id: s.next_id }, text: editor_text(s.entry) })
+        }
+        .Host(.Result(t, outcome)) => {
+            if t.id == s.next_id && s.status == "Saving" {
+                s.status = if outcome is .Saved { "Saved" } else { "Save failed" }
+            }
+        }
+        _ => ()
+    }
+}
+fn save(s: State) -> Vec<u8> {
+    let sel = editor_selection(s.entry)
+    std.bytes.of_str(std.json.encode(Snapshot {
+        version: 1, text: editor_text(s.entry), anchor: sel.anchor, caret: sel.caret, focus: s.focus
+    }))
+}
+fn load(bytes: [u8]) -> Option<State> {
+    let t = try { std.text.from_utf8_slice(bytes)? } catch { std.Malformed => return .None }
+    let snap = (try std.json.decode<Snapshot>(t)).ok()?
+    if snap.version != 1 { return .None }
+    .Some(State { entry: editor(snap.text, snap.anchor, snap.caret), focus: snap.focus })
+}

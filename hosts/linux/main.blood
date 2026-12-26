@@ -1,0 +1,15 @@
+namespace notes
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost, Storage } {
+        let r = start(launch_data(), Env { platform: .Linux }, [])
+        let rt = ui.app.Runner.open<ui.app.Main, Msg>()
+        defer rt.close()
+        rt.font(32u8, "Noto Sans CJK KR")
+        while rt.next(mut r, shell, desktop_draw, update) {
+            sync_editor(mut rt, mut r)
+            drain(mut rt, mut r)
+        }
+    }
+    0u8
+}

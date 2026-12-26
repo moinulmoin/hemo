@@ -1,0 +1,14 @@
+#!/bin/bash
+set -eu
+args=()
+for a; do
+    case "$a" in
+        -fms-runtime-lib=dll) a=-fms-runtime-lib=static ;;
+        -lmsvcrt) a=-llibcmt ;;
+        -lucrt) a=-llibucrt ;;
+        -lvcruntime) a=-llibvcruntime ;;
+        -Wl,*/NODEFAULTLIB:libcmt*) a=-Wl,/Brepro,/NODEFAULTLIB:msvcrt,/subsystem:windows,/entry:mainCRTStartup ;;
+    esac
+    args+=("$a")
+done
+/usr/bin/clang-19 "${args[@]}"

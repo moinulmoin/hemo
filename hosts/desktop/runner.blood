@@ -1,0 +1,21 @@
+namespace notes
+
+fn update(mut r: Runtime, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    ui.App.on(mut r, msg, mut cmds)
+}
+fn shell(_r: Runtime, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
+    sh.window(ui.app.MAIN, "Notes", 480.0, 320.0)
+    sh.on_change(|info| .Host(.Window(info.w, info.focused)))
+}
+fn desktop_draw(_id: ui.app.Main, r: Runtime, mut v: ui.View<Msg>) {
+    ui.App.draw(r, mut v)
+}
+fn drain(mut rt: ui.app.Runner<ui.app.Main, Msg>, mut r: Runtime) needs { ui.WindowHost, Storage } {
+    let batch = next_batch(mut r)
+    for req in batch {
+        if dispatch_request(mut r, batch, req) is .Some(msg) {
+            let _ = rt.send(mut r, ui.app.MAIN, move msg, update)
+        }
+    }
+    if r.out.len() > 0 { rt.wake_now() }
+}

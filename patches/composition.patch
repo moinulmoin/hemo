@@ -1,0 +1,13 @@
+diff --git a/pkg/ui/win/shell_win.c b/pkg/ui/win/shell_win.c
+index a3c1740..bd1e406 100644
+--- a/pkg/ui/win/shell_win.c
++++ b/pkg/ui/win/shell_win.c
+@@ -3099,7 +3099,7 @@ static bool init_windowed_surface(WinShell *s) {
+         if (use_dcomp) {
+             BloodDCompTarget *target = NULL;
+             BloodDCompVisual *visual = NULL;
+-            bool dc_ok = SUCCEEDED(dcomp_dev->lpVtbl->CreateTargetForHwnd(dcomp_dev, hwnd, TRUE, &target))
++            bool dc_ok = SUCCEEDED(dcomp_dev->lpVtbl->CreateTargetForHwnd(dcomp_dev, hwnd, FALSE, &target))
+                       && target != NULL
+                       && SUCCEEDED(dcomp_dev->lpVtbl->CreateVisual(dcomp_dev, &visual))
+                       && visual != NULL

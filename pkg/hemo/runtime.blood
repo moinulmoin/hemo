@@ -1,0 +1,114 @@
+namespace notes
+
+enum Platform { Linux, Windows, Android, IOS, MacOS, Headless }
+enum SizeClass { Compact, Regular }
+struct Env {
+    platform: Platform
+    size: SizeClass = .Compact
+    dark: bool = true
+    text_scale: f32 = 1.0
+    reduced_motion: bool = false
+}
+struct Launch { session: u64, text: str = "", read_error: bool = false }
+@derive(Copy, Eq)
+struct Ticket { session: u64, id: u64 }
+enum Failure { Cancelled, InvalidId, TooLarge, Io, Unsupported }
+enum Outcome { Saved, Failed(Failure) }
+enum Request { Write { ticket: Ticket, text: str }, Cancel(Ticket), Unsupported(Ticket) }
+enum Event {
+    Result(Ticket, Outcome)
+    Back
+    Paused
+    Resumed
+    Window(f32, bool)
+    Edit(Edit)
+}
+struct Runtime {
+    state: State
+    env: Env
+    session: u64
+    active: bool = false
+    high: u64 = 0
+    pending: Option<Ticket> = .None
+    out: Vec<Request> = []
+}
+fn start(launch: Launch, env: Env, snapshot: [u8]) -> Runtime {
+    let s = init(launch)
+    if !launch.read_error && snapshot.len > 0 && snapshot.len <= 65536 {
+        if load(snapshot) is .Some(draft) { s = draft.clone(); s.session = launch.session }
+    }
+    Runtime { state: move s, session: launch.session, env: env.clone() }
+}
+fn draft_bytes(s: State) -> Vec<u8> {
+    let data = save(s)
+    if data.len() > 65536 { return [] }
+    move data
+}
+fn admit(mut r: Runtime, t: Ticket) -> bool {
+    if t.session != r.session || t.id <= r.high || r.pending is .Some(_) { return false }
+    r.high = t.id
+    r.pending = .Some(t)
+    true
+}
+fn complete(mut r: Runtime, t: Ticket, result: Outcome) -> Option<Msg> {
+    if !(r.pending is .Some(p) && p == t) { return .None }
+    r.pending = .None
+    .Some(.Host(.Result(t, result.clone())))
+}
+fn next_batch(mut r: Runtime) -> Vec<Request> {
+    std.mem.replace(mut r.out, [])
+}
+fn cancelled(batch: Vec<Request>, t: Ticket) -> bool {
+    for q in batch { if q is .Cancel(x) && x == t { return true } }
+    false
+}
+fn dispatch_request(mut r: Runtime, batch: Vec<Request>, req: Request) -> Option<Msg> needs { Storage } {
+    let t = match req {
+        .Cancel(x) => return complete(mut r, x, .Failed(.Cancelled))
+        .Unsupported(x) => x
+        .Write { ticket, .. } => ticket
+    }
+    if t.session != r.session { return .None }
+    if !admit(mut r, t) { return .Some(.Host(.Result(t, .Failed(.InvalidId)))) }
+    let result: Outcome = if cancelled(batch, t) { .Failed(.Cancelled) }
+        else if req is .Write { text, .. } {
+            if text.len > 65536 { .Failed(.TooLarge) }
+            else if Storage.write(std.bytes.of_str(text)) == 1 { .Saved }
+            else { .Failed(.Io) }
+        } else { .Failed(.Unsupported) }
+    complete(mut r, t, result)
+}
+impl ui.App<Msg> for Runtime {
+    fn draw(r: Runtime, mut v: ui.View<Msg>) {
+        notes.draw(r.state, r.env, mut v)
+        if can_back(r.state) { v.key(.Escape, ui.Mods {}, .Host(.Back)) }
+    }
+    fn on(mut r: Runtime, msg: Msg, mut cmds: ui.Cmds<Msg>) {
+        if msg is .Host(.Window(w, focused)) {
+            r.env.size = if w < 600.0 { .Compact } else { .Regular }
+            if r.active == focused { return }
+            r.active = focused
+            notes.on(mut r.state, if focused { .Host(.Resumed) } else { .Host(.Paused) }, mut cmds, mut r.out)
+            return
+        }
+        if msg is .Host(.Paused) { r.active = false }
+        if msg is .Host(.Resumed) { r.active = true }
+        notes.on(mut r.state, msg, mut cmds, mut r.out)
+    }
+}
+extern service Storage {
+    fn session() -> u64 = "app_session";
+    fn read(mut out: [u8]) -> u64 = "note_read";
+    fn write(data: [u8]) -> i32 = "note_write";
+}
+fn launch_data() -> Launch needs { Storage } {
+    let buf: Vec<u8> = []
+    buf.resize_u8(65536, 0u8)
+    let n = Storage.read(mut buf)
+    let session = Storage.session()
+    if n > buf.len() { return Launch { session, read_error: true } }
+    let text = try { std.text.from_utf8_slice(buf[0..n])? } catch {
+        std.Malformed => return Launch { session, read_error: true }
+    }
+    Launch { session, text: text.clone() }
+}
