@@ -29,14 +29,14 @@ else
     signing=(--ks "$ANDROID_KEYSTORE" --ks-key-alias "$ANDROID_KEY_ALIAS" --ks-pass env:ANDROID_STORE_PASSWORD)
     if [[ -n ${ANDROID_KEY_PASSWORD:-} ]]; then signing+=(--key-pass env:ANDROID_KEY_PASSWORD); fi
 fi
-blood pkg lock
+if [[ -n ${APP_LOCK:-} ]]; then bash "$APP_LOCK"; else blood pkg lock; fi
 javac -source 17 -target 17 -cp "$J" -d classes ./*.java "$U"/android/java/org/bloodlang/ui/*.java
 "$B/d8" --lib "$J" --min-api 28 --output stage $(find classes -name '*.class')
 if [[ $APP_MODE == release ]]; then
     blood build "${APP_NAMESPACE:-notes}.main" --opt z --emit cdylib --target android-arm64 -o libnotes.so
     "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin/llvm-strip --strip-unneeded libnotes.so
 else
-    blood build "${APP_NAMESPACE:-notes}.main" --emit cdylib --target android-arm64 -o libnotes.so
+    blood build "${APP_NAMESPACE:-notes}.main" --dev --emit cdylib --target android-arm64 -o libnotes.so
 fi
 cp libnotes.so stage/lib/arm64-v8a/
 resources=()

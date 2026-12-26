@@ -38,11 +38,11 @@ if [[ $mode == dev ]]; then
 else
     echo 'fn win_frame(mut rt: ui.app.Runner<ui.app.Main, Msg>, r: Runtime) {}' >> editor.blood
 fi
-blood pkg lock
+if [[ -n ${APP_LOCK:-} ]]; then bash "$APP_LOCK"; else blood pkg lock; fi
 if [[ $mode == release ]]; then
     blood build "$namespace.main" --opt z --target windows-x64 -o "$name.exe"
 else
-    blood build "$namespace.main" --target windows-x64 -o "$name.exe"
+    blood build "$namespace.main" --dev --target windows-x64 -o "$name.exe"
 fi
 if [[ $mode == release ]]; then
     if grep -aq APP_AGENT_TOKEN "$name.exe"; then exit 1; fi

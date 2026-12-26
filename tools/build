@@ -18,12 +18,33 @@ if [[ ! -f $archive ]]; then
     curl -fsSL "$source_archive" -o "$archive.$$"
     mv "$archive.$$" "$archive"
 fi
-echo "$source_sha  $archive" | sha256sum -c -
-rm -rf "$dest/pkg"
-tar xzf "$archive" -C "$dest" --strip-components=1 "blood-$rev/pkg"
+stamp=$(sha256sum patches/SHA256SUMS tools/build tools/downloads hosts/macos/headless/patch.py | sha256sum)
+if [[ $mode != dev || ! -f $dest/pkg/ui/package.blood || ! -f $dest/.pkg-stamp || $(<"$dest/.pkg-stamp") != "$stamp" ]]; then
+    echo "$source_sha  $archive" | sha256sum -c -
+    rm -f "$dest/.pkg-stamp"
+    rm -rf "$dest/pkg"
+    tar xzf "$archive" -C "$dest" --strip-components=1 "blood-$rev/pkg"
+    case $target in
+        windows) patch -d "$dest" -p1 < patches/composition.patch ;;
+        macos) patch -d "$dest" -p1 < patches/apple/native-ax.patch ;;
+        linux|headless)
+            if [[ $(uname -s) == Darwin ]]; then
+                python3 hosts/macos/headless/patch.py "$dest"
+            else
+                patch -d "$dest" -p1 < patches/linux-host.patch
+                patch -d "$dest" -p1 < patches/linux-renderer.patch
+                prefix="$dest/pkg/ui/linux/third_party/text-input-unstable-v3"
+                xml=/usr/share/wayland-protocols/unstable/text-input/text-input-unstable-v3.xml
+                wayland-scanner client-header "$xml" "$prefix-client-protocol.h"
+                wayland-scanner private-code "$xml" "$prefix-protocol.c"
+            fi ;;
+    esac
+    echo "$stamp" > "$dest/.pkg-stamp"
+fi
 python3 tools/generate.py "${src:-examples/notes}" "$dest" "$target" "$mode" > "$dest/app.env"
 source "$dest/app.env"
 app=$APP_DEST
+export APP_LOCK="$root/tools/lock"
 if [[ $target == headless && $(uname -s) == Darwin ]]; then
     exec bash hosts/macos/headless/build.sh "$target" "$mode" "$app"
 fi
@@ -35,23 +56,18 @@ if [[ $target == android ]]; then
 fi
 export BLOOD_CC=clang-19
 if [[ $target == windows ]]; then
-    patch -d "$dest" -p1 < patches/composition.patch
     exec bash "$app/package.sh" "$mode" "$APP_NAMESPACE" "$APP_NAME" "$APP_ID" "$APP_ICON"
 fi
-patch -d "$dest" -p1 < patches/linux-host.patch
-patch -d "$dest" -p1 < patches/linux-renderer.patch
-prefix="$dest/pkg/ui/linux/third_party/text-input-unstable-v3"
-xml=/usr/share/wayland-protocols/unstable/text-input/text-input-unstable-v3.xml
-wayland-scanner client-header "$xml" "$prefix-client-protocol.h"
-wayland-scanner private-code "$xml" "$prefix-protocol.c"
 export BLOOD_CC="$root/hosts/linux/blood-cc"
 if [[ -f hosts/linux/prepare.sh ]]; then bash hosts/linux/prepare.sh "$dest"; fi
 cd "$app"
-blood pkg lock
-flags=()
+bash "$root/tools/lock"
+flags=(--dev)
 if [[ $mode == release ]]; then
     export BLOOD_CC="$root/hosts/linux/clang-hemo"
     flags=(--opt z --lto full)
+else
+    export LIBRARY_PATH="$WGPU_PREFIX/lib${LIBRARY_PATH:+:$LIBRARY_PATH}"
 fi
 blood build "$APP_NAMESPACE.main" "${flags[@]}" -o "$APP_NAME"
 if [[ $mode == release ]] && grep -aq APP_AGENT_TOKEN "$APP_NAME"; then exit 1; fi

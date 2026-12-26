@@ -15,11 +15,11 @@ if [[ $APP_MODE == release && -f $lib/hemo-wgpu.a ]]; then
     clang-19 -shared -fuse-ld=lld -Wl,--gc-sections,--icf=safe,--no-undefined-version,-z,defs,-z,nopack-relative-relocs \
         -Xlinker "--version-script=$exports" -Wl,--whole-archive "$lib/hemo-wgpu.a" -Wl,--no-whole-archive \
         -ldl -lpthread -lm -o libwgpu_native.so
-else
+elif [[ $APP_MODE == release ]] || ! cmp -s "$lib/libwgpu_native.so" libwgpu_native.so; then
     install "$lib/libwgpu_native.so" .
 fi
 if [[ $APP_MODE == release ]]; then
     strip --strip-unneeded "$exe" libwgpu_native.so
 fi
-patchelf --set-rpath '$ORIGIN' "$exe"
+if [[ $(patchelf --print-rpath "$exe") != '$ORIGIN' ]]; then patchelf --set-rpath '$ORIGIN' "$exe"; fi
 patchelf --print-needed "$exe" | grep -qx libwgpu_native.so

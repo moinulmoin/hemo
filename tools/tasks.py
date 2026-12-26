@@ -89,6 +89,10 @@ def event(kind, **fields):
         print(kind, *fields.values(), flush=True)
 
 
+def changes():
+    return sorted((p.name, p.stat().st_mtime_ns) for p in SRC.iterdir() if p.is_file())
+
+
 def watch():
     if TARGET not in ("linux", "headless", "macos", "ios", "android"):
         raise Failure(f"Live restart unavailable on {TARGET}; use build --dev", 4)
@@ -101,9 +105,17 @@ def watch():
         os.environ.update(APP_DRAFT_FILE=str(draft), APP_DEV_WATCH="1")
         try:
             while not host or host.proc.poll() is None:
-                files = sorted((p.name, p.stat().st_mtime_ns) for p in SRC.iterdir() if p.is_file())
+                try:
+                    files = changes()
+                    if last is not None and files != last:
+                        time.sleep(.02)
+                        if files != changes():
+                            continue
+                except FileNotFoundError:
+                    time.sleep(.02)
+                    continue
                 if files == last:
-                    time.sleep(.3)
+                    time.sleep(.05)
                     continue
                 last = files
                 try:

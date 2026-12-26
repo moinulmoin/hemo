@@ -11,14 +11,13 @@ if [[ $APP_MODE == dev ]]; then
 else
     printf 'fn agent_resolve(_s: State, _id: ui.Id) -> str { "" }\n' >> meta.blood
 fi
-blood pkg lock
+bash "$root/tools/lock"
 build_app() {
-    if [[ $APP_MODE == release ]]; then set -- --opt z "$@"; fi
+    if [[ $APP_MODE == release ]]; then set -- --opt z "$@"; else set -- --dev "$@"; fi
     blood build "$APP_NAMESPACE.main" "$@"
 }
 bundle="$APP_NAME.app"
 if [[ $APP_TARGET == macos ]]; then
-    patch -d .. -p1 < "$root/patches/apple/native-ax.patch"
     export MACOSX_DEPLOYMENT_TARGET=15.0
     mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
     build_app -o "$bundle/Contents/MacOS/$APP_NAME"

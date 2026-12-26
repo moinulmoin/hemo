@@ -1,0 +1,12 @@
+set -euo pipefail
+fingerprint() {
+    if command -v sha256sum >/dev/null; then
+        sha256sum package.blood ../workspace.blood ../.pkg-stamp ../package.lock
+    else
+        shasum -a 256 package.blood ../workspace.blood ../.pkg-stamp ../package.lock
+    fi
+}
+if [[ ! -f .lock-stamp || ! -f ../package.lock || $(<.lock-stamp) != "$(fingerprint)" ]]; then
+    blood pkg lock
+    fingerprint > .lock-stamp
+fi

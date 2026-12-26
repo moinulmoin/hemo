@@ -5,6 +5,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 
 
 def require(ok, message):
@@ -89,15 +90,37 @@ def assemble(src, dest, target, mode):
     slug = Path("tools/name").read_text().strip()
     runtime = Path("pkg") / slug
     require(not src.is_relative_to(app), "source inside output")
-    if app.exists():
+    if app.exists() and (mode == "release" or not (app / ".generated").exists()):
         shutil.rmtree(app)
-    app.mkdir()
-    (dest / "workspace.blood").write_text(f'Workspace {{ members: ["{ns}", "pkg/**"] }}\n')
+    app.mkdir(exist_ok=True)
+    workspace = dest / "workspace.blood"
+    members = f'Workspace {{ members: ["{ns}", "pkg/**"] }}\n'
+    if not workspace.exists() or workspace.read_text() != members:
+        workspace.write_text(members)
     env = dict(APP_DIR=str(src), APP_DEST=str(app), APP_NAMESPACE=ns, APP_NAME=d["name"],
                APP_TITLE=d["name"], APP_ID=d["id"], APP_TARGET=target, APP_MODE=mode,
                APP_ICON=str((src / d["icon"]).resolve()) if d.get("icon") else "")
     os.environ.update(env)
+    with tempfile.TemporaryDirectory(dir=dest) as tmp:
+        stage = Path(tmp)
+        generate(src, stage, target, mode, d, runtime)
+        manifest = app / ".generated"
+        names = sorted(p.name for p in stage.iterdir())
+        if manifest.exists():
+            for old in set(manifest.read_text().splitlines()) - set(names):
+                if Path(old).name == old:
+                    (app / old).unlink(missing_ok=True)
+        for file in stage.iterdir():
+            out = app / file.name
+            if not out.is_file() or out.read_bytes() != file.read_bytes():
+                file.replace(out)
+        manifest.write_text("\n".join(names))
+    (dest / "sources.json").write_text(json.dumps({str(app / "app.blood"): str(src / "app.blood")}))
+    return env
 
+
+def generate(src, app, target, mode, d, runtime):
+    ns = d["namespace"]
     def copy(folder, pattern="*.blood"):
         for file in Path(folder).glob(pattern):
             if file.is_file():
@@ -149,10 +172,8 @@ def assemble(src, dest, target, mode):
     shutil.copy2(src / "app.blood", app)
     generated = bindings(d, (app / "app.blood").read_text())
     (app / "bindings.blood").write_text("\n".join(generated) + "\n")
-    (dest / "sources.json").write_text(json.dumps({str(app / "app.blood"): str(src / "app.blood")}))
     if mode == "dev":
         subprocess.run([sys.executable, "agent/generate.py", src, app], check=True)
-    return env
 
 
 if __name__ == "__main__":
