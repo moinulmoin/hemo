@@ -16,6 +16,9 @@ def declarations(directory):
         if not line.strip():
             continue
         indent = len(line) - len(line.lstrip())
+        dynamic = re.search(rf'"({KEY})\$\{{[^}}]+\}}"', line)
+        if dynamic:
+            lines.setdefault(dynamic.group(1) + "*", number)
         while parents and parents[-1][0] >= indent:
             parents.pop()
         for match in WIDGET.finditer(line):
@@ -56,6 +59,12 @@ def generate(directory, dest):
         expr = f'ui.key("{parts[0]}")' + "".join(f'.child("{p}")' for p in parts[1:])
         output.append(f'    if id.bits == {expr}.bits {{ return "{key}" }}')
     output.extend(['    ""', "}"])
+    code = (directory / "app.blood").read_text(encoding="utf-8")
+    if re.search(r"(?m)^\s*(?:pub )?fn dynamic_id\(", code):
+        output.extend(["fn agent_resolve(s: State, id: ui.Id) -> str {", "    let key = agent_id(id)",
+                       '    if key == "" { return dynamic_id(s, id) }', "    key", "}"])
+    else:
+        output.append("fn agent_resolve(_s: State, id: ui.Id) -> str { agent_id(id) }")
     (dest / "agent_ids.blood").write_text("\n".join(output) + "\n", encoding="utf-8")
 
 

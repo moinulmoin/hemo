@@ -1,5 +1,6 @@
 #!/usr/bin/python3
 import contextlib
+import json
 import os
 import subprocess
 import sys
@@ -43,4 +44,31 @@ with tempfile.TemporaryDirectory() as tmp, contextlib.closing(Host("headless", t
     Path(tmp, "note.txt").mkdir()
     assert host.step({"op": "tap", "target": "save"})["status"] == "Save failed"
     assert host.step({"op": "reopen"})["status"] == "Read failed"
-print("PASS: auth, ambiguous and stale targets, bounded waits, read and write errors")
+
+def rpc(server, method, **params):
+    request = dict(jsonrpc="2.0", id=1, method=method, params=params)
+    server.stdin.write(json.dumps(request) + "\n")
+    server.stdin.flush()
+    return json.loads(server.stdout.readline())["result"]
+
+
+with subprocess.Popen([sys.executable, "agent/ui.py", "mcp"], stdin=subprocess.PIPE,
+                      stdout=subprocess.PIPE, text=True) as server:
+    assert "tools" in rpc(server, "initialize")["capabilities"]
+    assert {tool["name"] for tool in rpc(server, "tools/list")["tools"]} == {"ui", "record", "replay"}
+    steps = [{"op": "tap", "target": "text"}, {"op": "type", "target": "text", "text": "abc"}]
+    for step in steps:
+        result = rpc(server, "tools/call", name="ui", arguments={"steps": [step]})
+        assert not result["isError"], result
+    assert json.loads(result["content"][0]["text"])["result"]["text"] == "abc"
+    result = rpc(server, "tools/call", name="record", arguments={"steps": steps})
+    trace = json.loads(result["content"][-1]["text"])
+    trace["steps"][1]["expect"]["text"] = "mismatch"
+    result = rpc(server, "tools/call", name="replay", arguments={"steps": trace["steps"]})
+    failure = json.loads(result["content"][-1]["text"])["failure"]
+    assert failure["code"] == "Mismatch" and failure["step"] == 2
+    assert failure["action"] == "type" and failure["control"] == "text"
+    assert failure["source"].startswith("examples/notes/app.blood:")
+    server.stdin.close()
+    assert server.wait(timeout=6) == 0
+print("PASS: auth, targets, waits, storage errors, snapshot, MCP session and first replay mismatch")
