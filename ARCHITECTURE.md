@@ -11,10 +11,15 @@ workspace under `.<slug>/TARGET/MODE`. The slug comes from `tools/name`.
   `41b020de0f8213cccfbd1d538d937ca0eb4b9c1a` and verified by SHA-256 before
   extraction. Its private `pkg/` is distinct from this repository's runtime.
 - The generator reads [app.json](examples/notes/app.json), copies `app.blood`
-  byte-for-byte and specializes the framework's namespace, package entry,
+  and sibling `.blood` helpers byte-for-byte, and specializes the framework's namespace, package entry,
   platform sources and generated bindings. The native package lives in
   `NAMESPACE/`. Never edit this output. The CLI maps compiler positions to
   the original app; the workspace also contains `sources.json`.
+  Keep UI key declarations and optional hooks in `app.blood`; their source
+  lookup is file-local. `test.blood` is only a headless test entry point.
+  `check` and `test` share an incremental headless test workspace, with no
+  agent sources or release link-time optimization. They never replace the
+  dev or release executable.
 - Required descriptor keys: lowercase Blood `namespace`, display `name` and
   reverse-DNS `id`. A local PNG `icon` and `editors` are optional.
   `session`, `status`, `focus` optionally name State fields. Without them

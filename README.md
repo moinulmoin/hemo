@@ -1,6 +1,7 @@
 # Native apps in Blood · 0.1 preview
 
-One `app.blood` and one `app.json` become a native application. The framework
+Start with `app.blood` and `app.json`. Put supporting code in sibling `.blood`
+files in the same namespace; reserve `test.blood` for headless tests. The framework
 generates sibling sources and a private Blood workspace per target; it does not
 rewrite your app, embed a browser, or fork the renderer. Start with the counter
 or [Notes](examples/notes/app.blood). [Architecture](ARCHITECTURE.md) describes
@@ -135,6 +136,10 @@ Exit codes: **0** success; **1** failed operation, no docs hits or test failure;
 **2** invalid invocation; **3** missing toolchain or signing inputs; **4**
 unsupported build/host combination; **130** interrupted watch. Agent failures
 also carry protocol-specific codes. Never check signing material into a project.
+
+The Linux `--dev` executable can run directly as an ordinary window. Use
+`dev` to watch edits, or `ui see --on linux` to open an agent-controlled
+session. A headless dev binary requires the agent.
 
 ## Targets and limits
 
