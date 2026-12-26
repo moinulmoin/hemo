@@ -1,0 +1,42 @@
+namespace notes
+
+@derive(Copy)
+struct Paper {
+    theme: ui.tokens.Theme
+    page: ui.Color
+    rail: ui.Color
+    ink: ui.Color
+    quiet: ui.Color
+    accent: ui.Color
+    highlight: ui.Color
+    danger: ui.Color
+}
+
+fn pigment(hex: u32) -> ui.Color { ui.Color.from_rgb(hex, 1.0) }
+
+fn paper(dark: bool) -> Paper {
+    if dark {
+        Paper {
+            theme: .Dark, page: pigment(0x191d23), rail: pigment(0x10141a)
+            ink: pigment(0xf5f4ef), quiet: pigment(0xa5b0bd), accent: pigment(0xffc775)
+            highlight: pigment(0x403529), danger: pigment(0xff9a91)
+        }
+    } else {
+        Paper {
+            theme: .Light, page: pigment(0xfffefa), rail: pigment(0xf4f2ec)
+            ink: pigment(0x222732), quiet: pigment(0x5e6670), accent: pigment(0x8e4904)
+            highlight: pigment(0xffe6b5), danger: pigment(0xa72c26)
+        }
+    }
+}
+
+fn type_style<M>(mut v: ui.View<M>, color: ui.Color, size: f32, face: u8) -> ui.StyleId {
+    v.style(ui.Style { color: .Some(color), font: ui.Font.sized(size, face) })
+}
+
+fn kit_editor_style<M>(mut v: ui.View<M>) -> ui.StyleId {
+    if v.open.len() == 0 { return ui.StyleId.none() }
+    let root = v.decl.style_of(v.open[0].to_u64())
+    let .Some(ink) = root.color else { return ui.StyleId.none() }
+    v.style(ui.Style { color: .Some(ink), bg: root.bg, pad: ui.Insets.xy(0.0, 6.0) })
+}

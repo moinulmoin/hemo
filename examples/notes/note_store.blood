@@ -1,0 +1,179 @@
+namespace notes
+
+@derive(std.Json)
+struct Index { version: u64, serial: u64, selected: u64 }
+
+enum Task { Idle, Import, Repair, Save, Delete }
+struct WriteQueue {
+    next_id: u64 = 0
+    task: Task = .Idle
+    plan: Vec<DeviceAction> = []
+    waiting: bool = false
+    removing: bool = false
+    again: bool = false
+}
+
+const HEADER: str = "NOTES/1\n"
+
+fn legacy_book(text: str) -> Option<Book> {
+    if std.text.starts_with(text, HEADER) {
+        let book = (try std.json.decode<Book>(text[HEADER.len..])).ok()?
+        if !valid_book(book) { return .None }
+        return .Some(move book)
+    }
+    if std.text.starts_with(text, "NOTES/") { return .None }
+    let book = Book {}
+    for i in 1u64..1001u64 {
+        book.rows.push(Note { id: i, body: if i == 1 { text.clone() } else { "" } })
+    }
+    .Some(move book)
+}
+
+fn index_file(b: Book, id: u64) -> DeviceAction {
+    .WriteFile("note-index", std.json.encode(Index { version: 1, serial: b.serial, selected: id }))
+}
+
+fn file_number(name: str, prefix: str) -> Option<u64> {
+    if !name.starts_with(prefix) { return .None }
+    let n = (try std.text.parse_u64(name[prefix.len..])).ok()?
+    if n == 0 || n > 999999999 || name != "${prefix}${n}" { return .None }
+    .Some(n)
+}
+
+fn open_notebook(launch: Launch) -> Option<State> {
+    let imported = false
+    let index: Option<Index> = .None
+    for file in launch.files {
+        if file.key == "note-imported" { imported = true }
+        if file.key == "note-index" { index = (try std.json.decode<Index>(file.value)).ok() }
+    }
+    let migrate = !imported && launch.text.len > 0
+    let b = legacy_book(if migrate { launch.text } else { "" })?
+    let active = current_id(b)
+    let plan: Vec<DeviceAction> = []
+    let task: Task = .Idle
+    if migrate {
+        let present: Vec<u8> = []
+        present.resize_u8(1001, 0u8)
+        for row in b.rows {
+            if row.id <= 1000 { present[row.id] = 1u8 }
+            if row.id > 1000 || row.body.len > 0 {
+                plan.push(.WriteFile("note-${row.id}", row.body.clone()))
+            }
+        }
+        for i in 1u64..1001u64 {
+            if present[i] == 0 { plan.push(.WriteFile("note-gone-${i}", "")) }
+        }
+        for file in launch.files {
+            if file_number(file.key, "note-") is .Some(id) {
+                let i = find_row(b, id)?
+                if b.rows[i].body != file.value { return .None }
+            }
+        }
+        plan.push(index_file(b, active))
+        plan.push(.WriteFile("note-imported", "1"))
+        task = .Import
+    } else {
+        let seeds: Vec<u8> = []
+        seeds.resize_u8(1001, 0u8)
+        for file in launch.files {
+            if file_number(file.key, "note-") is .Some(id) {
+                if id <= 1000 {
+                    b.rows[id - 1].body = file.value.clone()
+                    seeds[id] = 1u8
+                } else {
+                    b.rows.push(Note { id, body: file.value.clone() })
+                    if id > b.serial { b.serial = id }
+                }
+            } else if file_number(file.key, "note-gone-") is .Some(id) {
+                if id <= 1000 && seeds[id] == 0 { seeds[id] = 2u8 }
+            }
+        }
+        for j in 0u64..1000u64 {
+            let id = 1000u64 - j
+            if seeds[id] == 2 { let _ = try b.rows.remove(id - 1) }
+        }
+        let repair = true
+        if index is .Some(meta) && meta.version == 1 && meta.serial >= b.serial && meta.serial <= 999999999 {
+            b.serial = meta.serial
+            active = meta.selected
+            repair = false
+        }
+        order_rows(mut b, active)
+        if launch.files.len() > 0 && (repair || current_id(b) != active) {
+            plan.push(index_file(b, current_id(b)))
+            task = .Repair
+        }
+    }
+    let text = current_body(b)
+    .Some(State {
+        session: launch.session, entry: editor(text, text.len, text.len), book: move b
+        queue: WriteQueue { task, plan: move plan }, status: if migrate { "Importing" } else { "Ready" }
+    })
+}
+
+fn send_next(mut s: State, mut out: Vec<Request>) {
+    let .Some(action) = (try s.queue.plan.pop()).ok() else { return }
+    s.queue.removing = action is .DeleteFile(_)
+    s.queue.waiting = true
+    s.queue.next_id += 1
+    out.push(.Device(Ticket { session: s.session, id: s.queue.next_id }, move action))
+}
+
+fn start_writes(mut s: State, mut out: Vec<Request>) {
+    if s.blocked || s.queue.waiting || s.queue.plan.len() == 0 { return }
+    s.queue.plan.reverse()
+    send_next(mut s, mut out)
+}
+
+fn persist(mut s: State, deleting: bool, mut out: Vec<Request>) {
+    if s.queue.waiting {
+        if !deleting { s.queue.again = true }
+        return
+    }
+    let id = current_id(s.book)
+    if id == 0 { return }
+    for n in s.changes {
+        if n == id { continue }
+        if find_row(s.book, n) is .Some(i) {
+            s.queue.plan.push(.WriteFile("note-${n}", s.book.rows[i].body.clone()))
+        }
+    }
+    if deleting {
+        s.queue.task = .Delete
+        let next = if s.book.rows.len() < 2 { 0u64 }
+            else if s.book.current == 0 { s.book.rows[1].id } else { s.book.rows[0].id }
+        s.queue.plan.push(index_file(s.book, next))
+        if id <= 1000 { s.queue.plan.push(.WriteFile("note-gone-${id}", "")) }
+        s.queue.plan.push(.DeleteFile("note-${id}"))
+    } else {
+        s.queue.task = .Save
+        s.queue.plan.push(.WriteFile("note-${id}", current_body(s.book)))
+        s.queue.plan.push(index_file(s.book, id))
+    }
+    s.status = "Saving"
+    start_writes(mut s, mut out)
+}
+
+fn finish_write(mut s: State, t: Ticket, outcome: Outcome, mut out: Vec<Request>) {
+    if !s.queue.waiting || t.session != s.session || t.id != s.queue.next_id { return }
+    s.queue.waiting = false
+    let ok = outcome is .Saved || (s.queue.removing && outcome is .Failed(.NotFound))
+    if ok && s.queue.plan.len() > 0 { send_next(mut s, mut out); return }
+    if s.queue.task is .Import {
+        s.status = if ok { "Ready" } else { "Import failed" }
+        s.blocked = !ok
+    } else if !ok {
+        s.status = if outcome is .Failed(.TooLarge) { "Too large" } else { "Save failed" }
+    } else if s.queue.task is .Delete || s.queue.task is .Save {
+        if s.queue.task is .Delete {
+            let _ = try s.book.rows.remove(s.book.current)
+            select_note(mut s, 0)
+        }
+        if s.status == "Saving" { s.changes = []; s.status = "Saved" }
+    }
+    if s.queue.task is .Delete { s.confirming = false }
+    s.queue.task = .Idle
+    s.queue.plan = []
+    if s.queue.again && !s.blocked { s.queue.again = false; persist(mut s, false, mut out) }
+}

@@ -1,18 +1,10 @@
 namespace notes
 
-@derive(std.Json)
-struct Note { id: u64, body: str }
-@derive(std.Json)
-struct Book { version: u64 = 1, serial: u64 = 1000, current: u64 = 0, rows: Vec<Note> = [] }
-@derive(std.Json)
-struct Index { version: u64, serial: u64, selected: u64 }
-enum Task { Idle, Import, Repair, Save, Delete }
 struct State {
     session: u64 = 0
     entry: Editor
     book: Book
     status: str = "Ready"
-    next_id: u64 = 0
     focus: bool = false
     blocked: bool = false
     browsing: bool = false
@@ -20,174 +12,120 @@ struct State {
     query: ui.TextField = ui.TextField {}
     confirming: bool = false
     changes: Vec<u64> = []
-    task: Task = .Idle
-    plan: Vec<DeviceAction> = []
-    waiting: bool = false
-    removing: bool = false
-    again: bool = false
+    queue: WriteQueue = WriteQueue {}
 }
-enum Msg { Save, New(ui.Id), Select(u64, ui.Id), Browse, Find, Search(ui.FieldChange), Theme, Delete, Confirm, Cancel, EditFocus(ui.Id), Host(Event) }
-@derive(std.Json)
-struct Snapshot { version: u64, book: Book, anchor: u64, caret: u64, focus: bool, query: str, browsing: bool, flipped: bool, changes: Vec<u64> }
-const HEADER: str = "NOTES/1\n"
 
-fn read_book(text: str) -> Option<Book> {
-    if std.text.starts_with(text, HEADER) {
-        let book = (try std.json.decode<Book>(text[HEADER.len..])).ok()?
-        if !valid(book) { return .None }
-        return .Some(move book)
-    }
-    if std.text.starts_with(text, "NOTES/") { return .None }
-    let book = Book {}
-    for i in 1u64..1001u64 {
-        book.rows.push(Note { id: i, body: if i == 1 { text.clone() } else { "" } })
-    }
-    .Some(move book)
+enum Msg {
+    New(ui.Id), Select(u64, ui.Id), Browse, Find, Search(ui.FieldChange), EditFocus(ui.Id)
+    Save, Delete, Confirm, Cancel, Theme
+    Host(Event)
 }
-fn valid(book: Book) -> bool {
-    if book.version != 1 || book.serial < 1000 || book.serial > 999999999 { return false }
-    if book.current != 0 && book.current >= book.rows.len() { return false }
-    let previous = book.serial + 1
-    for row in book.rows {
-        if row.id == 0 || row.id > book.serial { return false }
-        if previous <= 1000 {
-            if row.id <= previous || row.id > 1000 { return false }
-        } else if row.id >= previous { return false }
-        previous = row.id
-    }
-    true
-}
-fn body(book: Book) -> str {
-    if book.rows.len() == 0 { return "" }
-    book.rows[book.current].body.clone()
-}
-fn selected(b: Book) -> u64 {
-    if b.rows.len() == 0 { return 0 }
-    b.rows[b.current].id
-}
-fn index_file(b: Book, id: u64) -> DeviceAction {
-    .WriteFile("note-index", std.json.encode(Index { version: 1, serial: b.serial, selected: id }))
-}
-fn find_row(b: Book, id: u64) -> Option<u64> {
-    for i in 0..b.rows.len() { if b.rows[i].id == id { return .Some(i) } }
-    .None
-}
-fn order_rows(mut b: Book, id: u64) {
-    b.rows.sort_by(|a: Note, other: Note| -> std.Ordering {
-        if a.id <= 1000 && other.id <= 1000 { a.id.cmp(other.id) } else { other.id.cmp(a.id) }
-    })
-    b.current = 0
-    if find_row(b, id) is .Some(i) { b.current = i }
-}
-fn file_number(name: str, prefix: str) -> Option<u64> {
-    if !name.starts_with(prefix) { return .None }
-    let n = (try std.text.parse_u64(name[prefix.len..])).ok()?
-    if n == 0 || n > 999999999 || name != "${prefix}${n}" { return .None }
-    .Some(n)
-}
-fn from_files(launch: Launch) -> Option<State> {
-    let imported = false
-    let index: Option<Index> = .None
-    for file in launch.files {
-        if file.key == "note-imported" { imported = true }
-        if file.key == "note-index" { index = (try std.json.decode<Index>(file.value)).ok() }
-    }
-    let migrate = !imported && launch.text.len > 0
-    let b = read_book(if migrate { launch.text } else { "" })?
-    let active = selected(b)
-    let plan: Vec<DeviceAction> = []
-    let task: Task = .Idle
-    if migrate {
-        let present: Vec<u8> = []
-        present.resize_u8(1001, 0u8)
-        for row in b.rows {
-            if row.id <= 1000 { present[row.id] = 1u8 }
-            if row.id > 1000 || row.body.len > 0 {
-                plan.push(.WriteFile("note-${row.id}", row.body.clone()))
-            }
-        }
-        for i in 1u64..1001u64 {
-            if present[i] == 0 { plan.push(.WriteFile("note-gone-${i}", "")) }
-        }
-        for file in launch.files {
-            if file_number(file.key, "note-") is .Some(id) {
-                let i = find_row(b, id)?
-                if b.rows[i].body != file.value { return .None }
-            }
-        }
-        plan.push(index_file(b, active))
-        plan.push(.WriteFile("note-imported", "1"))
-        task = .Import
-    } else {
-        let seeds: Vec<u8> = []
-        seeds.resize_u8(1001, 0u8)
-        for file in launch.files {
-            if file_number(file.key, "note-") is .Some(id) {
-                if id <= 1000 {
-                    b.rows[id - 1].body = file.value.clone()
-                    seeds[id] = 1u8
-                } else {
-                    b.rows.push(Note { id, body: file.value.clone() })
-                    if id > b.serial { b.serial = id }
-                }
-            } else if file_number(file.key, "note-gone-") is .Some(id) {
-                if id <= 1000 && seeds[id] == 0 { seeds[id] = 2u8 }
-            }
-        }
-        for j in 0u64..1000u64 {
-            let id = 1000u64 - j
-            if seeds[id] == 2 { let _ = try b.rows.remove(id - 1) }
-        }
-        let repair = true
-        if index is .Some(meta) && meta.version == 1 && meta.serial >= b.serial && meta.serial <= 999999999 {
-            b.serial = meta.serial
-            active = meta.selected
-            repair = false
-        }
-        order_rows(mut b, active)
-        if launch.files.len() > 0 && (repair || selected(b) != active) {
-            plan.push(index_file(b, selected(b)))
-            task = .Repair
-        }
-    }
-    let text = body(b)
-    .Some(State {
-        session: launch.session, entry: editor(text, text.len, text.len), book: move b
-        task, plan: move plan, status: if migrate { "Importing" } else { "Ready" }
-    })
-}
+
 fn init(launch: Launch) -> State {
-    if !launch.read_error && from_files(launch) is .Some(s) {
+    if !launch.read_error && open_notebook(launch) is .Some(s) {
         return move s
     }
     State { session: launch.session, entry: editor("", 0, 0), book: Book {}, blocked: true, status: "Read failed" }
 }
-fn note_number(id: u64) -> str {
-    if id < 10 { return "Note 000${id}" }
-    if id < 100 { return "Note 00${id}" }
-    if id < 1000 { return "Note 0${id}" }
-    "Note ${id}"
-}
-fn note_title(note: Note) -> str {
-    let text = std.text.trim_view(note.body)
-    if text.len == 0 { return note_number(note.id) }
-    let end = 0u64
-    for _i in 0..21 {
-        if end == text.len || text.byte(end) == 10u8 { break }
-        end = std.text.next_grapheme(text, end)
+
+fn draw(s: State, env: Env, mut v: ui.View<Msg>) {
+    let p = paper(env.dark != s.flipped)
+    let wide = env.size is .Regular
+    let height = if env.height > 0.0 { env.height } else { v.height() }
+    let short = height > 0.0 && height < 220.0
+    let field = if env.platform is .Linux || env.platform is .Headless { editor_id().child("line0") } else { editor_id() }
+    let page = v.style(ui.Style { bg: .Some(p.page), color: .Some(p.ink) })
+    v.row("root", ui.Box { h: .Fill, style: page }) { mut v =>
+        if s.blocked {
+            notice(mut v, "error", "Cannot open notes", "Check the file before saving.", p, true)
+        } else if s.queue.task is .Import {
+            notice(mut v, "import", "Importing notes", "Keeping your original file.", p, false)
+        } else if s.confirming {
+            kit_dialog(mut v, "dialog", "Delete this note?", "This cannot be undone.", p) { mut v =>
+                kit_button(mut v, "cancel", "Cancel", .Cancel, p, .Secondary)
+                kit_button(mut v, "confirm", "Delete", .Confirm, p, .Danger)
+            }
+        } else {
+            kit_navigation(mut v, wide, s.browsing || s.book.rows.len() == 0,
+                |mut v| sidebar(s, mut v, p, env, field, short), |mut v| detail(s, mut v, p, wide, short))
+            let mods = ui.Mods { cmd: true }
+            v.key(.Char { ch: 115 }, mods, .Save)
+            v.key(.Char { ch: 110 }, mods, .New(field))
+            v.key(.Char { ch: 102 }, mods, .Find)
+            v.key(.Char { ch: 116 }, mods, .Theme)
+            if s.book.rows.len() > 0 {
+                v.key(.Char { ch: 101 }, mods, .EditFocus(field))
+                v.key(.Char { ch: 100 }, ui.Mods { cmd: true, shift: true }, .Delete)
+            }
+        }
     }
-    if end < text.len && text.byte(end) != 10u8 { return "${text[0..end]}…" }
-    text[0..end].clone()
 }
+
+fn on(mut s: State, msg: Msg, mut cmds: ui.Cmds<Msg>, mut out: Vec<Request>) {
+    if s.blocked { return }
+    if msg is .Host(.Result(t, outcome)) { finish_write(mut s, t, outcome, mut out); return }
+    if s.queue.task is .Delete || s.queue.task is .Import { return }
+    match msg {
+        .Host(.Edit(change)) => {
+            if s.book.rows.len() > 0 && !s.confirming && apply_edit(mut s.entry, change, mut cmds) {
+                s.book.rows[s.book.current].body = editor_text(s.entry)
+                let id = current_id(s.book)
+                mark_changed(mut s, id)
+            }
+        }
+        .New(field) => {
+            if s.book.serial == 999999999 { s.status = "Too large"; return }
+            s.book.serial += 1
+            if !(try s.book.rows.insert(0, Note { id: s.book.serial, body: "" })).is_ok() { return }
+            s.query.set("")
+            select_note(mut s, 0)
+            cmds.focus(field)
+            let id = s.book.serial
+            mark_changed(mut s, id)
+        }
+        .Browse => { s.browsing = true; s.focus = false }
+        .Find => {
+            s.browsing = true
+            s.focus = false
+            cmds.focus(ui.key("root").child("sidebar").child("search"))
+        }
+        .EditFocus(field) => { s.browsing = false; cmds.focus(field) }
+        .Search(change) => { let _ = s.query.apply_change(change) }
+        .Select(i, field) => {
+            if i < s.book.rows.len() {
+                select_note(mut s, i)
+                cmds.focus(field)
+            }
+        }
+        .Theme => { s.flipped = !s.flipped }
+        .Delete => {
+            if s.book.rows.len() == 0 || s.queue.waiting { return }
+            s.confirming = true
+            s.focus = false
+            cmds.focus(ui.key("root").child("dialog").child("card").child("choices").child("cancel"))
+        }
+        .Confirm => {
+            if !s.confirming { return }
+            persist(mut s, true, mut out)
+        }
+        .Cancel => { s.confirming = false }
+        .Host(.Back) => {
+            if s.confirming { s.confirming = false }
+            else if s.browsing { s.query.set("") }
+            else { s.browsing = true; s.focus = false }
+        }
+        .Save => persist(mut s, false, mut out)
+        _ => ()
+    }
+}
+
 fn can_back(s: State) -> bool { !s.blocked && (s.confirming || !s.browsing || s.query.value.len > 0) }
-fn dynamic_id(s: State, id: ui.Id) -> str {
-    let list = ui.key("root").child("sidebar").child("list")
-    for row in s.book.rows {
-        let name = "note-${row.id}"
-        if list.child(name) == id { return name }
-    }
-    ""
-}
+
+fn started(mut s: State, mut out: Vec<Request>) { start_writes(mut s, mut out) }
+fn save(s: State) -> Vec<u8> { encode_draft(s) }
+fn load(bytes: [u8]) -> Option<State> { decode_draft(bytes) }
+fn restore(mut s: State, draft: State) { merge_draft(mut s, draft) }
+
 fn sidebar(s: State, mut v: ui.View<Msg>, p: Paper, env: Env, field: ui.Id, short: bool) {
     let wide = env.size is .Regular
     let edge = if short { 4.0 } else { 16.0 }
@@ -203,20 +141,15 @@ fn sidebar(s: State, mut v: ui.View<Msg>, p: Paper, env: Env, field: ui.Id, shor
                 kit_button(mut v, "new", "+ New", .New(field), p, .Primary)
             }
         }
-        let query = std.text.trim_view(s.query.value)
-        let matches: Vec<u64> = []
-        for i in 0..s.book.rows.len() {
-            let row = s.book.rows[i]
-            if query.len == 0 || (try std.text.find_fold_from(row.body, query, 0)).is_ok() ||
-                (try std.text.find_fold_from(note_number(row.id), query, 0)).is_ok() { matches.push(i) }
-        }
+        let matches = matching_rows(s.book, s.query.value)
         kit_search(mut v, "search", s.query, p, |move change| .Search(move change))
         if matches.len() > 0 {
             v.on_key(.Enter, ui.Mods {}, .Select(matches[0], field))
         }
         if matches.len() == 0 {
-            notice(mut v, "empty", if query.len > 0 { "No matches" } else { "No notes" },
-                if query.len > 0 { "Try a different search." } else { "Create your first note." }, p, false)
+            let searching = std.text.trim_view(s.query.value).len > 0
+            notice(mut v, "empty", if searching { "No matches" } else { "No notes" },
+                if searching { "Try a different search." } else { "Create your first note." }, p, false)
             v.spacer("space", .Fill, .Fill)
         } else {
             v.scroll("list", ui.Box { h: .Fill, gap: 2.0 }) { mut v =>
@@ -235,6 +168,7 @@ fn sidebar(s: State, mut v: ui.View<Msg>, p: Paper, env: Env, field: ui.Id, shor
         }
     }
 }
+
 fn detail(s: State, mut v: ui.View<Msg>, p: Paper, wide: bool, short: bool) {
     let inset = if wide { 24.0 } else { 14.0 }
     let pad = ui.Insets.xy(inset, if short { 4.0 } else { 16.0 })
@@ -272,223 +206,12 @@ fn detail(s: State, mut v: ui.View<Msg>, p: Paper, wide: bool, short: bool) {
         }
     }
 }
-fn draw(s: State, env: Env, mut v: ui.View<Msg>) {
-    let p = paper(env.dark != s.flipped)
-    let wide = env.size is .Regular
-    let height = if env.height > 0.0 { env.height } else { v.height() }
-    let short = height > 0.0 && height < 220.0
-    let field = if env.platform is .Linux || env.platform is .Headless { editor_id().child("line0") } else { editor_id() }
-    let page = v.style(ui.Style { bg: .Some(p.page), color: .Some(p.ink) })
-    v.row("root", ui.Box { h: .Fill, style: page }) { mut v =>
-        if s.blocked {
-            notice(mut v, "error", "Cannot open notes", "Check the file before saving.", p, true)
-        } else if s.task is .Import {
-            notice(mut v, "import", "Importing notes", "Keeping your original file.", p, false)
-        } else if s.confirming {
-            kit_dialog(mut v, "dialog", "Delete this note?", "This cannot be undone.", p) { mut v =>
-                kit_button(mut v, "cancel", "Cancel", .Cancel, p, .Secondary)
-                kit_button(mut v, "confirm", "Delete", .Confirm, p, .Danger)
-            }
-        } else {
-            kit_navigation(mut v, wide, s.browsing || s.book.rows.len() == 0,
-                |mut v| sidebar(s, mut v, p, env, field, short), |mut v| detail(s, mut v, p, wide, short))
-            let mods = ui.Mods { cmd: true }
-            v.key(.Char { ch: 115 }, mods, .Save)
-            v.key(.Char { ch: 110 }, mods, .New(field))
-            v.key(.Char { ch: 102 }, mods, .Find)
-            v.key(.Char { ch: 116 }, mods, .Theme)
-            if s.book.rows.len() > 0 {
-                v.key(.Char { ch: 101 }, mods, .EditFocus(field))
-                v.key(.Char { ch: 100 }, ui.Mods { cmd: true, shift: true }, .Delete)
-            }
-        }
+
+fn dynamic_id(s: State, id: ui.Id) -> str {
+    let list = ui.key("root").child("sidebar").child("list")
+    for row in s.book.rows {
+        let name = "note-${row.id}"
+        if list.child(name) == id { return name }
     }
-}
-fn select_note(mut s: State, index: u64) {
-    s.book.current = index
-    let text = body(s.book)
-    replace_editor(mut s.entry, text, ui.FieldSelection { anchor: text.len, caret: text.len })
-    s.browsing = s.book.rows.len() == 0
-    s.focus = false
-}
-fn changed(mut s: State, id: u64) {
-    s.status = "Edited"
-    for n in s.changes { if n == id { return } }
-    s.changes.push(id)
-}
-fn issue(mut s: State, mut out: Vec<Request>) {
-    let .Some(action) = (try s.plan.pop()).ok() else { return }
-    s.removing = action is .DeleteFile(_)
-    s.waiting = true
-    s.next_id += 1
-    out.push(.Device(Ticket { session: s.session, id: s.next_id }, move action))
-}
-fn started(mut s: State, mut out: Vec<Request>) {
-    if s.blocked || s.waiting || s.plan.len() == 0 { return }
-    s.plan.reverse()
-    issue(mut s, mut out)
-}
-fn persist(mut s: State, deleting: bool, mut out: Vec<Request>) {
-    if s.waiting {
-        if !deleting { s.again = true }
-        return
-    }
-    let id = selected(s.book)
-    if id == 0 { return }
-    for n in s.changes {
-        if n == id { continue }
-        if find_row(s.book, n) is .Some(i) {
-            s.plan.push(.WriteFile("note-${n}", s.book.rows[i].body.clone()))
-        }
-    }
-    if deleting {
-        s.task = .Delete
-        let next = if s.book.rows.len() < 2 { 0u64 }
-            else if s.book.current == 0 { s.book.rows[1].id } else { s.book.rows[0].id }
-        s.plan.push(index_file(s.book, next))
-        if id <= 1000 { s.plan.push(.WriteFile("note-gone-${id}", "")) }
-        s.plan.push(.DeleteFile("note-${id}"))
-    } else {
-        s.task = .Save
-        s.plan.push(.WriteFile("note-${id}", body(s.book)))
-        s.plan.push(index_file(s.book, id))
-    }
-    s.status = "Saving"
-    started(mut s, mut out)
-}
-fn received(mut s: State, t: Ticket, outcome: Outcome, mut out: Vec<Request>) {
-    if !s.waiting || t.session != s.session || t.id != s.next_id { return }
-    s.waiting = false
-    let ok = outcome is .Saved || (s.removing && outcome is .Failed(.NotFound))
-    if ok && s.plan.len() > 0 { issue(mut s, mut out); return }
-    if s.task is .Import {
-        s.status = if ok { "Ready" } else { "Import failed" }
-        s.blocked = !ok
-    } else if !ok {
-        s.status = if outcome is .Failed(.TooLarge) { "Too large" } else { "Save failed" }
-    } else if s.task is .Delete || s.task is .Save {
-        if s.task is .Delete {
-            let _ = try s.book.rows.remove(s.book.current)
-            select_note(mut s, 0)
-        }
-        if s.status == "Saving" { s.changes = []; s.status = "Saved" }
-    }
-    if s.task is .Delete { s.confirming = false }
-    s.task = .Idle
-    s.plan = []
-    if s.again && !s.blocked { s.again = false; persist(mut s, false, mut out) }
-}
-fn on(mut s: State, msg: Msg, mut cmds: ui.Cmds<Msg>, mut out: Vec<Request>) {
-    if s.blocked { return }
-    if msg is .Host(.Result(t, outcome)) { received(mut s, t, outcome, mut out); return }
-    if s.task is .Delete || s.task is .Import { return }
-    match msg {
-        .Host(.Edit(change)) => {
-            if s.book.rows.len() > 0 && !s.confirming && apply_edit(mut s.entry, change, mut cmds) {
-                s.book.rows[s.book.current].body = editor_text(s.entry)
-                let id = selected(s.book)
-                changed(mut s, id)
-            }
-        }
-        .New(field) => {
-            if s.book.serial == 999999999 { s.status = "Too large"; return }
-            s.book.serial += 1
-            if !(try s.book.rows.insert(0, Note { id: s.book.serial, body: "" })).is_ok() { return }
-            s.query.set("")
-            select_note(mut s, 0)
-            cmds.focus(field)
-            let id = s.book.serial
-            changed(mut s, id)
-        }
-        .Browse => { s.browsing = true; s.focus = false }
-        .Find => {
-            s.browsing = true
-            s.focus = false
-            cmds.focus(ui.key("root").child("sidebar").child("search"))
-        }
-        .EditFocus(field) => { s.browsing = false; cmds.focus(field) }
-        .Search(change) => { let _ = s.query.apply_change(change) }
-        .Select(i, field) => {
-            if i < s.book.rows.len() {
-                select_note(mut s, i)
-                cmds.focus(field)
-            }
-        }
-        .Theme => { s.flipped = !s.flipped }
-        .Delete => {
-            if s.book.rows.len() == 0 || s.waiting { return }
-            s.confirming = true
-            s.focus = false
-            cmds.focus(ui.key("root").child("dialog").child("card").child("choices").child("cancel"))
-        }
-        .Confirm => {
-            if !s.confirming { return }
-            persist(mut s, true, mut out)
-        }
-        .Cancel => { s.confirming = false }
-        .Host(.Back) => {
-            if s.confirming { s.confirming = false }
-            else if s.browsing { s.query.set("") }
-            else { s.browsing = true; s.focus = false }
-        }
-        .Save => persist(mut s, false, mut out)
-        _ => ()
-    }
-}
-fn save(s: State) -> Vec<u8> {
-    if s.blocked || s.task is .Delete { return [] }
-    let sel = editor_selection(s.entry)
-    let subset = Book { serial: s.book.serial }
-    let active = selected(s.book)
-    for n in s.changes {
-        if n == active { continue }
-        if find_row(s.book, n) is .Some(i) { subset.rows.push(s.book.rows[i].clone()) }
-    }
-    if active > 0 { subset.rows.push(s.book.rows[s.book.current].clone()) }
-    order_rows(mut subset, active)
-    std.bytes.of_str(std.json.encode(Snapshot {
-        version: 3, book: move subset, anchor: sel.anchor, caret: sel.caret, focus: s.focus
-        query: s.query.value.clone(), browsing: s.browsing, flipped: s.flipped, changes: s.changes.clone()
-    }))
-}
-fn load(bytes: [u8]) -> Option<State> {
-    let t = try { std.text.from_utf8_slice(bytes)? } catch { std.Malformed => return .None }
-    let snap = (try std.json.decode<Snapshot>(t)).ok()?
-    if snap.version != 3 || !valid(snap.book) { return .None }
-    for n in snap.changes { if find_row(snap.book, n) is .None { return .None } }
-    let text = body(snap.book)
-    if !text.is_char_boundary(snap.anchor) || !text.is_char_boundary(snap.caret) { return .None }
-    let query = ui.TextField {}
-    query.set(snap.query)
-    .Some(State {
-        entry: editor(text, snap.anchor, snap.caret), focus: snap.focus, book: snap.book.clone()
-        browsing: snap.browsing, query: move query, flipped: snap.flipped, changes: snap.changes.clone()
-        status: if snap.changes.len() > 0 { "Edited" } else { "Ready" }
-    })
-}
-fn restore(mut s: State, draft: State) {
-    if s.blocked { return }
-    let active = selected(draft.book)
-    for row in draft.book.rows {
-        if find_row(s.book, row.id) is .Some(i) {
-            if s.book.rows[i].body.len == 0 || draft.changes.contains(row.id) {
-                s.book.rows[i].body = row.body.clone()
-            }
-        } else if draft.changes.contains(row.id) {
-            s.book.rows.push(row.clone())
-        }
-    }
-    if draft.book.serial > s.book.serial { s.book.serial = draft.book.serial }
-    order_rows(mut s.book, active)
-    let text = body(s.book)
-    let sel = if selected(s.book) == active && text == body(draft.book) {
-        editor_selection(draft.entry)
-    } else { ui.FieldSelection {} }
-    replace_editor(mut s.entry, text, sel)
-    s.focus = draft.focus
-    s.query = draft.query.clone()
-    s.flipped = draft.flipped
-    s.browsing = draft.browsing
-    s.changes = draft.changes.clone()
-    if s.changes.len() > 0 { s.status = "Edited" }
+    ""
 }

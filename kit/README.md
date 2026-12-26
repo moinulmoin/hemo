@@ -1,8 +1,8 @@
 # Paper controls
 
-`paper.blood` is copied into the app namespace by the generator. It uses
-Blood's `ui.View` and `ui.kit` types, dividers and feedback without native
-dependencies. All controls take owned messages or closures, not global state.
+`paper.blood` defines the controls. `theme.blood` defines the palette, text
+styles and editor styling. The generator copies both into the app namespace.
+Controls use Blood's `ui.View` and `ui.kit` and take owned messages or closures.
 
 - `paper(dark)` selects paired surface and ink colors. Set both `bg` and
   `color` on the root style so `kit_editor_style` can inherit them.
