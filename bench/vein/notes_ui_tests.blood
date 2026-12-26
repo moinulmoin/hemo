@@ -1,0 +1,27 @@
+namespace notes
+
+impl vein.App<Msg> for State {
+    fn init(mut s: State, mut c: vein.Cmds<Msg>) { init(mut s, mut c) }
+    fn view(s: State, mut v: vein.View<Msg>) { view(s, mut v) }
+    fn on(mut s: State, move m: Msg, mut c: vein.Cmds<Msg>) { on(mut s, move m, mut c) }
+}
+
+test "compact detail, search, explicit save and wide reload" {
+    let t = vein.Probe.open<State, Msg>(empty(), vein.Env { w: 390.0, h: 844.0, platform: .Ios })
+    t.answer(FILE, 1, "")
+    assert t.shows("note") && !t.shows("search")
+    assert t.state().titles[0] == "Note 0001" && t.state().draft == ""
+    t.tap("back")
+    assert t.state().visible.len() == COUNT
+    t.fill("search", "note 1000")
+    t.tap("Note 1000")
+    t.fill("note", "Updated\nBody match")
+    assert t.state().bodies[999] == ""
+    t.tap("save")
+    let w = vein.Probe.open<State, Msg>(empty(), vein.Env { w: 600.0, h: 800.0, platform: .Android })
+    w.answer(FILE, 0, t.file(FILE))
+    assert w.shows("search") && w.shows("note")
+    w.fill("search", "body MATCH")
+    w.tap("Updated")
+    assert w.state().draft == "Updated\nBody match"
+}

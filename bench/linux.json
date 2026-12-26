@@ -1,0 +1,40 @@
+{
+  "platform": "linux",
+  "graphics": "Xvfb software, 1100x760, Openbox, 1x",
+  "apps": {
+    "blood": {
+      "exe": "{out}/linux/release/notes/Notes",
+      "payload": ["{out}/linux/release/notes/Notes", "{out}/linux/release/notes/libwgpu_native.so"],
+      "search": [190,182], "list": [120,222,290,258],
+      "cwd": ".", "source": "examples/notes/app.blood",
+      "edit": ["\"Save\"", "\"Commit\""],
+      "clean": ["python3","-c","from pathlib import Path; import shutil; d=Path('.'+Path('tools/name').read_text().strip())/'linux/release'; shutil.rmtree(d) if d.exists() else None"],
+      "build": ["tools/build","linux","release"]
+    },
+    "tauri": {
+      "exe": "bench/tauri/target/release/notes",
+      "payload": ["bench/tauri/target/release/notes"],
+      "search": [190,124], "list": [110,166,290,200],
+      "cwd": "bench/tauri", "source": "bench/web/index.html",
+      "edit": [">Save<", ">Commit<"],
+      "clean": ["cargo","clean"], "build": ["cargo","build","--locked","--release"]
+    },
+    "electron": {
+      "exe": "bench/electron/dist/Notes-linux-x64/Notes",
+      "payload": ["bench/electron/dist/Notes-linux-x64"],
+      "search": [190,124], "list": [110,166,290,195],
+      "cwd": "bench/electron", "source": "bench/web/index.html",
+      "edit": [">Save<", ">Commit<"],
+      "clean": ["node","-e","for(const p of ['web','dist']) require('fs').rmSync(p,{recursive:true,force:true})"],
+      "build": ["npm","run","build"]
+    },
+    "flutter": {
+      "exe": "bench/flutter/generated/build/linux/x64/release/bundle/notes",
+      "payload": ["bench/flutter/generated/build/linux/x64/release/bundle"],
+      "search": [190,124], "list": [110,166,290,200],
+      "cwd": "bench/flutter/generated", "source": "bench/flutter/generated/lib/main.dart",
+      "edit": ["'Save'", "'Commit'"],
+      "clean": ["flutter","clean"], "build": ["flutter","build","linux","--release"]
+    }
+  }
+}

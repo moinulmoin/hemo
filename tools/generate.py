@@ -19,6 +19,7 @@ def descriptor(src):
     require(re.fullmatch(ident, d["namespace"]) and d["namespace"] not in ("pkg", "std", "ui"), "invalid namespace")
     require(re.fullmatch(r"[A-Za-z][A-Za-z0-9 _-]{0,62}", d["name"]) and not d["name"].endswith(" "), "invalid display name")
     require(re.fullmatch(r"[a-z][a-z0-9]*(\.[a-z][a-z0-9]*)+", d["id"]), "expected reverse DNS id")
+    require(re.fullmatch(r"[a-z0-9_.-]{0,96}", d.get("launchFiles", "")), "invalid launchFiles prefix")
     for key in ("session", "status", "focus"):
         if key in d:
             require(re.fullmatch(ident, d[key]), f"invalid {key} field")
@@ -37,7 +38,7 @@ def descriptor(src):
     return d
 
 
-def bindings(d):
+def bindings(d, source):
     fields = d.get("editors", [])
     session = f's.{d["session"]} = session' if "session" in d else ""
     focus = f's.{d["focus"]}' if "focus" in d else "false"
@@ -45,6 +46,13 @@ def bindings(d):
     status = f's.{d["status"]}.clone()' if "status" in d else '""'
     text = f'editor_text(s.{fields[0]["field"]})' if fields else '""'
     yield f'namespace {d["namespace"]}'
+    yield f'fn launch_prefix() -> str {{ "{d.get("launchFiles", "")}" }}'
+    yield f'fn window_title() -> str {{ "{d["name"]}" }}'
+    hooks = set(re.findall(r"^\s*(?:pub\s+)?fn\s+(restore|started)\s*\(", source, re.M))
+    restore = "restore(mut s, draft)" if "restore" in hooks else "s = draft.clone()"
+    started = "started(mut s, mut out)" if "started" in hooks else ""
+    yield f'fn app_restore(mut s: State, draft: State) {{ {restore} }}'
+    yield f'fn app_started(mut s: State, mut out: Vec<Request>) {{ {started} }}'
     yield f'fn bind_session(mut s: State, session: u64) {{ {session} }}'
     yield f'fn app_focus(s: State) -> bool {{ {focus} }}'
     yield f'fn set_app_focus(mut s: State, focus: bool) {{ {setter} }}'
@@ -125,22 +133,19 @@ def assemble(src, dest, target, mode):
                 else:
                     copy("tools", "smoke.blood")
                     (app / "smoke.blood").replace(app / "main.blood")
-    if mode == "dev" and (host / "agent-bridge").exists():
-        copy("agent/dev", "bridge.blood")
+    template = re.search(r"^namespace (\w+)", (runtime / "runtime.blood").read_text(), re.M)[1]
     for file in app.glob("*.blood"):
         if file.name == "main.blood" and target == "headless" and mode == "release" and (src / "test.blood").exists():
             continue
-        code = file.read_text().replace("namespace notes", "namespace " + ns)
-        code = re.sub(r'\bnotes\.(draw|on|main)\b', ns + r'.\1', code)
+        code = re.sub(r"^namespace \w+", "namespace " + ns, file.read_text(), flags=re.M)
+        code = re.sub(rf'\b{template}\.(draw|on|main)\b', ns + r'.\1', code)
         if file.name == "package.blood":
-            code = code.replace('name: "notes"', f'name: "{ns}"')
-            if '"device_start"' not in code:
-                code = code.replace('"app_session"', '"app_session", "device_start", "device_poll", "device_close"')
-        if file.name == "runner.blood":
-            code = code.replace('"Notes"', json.dumps(d["name"]))
+            code = code.replace(f'name: "{template}"', f'name: "{ns}"')
+            code = code.replace('"device_close"', '"device_close", "device_scan", "device_next", "device_end"')
         file.write_text(code)
-    (app / "bindings.blood").write_text("\n".join(bindings(d)) + "\n")
     shutil.copy2(src / "app.blood", app)
+    generated = bindings(d, (app / "app.blood").read_text())
+    (app / "bindings.blood").write_text("\n".join(generated) + "\n")
     (dest / "sources.json").write_text(json.dumps({str(app / "app.blood"): str(src / "app.blood")}))
     if mode == "dev":
         subprocess.run([sys.executable, "agent/generate.py", src, app], check=True)
