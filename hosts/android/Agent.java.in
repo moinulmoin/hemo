@@ -27,6 +27,7 @@ import org.json.JSONObject;
 public final class Agent extends Instrumentation {
     private static final ArrayBlockingQueue<byte[]> frames = new ArrayBlockingQueue<>(1);
     private static volatile File sandbox;
+    private static byte[] draft;
     private volatile Main main;
     private UiAutomation automation;
 
@@ -36,6 +37,12 @@ public final class Agent extends Instrumentation {
 
     static void publish(byte[] data) {
         frames.offer(data);
+    }
+
+    static synchronized byte[] takeDraft() {
+        byte[] bytes = draft;
+        draft = null;
+        return bytes;
     }
 
     @Override public void onCreate(Bundle args) {
@@ -61,6 +68,10 @@ public final class Agent extends Instrumentation {
             String token = setup.getString("token");
             String session = setup.getString("session");
             if (!token.matches("[0-9a-f]{64}") || !session.matches("[0-9a-f]{32}")) return;
+            synchronized (Agent.class) {
+                draft = android.util.Base64.decode(setup.optString("draft"), android.util.Base64.NO_WRAP);
+                if (draft.length > 65536) return;
+            }
             sandbox = new File(context.getCacheDir(), "trace-" + session);
             Files.createDirectories(sandbox.toPath());
             automation = getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES);
@@ -92,9 +103,9 @@ public final class Agent extends Instrumentation {
 
     private String command(JSONObject req) throws Exception {
         String op = req.getString("op");
-        if (op.equals("see")) {
+        if (op.equals("see") || op.equals("snapshot")) {
             frames.clear();
-            if (!main.view.postEvent(43, null)) return error("HostClosed");
+            if (!main.view.postEvent(op.equals("snapshot") ? 44 : 43, null)) return error("HostClosed");
             byte[] data = frames.poll(3, TimeUnit.SECONDS);
             return data == null ? error("Timeout") : new String(data, StandardCharsets.UTF_8);
         }

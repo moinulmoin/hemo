@@ -2,7 +2,6 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 U=${1:?pass path to v0.0.24/pkg/ui}
-export PATH="$HOME/.blood/bin:$PATH"
 S=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/android-sdk}}
 export ANDROID_NDK_HOME=${ANDROID_NDK_HOME:-$S/ndk/29.0.14206865}
 B=$S/build-tools/35.0.0
@@ -48,7 +47,7 @@ fi
 "$B/zipalign" -c -P 16 4 view.apk
 if [[ $APP_MODE == release ]]; then
     for entry in AndroidManifest.xml classes.dex lib/arm64-v8a/libnotes.so; do
-        if unzip -p view.apk "$entry" | LC_ALL=C grep -aE 'app/notes/Agent|android_agent_write|APP_AGENT_TOKEN|NativeAgent' >/dev/null; then
+        if unzip -p view.apk "$entry" | LC_ALL=C grep -aE 'app/notes/Agent|android_agent_(draft|write)|APP_AGENT_TOKEN|NativeAgent' >/dev/null; then
             echo "ReleaseViolation: development code in $entry" >&2
             exit 1
         fi

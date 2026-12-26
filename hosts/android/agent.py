@@ -43,6 +43,19 @@ def exchange(request, timeout):
 def session():
     directory = Path(os.environ["APP_FILES_DIR"])
     state = directory / "android-session"
+    watch = os.environ.get("APP_DEV_WATCH") == "1"
+    draft = b""
+    if watch:
+        source = Path(os.environ.get("APP_DRAFT_FILE", ""))
+        if not source.is_absolute():
+            respond({"error": "InvalidDraft", "message": "APP_DRAFT_FILE must be absolute"})
+            return
+        if source.exists():
+            with source.open("rb") as f:
+                draft = f.read(65537)
+            if len(draft) > 65536:
+                respond({"error": "TooLarge", "message": "Android draft exceeds 65536 bytes"})
+                return
     if os.environ.get("APP_AGENT_REOPEN") != "1":
         support = adb("shell",
                       "getprop ro.product.cpu.abilist; getprop ro.dalvik.vm.native.bridge; "
@@ -55,11 +68,12 @@ def session():
             respond({"error": "Unsupported", "message": "Android ARM translation needs F16C; "
                       "use an arm64 device or a hardware-accelerated emulator"})
             return
-        state.write_text(secrets.token_hex(16))
+        if not watch or not state.exists():
+            state.write_text(secrets.token_hex(16))
         adb("install", "-r", str(apk), timeout=20)
     adb("shell", "am", "force-stop", package)
     private("mkdir -p cache && rm -f cache/NativeAgent.request cache/NativeAgent.response")
-    send("init", {"session": state.read_text()})
+    send("init", {"session": state.read_text(), "draft": base64.b64encode(draft).decode("ascii")})
     process = subprocess.Popen([binary, "shell", "am", "instrument", "-w", package + "/app.notes.Agent"],
                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
     try:

@@ -1,6 +1,17 @@
 namespace notes
 
 @derive(std.Json)
+struct AndroidDraft { snapshot: Vec<u8> }
+
+fn android_start(launch: Launch, env: Env, snapshot: [u8]) -> Runtime needs { Bridge } {
+    let buf: Vec<u8> = []
+    buf.resize_u8(65536, 0u8)
+    let n = Bridge.draft(mut buf)
+    if n > 0 && n <= buf.len() { return start(launch, env, buf[0..n]) }
+    start(launch, env, snapshot)
+}
+
+@derive(std.Json)
 struct AndroidNode { id: str, uid: u64, name: str, role: u8, x: f32, y: f32, focused: bool }
 @derive(std.Json)
 struct AndroidFrame { nodes: Vec<AndroidNode>, text: str, status: str, pending: u64 }

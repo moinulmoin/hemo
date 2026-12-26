@@ -26,12 +26,18 @@ if os.environ["APP_MODE"] == "dev":
     with Path("files.c").open("a") as out:
         out.write(Path("agent.c.in").read_text())
     package = Path("package.blood")
-    package.write_text(package.read_text().replace('"android_preview"', '"android_preview", "android_agent_write"'))
+    package.write_text(package.read_text().replace('"android_preview"',
+                        '"android_preview", "android_agent_write", "android_agent_draft"'))
     host = Path("host.blood")
-    host.write_text(host.read_text().replace('fn preview(amount:', '''
+    host.write_text(host.read_text().replace("start(launch_data()", "android_start(launch_data()")
+                    .replace('fn preview(amount:', '''
+    fn draft(mut bytes: [u8]) -> u64 = "android_agent_draft";
     fn publish(frame: [u8]) = "android_agent_write";
     fn preview(amount:''').replace("if a == 1 {", """if a == 43 {
             Bridge.publish(std.bytes.of_str(std.json.encode(inspect_android(h.surface.inner.window, h.app))))
+        }
+        if a == 44 {
+            Bridge.publish(std.bytes.of_str(std.json.encode(AndroidDraft { snapshot: draft_bytes(h.app.state) })))
         }
         if a == 1 {"""))
     main = Path("Main.java")
