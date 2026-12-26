@@ -13,4 +13,4 @@ for a; do
     esac
     args+=("$a")
 done
-/usr/bin/clang-19 "${args[@]}"
+exec "${BLOOD_WIN_CLANG:-/usr/bin/clang-19}" "${args[@]}"

@@ -1,8 +1,21 @@
 # Windows x64
 
-Cross-build on Linux with Blood 0.0.24, LLVM 19 (clang, lld, llvm-rc),
-ImageMagick `convert`, NSIS 3 and an xwin 0.10.0 x86_64 SDK/CRT splat.
-From the repository root:
+Cross-build with Blood 0.0.24 and an xwin 0.10.0 x86_64 SDK/CRT splat.
+Linux requires LLVM 19 (clang, lld, llvm-rc), ImageMagick and NSIS 3.
+On Apple Silicon macOS, install the Homebrew tools and prepare the SDK
+once (after reviewing the Microsoft license):
+
+```sh
+brew install xwin llvm lld makensis imagemagick
+export XWIN="$HOME/.cache/xwin/splat"
+xwin --accept-license --arch x86_64 splat --disable-symlinks --output "$XWIN"
+```
+
+Omit `--disable-symlinks` on case-sensitive filesystems. The build hook
+locates Homebrew LLVM and LLD without changing the system compiler. Blood
+0.0.24 recognizes `INCLUDE` for Windows targets; no sysroot workaround for
+[blood#1668](https://github.com/anomalyco/blood/issues/1668) is needed.
+On either host, from the repository root:
 
 ```sh
 export XWIN=/absolute/path/to/splat
