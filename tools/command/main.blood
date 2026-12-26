@@ -47,6 +47,24 @@ fn parse(args: Vec<str>, mut o: Options) -> bool {
     true
 }
 
+fn scaffold(dest: str, template: str) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let base = if template == "blank" { "tools/blank" } else { "examples/notes" }
+    let slug = std.text.trim(std.sys.Fs.read_text("tools/name")?)
+    let skill = "skills/blood-app/SKILL.md"
+    let guide = std.sys.Fs.read_text("docs/AGENTS.md")?
+    let instructions = std.sys.Fs.read_text(skill)?
+    std.sys.Fs.create_dir(dest)?
+    std.sys.Fs.make_dir_all("$dest/.agents/skills/blood-app")?
+    let files: Vec<str> = ["app.blood", "app.json", "ids.json", "icon.png", "test.blood"]
+    for file in files {
+        if std.sys.Fs.exists("$base/$file")? {
+            let _ = std.sys.Fs.copy_file("$base/$file", "$dest/$file")?
+        }
+    }
+    std.sys.Fs.write("$dest/AGENTS.md", std.bytes.of_str(std.text.replace(guide, "{{name}}", slug)))?
+    std.sys.Fs.write("$dest/.agents/$skill", std.bytes.of_str(std.text.replace(instructions, "{{name}}", slug)))?
+}
+
 fn run(o: Options, args: Vec<str>, stream: bool) -> u8 needs { std.sys.Process, std.sys.Stdio } {
     let cmd = std.sys.argv_command(args)
     cmd.stdout = if stream { .Inherit } else { .Capture }
@@ -94,8 +112,15 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys
         if o.rest.len() != 1 || (o.template != "blank" && o.template != "notes") {
             return report(o, 2, "Usage", "Expected a new directory and a valid template", usage)
         }
-        args.push(o.rest[0].clone())
-        args.push(o.template.clone())
+        let dest = std.path.join(caller, o.rest[0])
+        if (try std.sys.Fs.exists(dest)).ok() ?? false {
+            return report(o, 2, "Usage", "$dest already exists", "Choose an unused directory")
+        }
+        let made: Option<()> = try scaffold(dest, o.template)
+        if made is .None {
+            return report(o, 1, "Scaffold", "Could not create $dest", "Check the parent directory exists and is writable")
+        }
+        return report(o, 0, "", dest, "")
     } else {
         if o.rest.len() != 0 || !(v == "doctor" || v == "dev" || v == "build" || v == "check" || v == "test") {
             return report(o, 2, "Usage", "Unknown command or argument", usage)

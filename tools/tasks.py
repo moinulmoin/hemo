@@ -32,24 +32,6 @@ def metadata():
     return d
 
 
-def new():
-    path, template = OPTIONS
-    dest = CALLER / path
-    if dest.exists():
-        raise Failure(f"{dest} already exists; choose an unused directory", 2)
-    base = ROOT / ("tools/blank" if template == "blank" else "examples/notes")
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
-        stage = Path(tmp) / "app"
-        shutil.copytree(base, stage)
-        for src, out in [("docs/AGENTS.md", "AGENTS.md"),
-                         ("skills/blood-app/SKILL.md", ".agents/skills/blood-app/SKILL.md")]:
-            (stage / out).parent.mkdir(parents=True, exist_ok=True)
-            (stage / out).write_text(Path(src).read_text().replace("{{name}}", SLUG))
-        stage.rename(dest)
-    print(dest)
-
-
 def doctor():
     machine = os.environ["APP_SYSTEM"]
     targets = {"Linux": ("linux", "headless", "android", "windows"),
@@ -88,7 +70,8 @@ def run(cmd, cwd=ROOT):
     result = subprocess.run(cmd, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT, text=True, errors="replace")
     if result.returncode:
-        log = result.stdout
+        log = "\n".join(line for line in result.stdout.splitlines() if not
+                        re.match(r"^(blood 0\.0\.24 |patching file |pkg: \d+ verified|ok: built |.*: OK$)", line))
         for file in ("app.blood", "test.blood"):
             original = SRC / file
             if original.exists():
@@ -174,8 +157,6 @@ def watch():
 
 
 def main():
-    if VERB == "new":
-        return new()
     if VERB == "doctor":
         return doctor()
     if VERB in ("ui", "record", "replay", "mcp"):
