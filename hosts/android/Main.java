@@ -28,6 +28,7 @@ public class Main extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        Device.attach(this);
         boolean dark = (getResources().getConfiguration().uiMode &
                 Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
         if (!files(getFilesDir().getAbsolutePath(), dark)) throw new IllegalStateException("files directory");
@@ -59,5 +60,10 @@ public class Main extends Activity {
     @Override public void onPause() {
         view.postEvent(2, new byte[0]);
         super.onPause();
+    }
+
+    @Override public void onDestroy() {
+        Device.detach(this);
+        super.onDestroy();
     }
 }
