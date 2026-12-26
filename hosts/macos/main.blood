@@ -1,0 +1,56 @@
+namespace notes
+
+fn shell(r: Runtime, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
+    let spec = ui.app.WindowSpec.standard(820.0, 580.0)
+    spec.theme = if r.env.dark { .Dark } else { .Light }
+    spec.motion = if r.env.reduced_motion { .Reduced } else { .Full }
+    sh.window_with(ui.app.MAIN, app_title(), spec)
+    sh.on_change(|info| .Host(.Window(info.w, info.focused)))
+}
+fn update(mut r: Runtime, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    ui.App.on(mut r, msg, mut cmds)
+}
+fn desktop_draw(_id: ui.app.Main, r: Runtime, mut v: ui.View<Msg>) {
+    ui.App.draw(r, mut v)
+}
+pub fn main() -> u8 {
+    provide { ui.WindowHost, Storage, Apple } {
+        Apple.setup()
+        let bytes: Vec<u8> = []
+        bytes.resize_u8(65536, 0u8)
+        let n = Apple.draft(mut bytes)
+        let r = start(launch_data(), environment(.MacOS), bytes[0..n])
+        let rt = ui.app.Runner.open<ui.app.Main, Msg>()
+        defer rt.close()
+        let active = false
+        while rt.next(mut r, shell, desktop_draw, update) {
+            let env = environment(.MacOS)
+            if env.dark != r.env.dark || env.reduced_motion != r.env.reduced_motion || env.text_scale != r.env.text_scale {
+                env.size = r.env.size
+                r.env = move env
+                rt.invalidate_all()
+            }
+            for i in 0..editor_count() {
+                if receive_edit(mut r, i) is .Some(msg) {
+                    let _ = rt.send(mut r, ui.app.MAIN, move msg, update)
+                }
+            }
+            if service_step(mut r) is .Some(msg) {
+                let _ = rt.send(mut r, ui.app.MAIN, move msg, update)
+            }
+            if pending_count(r) > 0 { rt.wake_now() }
+            if active != r.active {
+                active = r.active
+                if !active { Apple.save(draft_bytes(r.state)) }
+            }
+            if rt.find_slot(ui.app.MAIN) is .Some(ix) {
+                if rt.take_slot(ix) is .Some(slot) {
+                    project(slot.session.scene, r)
+                    rt.restore_slot(ix, move slot)
+                }
+            }
+        }
+        service_close(mut r)
+    }
+    0u8
+}

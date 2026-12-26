@@ -1,0 +1,16 @@
+Package {
+    name: "notes"
+    entry: "notes.main"
+    deps: [
+        Dep { name: "ui", source: .Path { path: "../pkg/ui" }, allow_ffi: true }
+        Dep { name: "ui.app", source: .Path { path: "../pkg/ui/app" }, allow_ffi: true }
+    ]
+    ffi: Ffi {
+        symbols: ["apple_*", "app_session", "note_read", "note_write", "device_start", "device_poll", "device_close"]
+        macos: Link {
+            c_sources: ["Apple.m", "storage.c", "apple_device.m"]
+            c_flags: ["-std=c23", "-fobjc-arc"]
+            frameworks: ["AppKit", "ScreenCaptureKit"]
+        }
+    }
+}
