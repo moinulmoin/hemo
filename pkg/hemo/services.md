@@ -35,6 +35,23 @@ device calls. `responses` is FIFO; exhaustion returns `Failed(Network)`.
 Inspect `requests`, `links`, `files`, `settings`, `document` and `clipboard`
 on the memory object. See `tests/main.blood`.
 
+## Launching a collection
+
+Set `"launchFiles": "note-"` in app.json to preload matching app files in
+`Launch.files` before `init`. Entries are `MemoryItem { key, value }`, including
+the prefix in the key, in filesystem order. An absent or empty prefix disables
+preloading. The native cursor reads one file at a time without the `ListFiles`
+reply limit. Each file is capped at 65,536 UTF-8 bytes; the resulting collection
+must fit memory. This opt-in synchronous scan adds startup latency.
+
+Failure to enumerate or read a matching file, or malformed UTF-8, sets
+`Launch.read_error` and discards the partial collection. A failed launch read
+also suppresses draft restoration and the optional `started` hook. On success,
+optional `restore(mut s: State, draft: State)` can merge a UI draft into the
+loaded library instead of replacing it. `started(mut s: State, mut out:
+Vec<Request>)` runs after initialization and any draft restoration. Keep
+migrations idempotent; only mark them complete after successful results.
+
 ## Host integration
 
 After dispatch, call `service_step(mut r)` once, deliver its optional message on
@@ -44,12 +61,13 @@ operation at a time per runtime. The C worker owns copied inputs and only
 publishes data; no Blood or UI pointer escapes. `.Cancel(ticket)` suppresses
 queued work. For running operations it discards the outcome after the worker
 finishes; it cannot undo a rename, clipboard write, HTTP request or URL launch.
-Close abandons pending replies, not a persistence barrier. The one initial
-launch-document read still runs synchronously before `init(Launch)`; all
+Close abandons pending replies, not a persistence barrier. The initial
+launch-document and opt-in collection reads run synchronously before `init(Launch)`; all
 subsequent storage requests run on workers.
 
-Copy the sibling headers and declare `device_start`, `device_poll` and
-`device_close` as FFI symbols alongside `app_session`, `note_read` and
+Copy the sibling headers and declare `device_start`, `device_poll`,
+`device_close`, `device_scan`, `device_next` and `device_end` as FFI symbols
+alongside `app_session`, `note_read` and
 `note_write`. The opaque worker handle has one owner. Poll returns 0 while
 busy, 1 for saved, negative codes for errors, otherwise `2 + byteCount +
 100000 * tag` (tag 0 text, 1 file list, 100–599 HTTP status). Close once.
