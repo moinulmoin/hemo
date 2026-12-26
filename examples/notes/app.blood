@@ -188,17 +188,20 @@ fn dynamic_id(s: State, id: ui.Id) -> str {
     }
     ""
 }
-fn sidebar(s: State, mut v: ui.View<Msg>, p: Paper, env: Env, field: ui.Id) {
+fn sidebar(s: State, mut v: ui.View<Msg>, p: Paper, env: Env, field: ui.Id, short: bool) {
     let wide = env.size is .Regular
-    let top = if env.platform is .MacOS { 28.0 } else { 16.0 }
-    let rail = v.style(ui.Style { bg: .Some(p.rail), pad: ui.Insets { top, left: 16.0, right: 16.0, bottom: 16.0 } })
+    let edge = if short { 4.0 } else { 16.0 }
+    let top = if env.platform is .MacOS { 28.0 } else { edge }
+    let rail = v.style(ui.Style { bg: .Some(p.rail), pad: ui.Insets { top, left: 16.0, right: 16.0, bottom: edge } })
     let width: ui.Sizing = if wide { .Fixed(264.0) } else { .Fill }
-    v.col("sidebar", ui.Box { w: width, h: .Fill, gap: 12.0, style: rail }) { mut v =>
-        v.row("top", ui.Box { align: .Center }) { mut v =>
-            let heading = type_style(mut v, p.ink, 27.0, ui.FACE_BOLD)
-            v.text_box("heading", "Notes", .Fill, .Hug, heading)
-            v.describe_heading()
-            kit_button(mut v, "new", "+ New", .New(field), p, .Primary)
+    v.col("sidebar", ui.Box { w: width, h: .Fill, gap: if short { 4.0 } else { 12.0 }, style: rail }) { mut v =>
+        if !short || s.book.rows.len() == 0 {
+            v.row("top", ui.Box { align: .Center }) { mut v =>
+                let heading = type_style(mut v, p.ink, 27.0, ui.FACE_BOLD)
+                v.text_box("heading", "Notes", .Fill, .Hug, heading)
+                v.describe_heading()
+                kit_button(mut v, "new", "+ New", .New(field), p, .Primary)
+            }
         }
         let query = std.text.trim_view(s.query.value)
         let matches: Vec<u64> = []
@@ -223,16 +226,19 @@ fn sidebar(s: State, mut v: ui.View<Msg>, p: Paper, env: Env, field: ui.Id) {
                 }
             }
         }
-        ui.kit.divider_h(mut v, "rule", p.theme)
-        let count = if matches.len() == 1 { "1 note" } else { "${matches.len()} notes" }
-        form_row(mut v, "footer", count, p) { mut v =>
-            kit_button(mut v, "theme", if p.theme is .Dark { "Light" } else { "Dark" }, .Theme, p, .Ghost)
+        if !short {
+            ui.kit.divider_h(mut v, "rule", p.theme)
+            let count = if matches.len() == 1 { "1 note" } else { "${matches.len()} notes" }
+            form_row(mut v, "footer", count, p) { mut v =>
+                kit_button(mut v, "theme", if p.theme is .Dark { "Light" } else { "Dark" }, .Theme, p, .Ghost)
+            }
         }
     }
 }
-fn detail(s: State, mut v: ui.View<Msg>, p: Paper, wide: bool) {
+fn detail(s: State, mut v: ui.View<Msg>, p: Paper, wide: bool, short: bool) {
     let inset = if wide { 24.0 } else { 14.0 }
-    v.col("detail", ui.Box { h: .Fill, gap: 14.0, pad: ui.Insets.xy(inset, 16.0) }) { mut v =>
+    let pad = ui.Insets.xy(inset, if short { 4.0 } else { 16.0 })
+    v.col("detail", ui.Box { h: .Fill, gap: if short { 4.0 } else { 14.0 }, pad }) { mut v =>
         if s.book.rows.len() == 0 {
             notice(mut v, "empty", "No notes yet", "Choose New to start writing.", p, false)
         } else {
@@ -243,20 +249,22 @@ fn detail(s: State, mut v: ui.View<Msg>, p: Paper, wide: bool) {
                 kit_button(mut v, "delete", "Delete", .Delete, p, .Danger)
                 kit_button(mut v, "save", "Save", .Save, p, .Primary)
             }
-            ui.kit.divider_h(mut v, "rule", p.theme)
-            let row = s.book.rows[s.book.current]
-            v.row("meta", ui.Box { align: .Center, h: .Fixed(34.0), gap: 10.0 }) { mut v =>
-                let stripe = v.style(ui.Style { bg: .Some(p.accent), radius: 2.0 })
-                v.rect("stripe", ui.Box { w: .Fixed(4.0), h: .Fixed(22.0), style: stripe })
-                v.decorative()
-                let heading = type_style(mut v, p.ink, 21.0, ui.FACE_SEMIBOLD)
-                v.text_box("title", note_title(row), .Fill, .Hug, heading)
-                v.describe_heading()
-                let count = if row.body.len == 0 { 0u64 } else { std.text.count(row.body, "\n") + 1 }
-                let info = type_style(mut v, p.quiet, 13.0, ui.FACE_REGULAR)
-                v.text("lines", if count == 1 { "1 line" } else { "${count} lines" }, info)
+            if !short {
+                ui.kit.divider_h(mut v, "rule", p.theme)
+                let row = s.book.rows[s.book.current]
+                v.row("meta", ui.Box { align: .Center, h: .Fixed(34.0), gap: 10.0 }) { mut v =>
+                    let stripe = v.style(ui.Style { bg: .Some(p.accent), radius: 2.0 })
+                    v.rect("stripe", ui.Box { w: .Fixed(4.0), h: .Fixed(22.0), style: stripe })
+                    v.decorative()
+                    let heading = type_style(mut v, p.ink, 21.0, ui.FACE_SEMIBOLD)
+                    v.text_box("title", note_title(row), .Fill, .Hug, heading)
+                    v.describe_heading()
+                    let count = if row.body.len == 0 { 0u64 } else { std.text.count(row.body, "\n") + 1 }
+                    let info = type_style(mut v, p.quiet, 13.0, ui.FACE_REGULAR)
+                    v.text("lines", if count == 1 { "1 line" } else { "${count} lines" }, info)
+                }
             }
-            if s.status == "Save failed" || s.status == "Too large" {
+            if !short && (s.status == "Save failed" || s.status == "Too large") {
                 ui.kit.callout(mut v, "save-error", .Danger, s.status,
                     if s.status == "Too large" { "Limit: 64 KiB per note." } else { "Check storage and try again." }, p.theme)
             }
@@ -267,6 +275,8 @@ fn detail(s: State, mut v: ui.View<Msg>, p: Paper, wide: bool) {
 fn draw(s: State, env: Env, mut v: ui.View<Msg>) {
     let p = paper(env.dark != s.flipped)
     let wide = env.size is .Regular
+    let height = if env.height > 0.0 { env.height } else { v.height() }
+    let short = height > 0.0 && height < 220.0
     let field = if env.platform is .Linux || env.platform is .Headless { editor_id().child("line0") } else { editor_id() }
     let page = v.style(ui.Style { bg: .Some(p.page), color: .Some(p.ink) })
     v.row("root", ui.Box { h: .Fill, style: page }) { mut v =>
@@ -281,7 +291,7 @@ fn draw(s: State, env: Env, mut v: ui.View<Msg>) {
             }
         } else {
             kit_navigation(mut v, wide, s.browsing || s.book.rows.len() == 0,
-                |mut v| sidebar(s, mut v, p, env, field), |mut v| detail(s, mut v, p, wide))
+                |mut v| sidebar(s, mut v, p, env, field, short), |mut v| detail(s, mut v, p, wide, short))
             let mods = ui.Mods { cmd: true }
             v.key(.Char { ch: 115 }, mods, .Save)
             v.key(.Char { ch: 110 }, mods, .New(field))
