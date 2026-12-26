@@ -50,6 +50,7 @@ def declarations(directory):
     paths, lines = {}, {}
     for path in app_files(directory):
         scan(path, paths, lines)
+    declared = dict(paths)
     manifest = directory / "app.json"
     if manifest.exists():
         for editor in json.loads(manifest.read_text(encoding="utf-8")).get("editors", []):
@@ -62,6 +63,18 @@ def declarations(directory):
             leaf = path.split("/")[-1]
             if leaf in lines:
                 lines.setdefault(key, lines[leaf])
+        parents = {}
+        for full in paths.keys() - declared.keys():
+            parts = full.split("/")
+            for index in range(1, len(parts) - 1):
+                suffix = "/".join(parts[index:])
+                if suffix in declared:
+                    parents.setdefault(suffix.rsplit("/", 1)[0], set()).add(full.rsplit("/", 1)[0])
+        for path, key in declared.items():
+            prefix, _, leaf = path.rpartition("/")
+            roots = parents.get(prefix, set())
+            if len(roots) == 1:
+                paths.setdefault(next(iter(roots)) + "/" + leaf, key)
     return paths, lines
 
 

@@ -27,6 +27,11 @@ with tempfile.TemporaryDirectory() as tmp:
     (directory / "panel.blood").write_text(panel)
     (directory / "test.blood").write_text(panel)
     assert declarations(directory)[1]["next"] == ("panel.blood", 2, "panel")
+    (directory / "panel.blood").write_text('v.row("bar", box) { mut v =>\n    v.button("go", "Go", .Go)\n    v.button("next", "Next", .Next)\n}')
+    (directory / "ids.json").write_text('{"go":"root/bar/go"}')
+    assert declarations(directory)[0]["root/bar/next"] == "next"
+    (directory / "ids.json").write_text('{"go":"root/bar/go","other":"second/bar/go"}')
+    assert "root/bar/next" not in declarations(directory)[0]
 
 binary = OUTPUT / "headless/dev/notes/Notes"
 bad = subprocess.run([binary], env={**os.environ, "APP_AGENT_TOKEN": "a" * 64},

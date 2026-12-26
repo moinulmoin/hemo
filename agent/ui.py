@@ -58,6 +58,23 @@ def xdo(*args):
     return sp.check_output(["xdotool", *map(str, args)], text=True, timeout=5).strip()
 
 
+def check_keyboard():
+    import ctypes
+    x = ctypes.CDLL("libX11.so.6")
+    x.XOpenDisplay.restype = ctypes.c_void_p
+    display = ctypes.c_void_p(x.XOpenDisplay(None))
+    if not display:
+        raise Failure("Unavailable", "cannot connect to X11")
+    try:
+        keys = ctypes.create_string_buffer(32)
+        x.XQueryKeymap(display, keys)
+        held = [k for k in range(256) if keys.raw[k // 8] & (1 << (k % 8))]
+        if held:
+            raise Failure("KeyboardBusy", "release held keys or use a fresh X display", keycodes=held)
+    finally:
+        x.XCloseDisplay(display)
+
+
 class Host(Transport):
     def open(self):
         super().open()
@@ -187,7 +204,10 @@ class Host(Transport):
             raise ValueError("expected id, ref or role and name")
         matches = [n for n in frame["nodes"] if all(n[k] == v for k, v in selector.items())]
         if len(matches) != 1:
-            raise Failure("Ambiguous" if matches else "Stale", "stale or ambiguous target; run see", matches=len(matches))
+            fix = "run see to choose a unique ID" if matches else "run ui run --build see; check ids.json for wrapped controls"
+            if op == "type" and not matches:
+                fix = "use 'tap ID' then 'type ID TEXT'; run see for IDs"
+            raise Failure("Ambiguous" if matches else "Stale", f"stale or ambiguous target; {fix}", matches=len(matches))
         node = matches[0]
         self.control = node["id"] or {"role": node["role"], "name": node["name"]}
         self.source = node["source"]
@@ -201,6 +221,8 @@ class Host(Transport):
                 for n in frame["nodes"]))
             if node["role"] != "editor" or not focused:
                 raise ValueError("tap the editor before typing")
+            if self.target == "linux":
+                check_keyboard()
             left = step.get("left", 0)
             if type(left) is not int or not 0 <= left <= 4096:
                 raise ValueError("invalid left count")

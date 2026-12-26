@@ -28,14 +28,18 @@ name (default 2500 ms, override with `--timeout-ms`); in a trace or MCP, use
 `{"op":"wait","until":{"control":"status","name":"Saved"},"timeout_ms":2500}`.
 Use `shot` once with `--out FILE`. `run` prints compact changes by default;
 `--json` returns full protocol rows. `ui see --compact` lists IDs, roles and
-names only, with `*` indicating focus.
+names only, with `*` indicating focus. On Linux, `KeyboardBusy` means the
+display has held keys. Release them or use a fresh private X display. The
+controller will not clear another application's key state.
 
 Other UI invocations start a fresh dev app. `ui TRACE` accepts JSON v1 (or `-` for
 stdin); put dependent steps in a single trace. Direct `ui type ID TEXT` taps
 first; in a trace, tap explicitly. `reopen` starts a new process with the same
 data and invalidates references. Use one literal widget key per line; for
 nonliteral container paths provide `ids.json` mapping control ID to slash-separated
-key path. An optional `fn dynamic_id(s: State, id: ui.Id) -> str` can resolve row
+key path. A mapped sibling can anchor the parent path of other literal keys
+in the same helper; explicitly map controls under ambiguous parents. Rebuild
+after changing these declarations. An optional `fn dynamic_id(s: State, id: ui.Id) -> str` can resolve row
 keys at runtime; return `""` for unknown keys. Role and name must match exactly.
 
 `see` gives the visible frame. Other steps report changed app text, status,
