@@ -131,7 +131,7 @@ def main():
     run("tar.exe", "xzf", source, "-C", dest, "--strip-components=1", f"blood-{rev}/pkg")
     checksums = Path("patches/SHA256SUMS").read_text().splitlines()
     prefix = dest.relative_to(ROOT).as_posix()
-    patches = {"composition.patch": [], "windows-atlas.patch": []}
+    patches = {"composition.patch": [], "windows-atlas.patch": [], "field-geometry.patch": []}
     if args.headless:
         patches["linux-host.patch"] = [f"--exclude={prefix}/pkg/ui/package.blood", f"--include={prefix}/pkg/ui/*.blood"]
     for name, filters in patches.items():

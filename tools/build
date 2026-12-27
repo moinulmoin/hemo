@@ -46,6 +46,7 @@ if [[ $mode == release || ! -f $dest/pkg/ui/package.blood || ! -f $dest/.pkg-sta
                 wayland-scanner private-code "$xml" "$prefix-protocol.c"
             fi ;;
     esac
+    patch -d "$dest" -p1 < patches/field-geometry.patch
     if [[ -n ${APP_HOT_HOST:-} ]]; then patch -d "$dest" -p1 < patches/reload.patch; fi
     echo "$stamp" > "$dest/.pkg-stamp"
 fi

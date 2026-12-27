@@ -79,10 +79,45 @@ static NSDictionary *command(NSDictionary *q) {
             if (!surface.input.isFirstResponder) break;
             if ([op isEqual:@"type"]) [surface.input insertText:q[@"text"]];
             else if ([op isEqual:@"enter"]) [surface.input insertText:@"\n"];
+            else if ([op isEqual:@"select"]) {
+                NSInteger count = [q[@"text"] integerValue];
+                NSString *s = surface.input.text ?: @"";
+                if (count < 0) count = 0;
+                if (count > (NSInteger)s.length) count = (NSInteger)s.length;
+                UITextPosition *start = [surface.input beginningOfDocument];
+                UITextPosition *end = [surface.input positionFromPosition:start offset:count];
+                if (!start || !end) break;
+                surface.input.selectedTextRange = [surface.input textRangeFromPosition:start toPosition:end];
+                if ([surface.input.delegate respondsToSelector:@selector(textFieldDidChangeSelection:)])
+                    [surface.input.delegate textFieldDidChangeSelection:surface.input];
+            }
             else return failure(@"Unsupported single-line action");
 #else
             id responder = window().firstResponder;
             if (![responder isKindOfClass:NSClassFromString(@"UiMetalView")]) break;
+            if ([op isEqual:@"select"]) {
+                NSWindow *w = window();
+                NSInteger count = [q[@"text"] integerValue];
+                for (NSView *v in w.contentView.subviews)
+                    if ([v isKindOfClass:NSClassFromString(@"UiMetalView")]) [w makeFirstResponder:v];
+                [NSApp postEvent:[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:0
+                    timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:w.windowNumber context:nil
+                    characters:@"\uf729" charactersIgnoringModifiers:@"\uf729" isARepeat:NO keyCode:115] atStart:NO];
+                for (NSInteger i = 0; i < count; i++) {
+                    NSEvent *down = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint
+                        modifierFlags:NSEventModifierFlagShift timestamp:NSProcessInfo.processInfo.systemUptime
+                        windowNumber:w.windowNumber context:nil characters:@"\uf703"
+                        charactersIgnoringModifiers:@"\uf703" isARepeat:NO keyCode:124];
+                    NSEvent *up = [NSEvent keyEventWithType:NSEventTypeKeyUp location:NSZeroPoint
+                        modifierFlags:NSEventModifierFlagShift timestamp:NSProcessInfo.processInfo.systemUptime
+                        windowNumber:w.windowNumber context:nil characters:@"\uf703"
+                        charactersIgnoringModifiers:@"\uf703" isARepeat:NO keyCode:124];
+                    [NSApp postEvent:down atStart:NO];
+                    [NSApp postEvent:up atStart:NO];
+                }
+                wake();
+                return ok;
+            }
             if (![op isEqual:@"type"]) return failure(@"Unsupported single-line action");
             [responder insertText:q[@"text"] replacementRange:NSMakeRange(NSNotFound,0)];
             wake();

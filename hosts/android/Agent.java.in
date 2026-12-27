@@ -144,6 +144,12 @@ public final class Agent extends Instrumentation {
                                 Math.max(0, editor.getSelectionStart()), editor.getSelectionStart() > 0 ? -1 : 0));
                         done[0] = true;
                         break;
+                    case "select": {
+                        int count = Integer.parseInt(req.optString("text", "0"));
+                        editor.setSelection(0, Math.max(0, Math.min(count, editor.length())));
+                        done[0] = true;
+                        break;
+                    }
                     case "enter":
                     case "type":
                         InputConnection connection = editor.onCreateInputConnection(new EditorInfo());
