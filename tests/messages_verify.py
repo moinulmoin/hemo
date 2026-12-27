@@ -118,6 +118,13 @@ def above_composer(frame, message, composer):
     if full_bottom > field_top + 0.5:
         raise VerifyError(
             f"{message[:32]!r} bottom at y={full_bottom:.0f} is not above the composer at y={field_top:.0f}")
+    # Bubble padding (9) + row padding (4) + composer padding and rule (11) leave a 24 pt gap
+    # when the newest row is settled against the composer; a wider gap is a blank band from a
+    # frame painted before measured heights landed.
+    if field_top - full_bottom > 32.0:
+        raise VerifyError(
+            f"{message[:32]!r} bottom at y={full_bottom:.0f} leaves a {field_top - full_bottom:.0f} pt "
+            f"blank band above the composer at y={field_top:.0f}")
     return True
 
 

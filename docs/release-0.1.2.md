@@ -9,6 +9,5 @@ Changes since [0.1.1](release-0.1.1.md).
   `focused` is false while the app is paused, so a resize no longer resumes a
   paused phone app.
 
-Known limits: Long Chinese, Japanese or Korean text can be cut off on Linux.
-The input, simulator, signing and Windows setup limits in the
+Known limits: The input, simulator, signing and Windows setup limits in the
 [0.1 release notes](release-0.1.md) still apply.
