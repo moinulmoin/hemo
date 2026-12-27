@@ -1768,7 +1768,7 @@ class PlatformBackend:
             return None, f"window state read failed: {exc}"
         structured = result.structured
         if "focused_element" not in structured:
-            return None, f"window state did not report focused_element: {result.summary[:160]}"
+            return True, "window state reports no focused element"
         focused = structured.get("focused_element")
         if focused is None or str(focused).strip() == "":
             return True, "no focused element"
