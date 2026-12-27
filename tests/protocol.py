@@ -40,6 +40,24 @@ with tempfile.TemporaryDirectory() as tmp:
     (directory / "ids.json").write_text('{}')
     (directory / "app.json").write_text('{"namespace":"app","name":"App","id":"app.test","editors":[{"field":"entry","path":"root/sidebar/text"}]}')
     assert declarations(directory)[0]["root/sidebar/info"] == "info"
+    def find(*args):
+        return subprocess.run([sys.executable, "agent/ui.py", "ui", "source", "--find", *args],
+                              env={**os.environ, "APP_DIR": tmp}, capture_output=True, text=True)
+
+    (directory / "app.blood").write_text('struct Data {\n    total: u64\n}\n')
+    matches = find("TOTAL:", '"save"', "Save")
+    assert matches.returncode == 0
+    assert matches.stdout.splitlines() == [
+        "app.blood:2 Data | total: u64",
+        'panel.blood:3 sidebar | kit_button(mut v, "save", "Save", .Save, p, .Primary)',
+    ]
+    assert find("next").returncode == 1
+    for invalid in (find("save", "--json"), find()):
+        assert invalid.returncode == 1
+        assert json.loads(invalid.stdout)["failure"]["code"] == "InvalidArguments"
+    (directory / "many.blood").write_text("// shared\n" * 41)
+    limited = find("shared").stdout.splitlines()
+    assert len(limited) == 41 and limited[-1] == "More matches; narrow the search."
 
 binary = OUTPUT / "headless/dev/notes/Notes"
 bad = subprocess.run([binary], env={**os.environ, "APP_AGENT_TOKEN": "a" * 64},

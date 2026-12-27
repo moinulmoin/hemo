@@ -7,6 +7,12 @@ Replace the IDs and expected accessible name for your app. Tap before
 typing. Use `ui run see` for a compact listing or `--json` for full output.
 Skip `--build` only when the dev binary is current.
 
+For a small edit, `ui source --find TEXT [TEXT ...]` shows up to 40 lines
+containing any of the literal terms, ignoring case. It searches app sources
+(not `test.blood`), including comments, without building. The name beside
+each result is a hint: the nearest preceding unindented function, struct
+or enum declaration. No matches exits 1. This text search is not JSON.
+
 To locate controls before building, run `ui source` for a one-line-per-function
 outline, or `ui source ID [ID ...]` for exact line numbers. This offline lookup
 needs no running session.

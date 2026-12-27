@@ -11,6 +11,8 @@ from search import search
 for term in ("state", "layout", "lists", "text", "files", "requests", "testing", "packaging", "blood", "dev", "notes"):
     assert [item["path"] for item in search(term)] == [f"docs/{term}.md"], term
 assert [item["title"] for item in search("Ticket")] == ["Ticket"]
+assert "```blood" not in search("blood")[0]["text"]
+assert "```blood" in search("blood-example")[0]["text"]
 assert not search("nosuchsymbol123")
 assert "Ticket" in {item["title"] for item in search("api")}
 

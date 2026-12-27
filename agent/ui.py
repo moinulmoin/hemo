@@ -386,6 +386,19 @@ def inline_steps(args):
     return dict(version=1, steps=steps)
 
 
+def source_matches(directory, terms):
+    needles = tuple(term.casefold() for term in terms)
+    for path in app_files(directory):
+        scope = ""
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            definition = re.match(r"^(?:pub\s+)?(?:fn|struct|enum)\s+(\w+)", line)
+            if definition:
+                scope = definition[1]
+            folded = line.casefold()
+            if any(needle in folded for needle in needles):
+                yield f"{path.name}:{number} {scope} | {line.strip()}"
+
+
 def handler_lines(directory):
     found = {}
     for path in app_files(directory):
@@ -432,11 +445,27 @@ def main():
     parser.add_argument("--on", default="headless")
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--compact", action="store_true")
+    parser.add_argument("--find", action="store_true")
     parser.add_argument("--build", action="store_true")
     parser.add_argument("--until", type=json.loads)
     parser.add_argument("--timeout-ms", type=int)
     parser.add_argument("--out", type=Path)
     args = parser.parse_intermixed_args()
+    if args.find:
+        if (args.command != "ui" or args.trace != "source" or args.json or args.build
+                or not args.args or not all(term.strip() for term in args.args)):
+            parser.error("--find requires ui source --find TEXT [TEXT ...] without --json or --build")
+        count = 0
+        for line in source_matches((ROOT / SOURCE).parent, args.args):
+            if count == 40:
+                print("More matches; narrow the search.")
+                break
+            print(line)
+            count += 1
+        if not count:
+            print("No matching source lines.")
+            sys.exit(1)
+        return
     inline = args.command == "ui" and args.trace == "run"
     if args.build and not inline:
         parser.error("--build is for ui run")

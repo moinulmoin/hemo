@@ -124,6 +124,7 @@ caller's cwd. The absolute path to `tools/cli` also works without a PATH entry.
 | `check` | As above plus Blood lint and a basic layout check for empty literal keys and negative fixed sizes. Quiet on success. Both use the host's headless build. |
 | `docs QUERY` | Search local guides and code declarations without network access. Try `docs state`, `docs api`, `docs testing`. |
 | `ui source ID [ID ...]` | Locate controls in source without a build or session. Returns the file, line and enclosing function, or `UnknownSource`. |
+| `ui source --find TEXT [TEXT ...]` | Find uses of labels and symbols together, with file, line and nearest preceding declaration. |
 | `ui see\|tap\|type\|activate\|wait\|back\|shot` | Run a dev action, or pass a [JSON trace](tests/notes.json) or `-` for stdin. Each invocation starts a fresh host. |
 | `record TRACE --out FILE` | Capture expectations for scripted actions, not arbitrary human input. |
 | `replay FILE --on headless,linux` | Compare steps and report the first mismatch per host. `all` requires every adapter; it never substitutes a headless host. |
