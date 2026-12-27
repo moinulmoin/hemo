@@ -326,14 +326,14 @@ class Session:
             time.sleep(interval)
         return False, last
 
-    def resize(self, w: int, h: int, settle: float = 0.5) -> bool:
+    def resize(self, w: int, h: int, settle: float = 0.5) -> tuple[bool, str]:
         assert self.win is not None and self.proc is not None
         new_win = self.backend.resize_client(self.win, self.proc.pid, w, h)
         if new_win is None:
-            return False
+            return False, getattr(self.backend, "resize_error", None) or "resize failed"
         self.win = new_win
         time.sleep(settle)
-        return True
+        return True, ""
 
     # -- results -----------------------------------------------------------
 
@@ -692,11 +692,12 @@ def run_app(
 
         # 11. Narrow layout and back button (resize the client to 420x760).
         narrow_w, narrow_h = 420, 760
-        resized = session.resize(narrow_w, narrow_h)
+        resized, why = session.resize(narrow_w, narrow_h)
         if not resized:
-            session.record("narrow_layout", False, "window resize unavailable on this host", skipped=True)
-            session.record("resize_anchor", False, "window resize unavailable on this host", skipped=True)
-            session.record("resize_tail_pin", False, "window resize unavailable on this host", skipped=True)
+            reason = f"window resize unavailable on this host: {why}"
+            session.record("narrow_layout", False, reason, skipped=True)
+            session.record("resize_anchor", False, reason, skipped=True)
+            session.record("resize_tail_pin", False, reason, skipped=True)
         else:
             time.sleep(0.5)
             vn = session.view()
@@ -727,10 +728,11 @@ def run_app(
             )
 
             # Back to the default wide size for the resize checks.
-            back_wide = session.resize(w, h)
+            back_wide, why_back = session.resize(w, h)
             if not back_wide:
-                session.record("resize_anchor", False, "could not restore wide window", skipped=True)
-                session.record("resize_tail_pin", False, "could not restore wide window", skipped=True)
+                reason = f"could not restore wide window: {why_back}"
+                session.record("resize_anchor", False, reason, skipped=True)
+                session.record("resize_tail_pin", False, reason, skipped=True)
             else:
                 time.sleep(0.5)
                 # 12. Resize anchoring: open the 10k chat, scroll to Top, wheel a few
@@ -746,9 +748,9 @@ def run_app(
                 v_anchor = session.view()
                 session.shot("anchor_before", v_anchor)
                 top_rect = top_band(g, 44.0)
-                shorter = session.resize(w, h - 40)
+                shorter, why_short = session.resize(w, h - 40)
                 if not shorter:
-                    session.record("resize_anchor", False, "height resize failed", skipped=True)
+                    session.record("resize_anchor", False, f"height resize failed: {why_short}", skipped=True)
                 else:
                     time.sleep(0.5)
                     v_anchor2 = session.view()
@@ -764,9 +766,9 @@ def run_app(
                 session.click(*g["latest_button"], settle=0.5)
                 v_tail = session.view()
                 session.shot("tail_before", v_tail)
-                restored_h = session.resize(w, h)
+                restored_h, why_restore = session.resize(w, h)
                 if not restored_h:
-                    session.record("resize_tail_pin", False, "height resize failed", skipped=True)
+                    session.record("resize_tail_pin", False, f"height resize failed: {why_restore}", skipped=True)
                 else:
                     time.sleep(0.6)
                     v_tail2 = session.view()

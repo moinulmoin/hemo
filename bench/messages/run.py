@@ -1830,12 +1830,16 @@ class PlatformBackend:
     def resize_client(
         self, win: WindowInfo, pid: int, w: int, h: int
     ) -> Optional[WindowInfo]:
-        """Resize the app window's client area; None when the host cannot."""
+        """Resize the app window's client area; None when the host cannot.
+
+        The reason for a refusal is kept in self.resize_error."""
+        self.resize_error: Optional[str] = None
         if self.platform == "linux":
             wid = str(win.handle)
             try:
                 subprocess.run(["xdotool", "windowsize", wid, str(w), str(h)], timeout=2)
-            except Exception:
+            except Exception as exc:
+                self.resize_error = f"xdotool windowsize failed: {exc}"
                 return None
             deadline = time.time() + 2.5
             last = None
@@ -1847,9 +1851,11 @@ class PlatformBackend:
                         break
                 time.sleep(0.03)
             if last is None:
+                self.resize_error = "window disappeared while resizing"
                 return None
             x, y, cw, ch = last
             if abs(cw - w) > 3 or abs(ch - h) > 3:
+                self.resize_error = f"window is {int(cw)}x{int(ch)} after resize"
                 return None
             return WindowInfo(
                 handle=win.handle, client_x=x, client_y=y, client_w=cw, client_h=ch,
@@ -1858,9 +1864,11 @@ class PlatformBackend:
         if self.platform == "windows":
             try:
                 placed = self._windows_place(win, (w, h))
-            except Exception:
+            except Exception as exc:
+                self.resize_error = f"SetWindowPos failed: {exc}"
                 return None
             if abs(placed.client_w - w) > 3 or abs(placed.client_h - h) > 3:
+                self.resize_error = f"client is {int(placed.client_w)}x{int(placed.client_h)} after resize"
                 return None
             return placed
         script = (
@@ -1874,16 +1882,23 @@ class PlatformBackend:
             res = subprocess.run(
                 ["osascript", "-e", script], capture_output=True, text=True, timeout=3
             )
-        except Exception:
+        except Exception as exc:
+            self.resize_error = f"osascript failed: {exc}"
             return None
         if res.returncode != 0:
+            detail = (res.stderr or res.stdout or "").strip().replace("\n", " ")[:160]
+            self.resize_error = f"System Events refused (exit {res.returncode}): {detail}"
             return None
         time.sleep(0.25)
         new_win = self._macos_find_window(pid, [pid])
         if new_win is None:
+            self.resize_error = "window disappeared after resize"
             return None
         # The script sets the outer size; accept when the client is close to the target.
         if abs(new_win.client_w - w) > 40 or abs(new_win.client_h - h) > 40:
+            self.resize_error = (
+                f"outer resize gave client {int(new_win.client_w)}x{int(new_win.client_h)}, wanted {w}x{h}"
+            )
             return None
         new_win.method = win.method
         return new_win

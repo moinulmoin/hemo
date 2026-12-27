@@ -177,7 +177,12 @@ fails; a host that cannot resize a window reports those checks as skipped):
 | `resize_anchor`, `resize_tail_pin` | a height change keeps the top row anchored, or keeps the newest bubble pinned at the tail |
 
 Screenshots for every check are written under `--shots` and uploaded by
-`.github/workflows/messages-rivals.yml`.
+`.github/workflows/messages-rivals.yml`. A host that refuses to resize another
+app's window (a hosted macOS runner without Accessibility permission, where
+System Events answers "not allowed assistive access") reports the narrow-layout
+and resize checks as skipped with that reason; Linux (Xvfb + openbox) runs all
+18 checks on all four apps, and the hosted macOS run passes the other 15 on all
+four.
 
 CLI options:
 
