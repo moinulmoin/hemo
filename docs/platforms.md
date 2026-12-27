@@ -13,7 +13,9 @@ not on a guessed device model. `docs SYMBOL` includes platform notes.
   depend on hover, right-click or a keyboard. Use a bounded scroll area
   so the last control stays reachable with the phone keyboard open.
 - **Shortcuts:** use `v.key` before the root for a window binding.
-  Choose `cmd` on macOS, `ctrl` on Windows/Linux. `opt` means Alt/Option.
+  Set `cmd: true` on all desktops: Command on macOS, Ctrl on Windows/Linux.
+  `ctrl: true` means Mac Control or Windows/Super, **not** PC Ctrl.
+  `opt` means Alt/Option.
   Use `v.on_key` after a control for a focused binding. Leave editing
   commands to the focused field. Keep the same action tappable on phones.
   See `docs shortcut` and `docs text`.

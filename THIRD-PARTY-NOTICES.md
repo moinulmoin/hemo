@@ -1,6 +1,8 @@
 # Third-party notices
 
-The files in `patches/` modify, and the Android and Apple hosts build on, Blood by Anomaly (https://github.com/anomalyco/blood), used under this license:
+The files in `patches/` modify, `docs/ui.tsv` indexes declarations from,
+and the Android and Apple hosts build on Blood by Anomaly
+(https://github.com/anomalyco/blood), used under this license:
 
 ```text
 MIT License

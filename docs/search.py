@@ -14,6 +14,8 @@ SLUG = (ROOT / "tools/name").read_text().strip()
 
 def reference():
     sources = {ROOT / "tools/blank/app.blood": "init draw on can_back save load"}
+    for path in sorted((ROOT / "examples/notes").glob("*.blood")):
+        sources[path] = "restore started"
     sources[ROOT / "hosts/linux/editor.blood"] = "editor editor_text editor_revision editor_selection show_editor apply_edit"
     runtime = "Launch Env Platform SizeClass Event Ticket Failure Outcome Request DeviceAction DeviceCall Memory MemoryItem replace_editor"
     for path in sorted((ROOT / "pkg" / SLUG).glob("*.blood")):
@@ -74,6 +76,8 @@ def describe(item):
             item["note"] = ("In on, allocate a fresh Ticket { session: s.session, id } each time. "
                             "Use launch.session and increasing IDs starting at 1; match .Host(.Result(ticket, outcome)). "
                             f"See {SLUG} docs requests.")
+    elif name in ("restore", "started"):
+        item.update(example=item["text"] + " { }", note="Optional hook in app.blood; supply your own body:")
     elif example := call(item):
         item.update(example=example, note="With the parameters above in scope:")
     return item

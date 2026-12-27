@@ -23,6 +23,11 @@ Search `paper` for theme colors, `kit_button` for styled actions,
 
 ## Paper panes
 
+Use `kit_page` to pair the page background with the palette used by
+`kit_heading`. For plain text on Paper, pass a style made with
+`type_style(mut v, p.ink, 16.0, 0)`; the default text color can be too
+close to the page color. See `docs kit_page`.
+
 For a two-pane app, use `kit_page` as the root row. Inside it,
 `kit_navigation` chooses which panes to show. `kit_sidebar` fills compact
 windows or uses a 264-point rail at Regular size. `kit_detail` pads the

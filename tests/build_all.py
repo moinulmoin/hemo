@@ -1,8 +1,11 @@
 """Check aggregation without installing additional platform SDKs."""
 import json
+import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
+import time
 
 
 def run(*args):
@@ -14,6 +17,10 @@ assert run("--package").returncode == 2
 with tempfile.TemporaryDirectory() as tmp:
     app = Path(tmp) / "sample app"
     subprocess.run(["tools/cli", "new", app], check=True)
+    source = app / "app.blood"
+    key = json.loads(subprocess.check_output(["tools/cli", "docs", "ctrl", "--json"]))["results"][0]
+    shortcut = key["example"].replace(".Add", ".Increment")
+    source.write_text(source.read_text().replace('    v.col(', f'    {shortcut}\n    v.col('))
     result = run("--dev", "--app", app)
     report = json.loads(result.stdout)
     targets = {row["target"]: row for row in report["targets"]}
@@ -25,7 +32,21 @@ with tempfile.TemporaryDirectory() as tmp:
     assert all(row["message"] for row in targets.values())
     assert report["ok"] and result.returncode == 0, report
 
-    source = app / "app.blood"
+    sys.path.insert(0, str(Path("agent").resolve()))
+    from ui import Host, xdo
+    os.environ.update(APP_NAME="Hello", APP_NAMESPACE="hello", APP_DIR=str(app))
+    host = Host("linux", tmp)
+    try:
+        host.open()
+        host.send()
+        xdo("key", "ctrl+j")
+        deadline = time.monotonic() + 5
+        while not any(n["name"] == "Count: 1" for n in host.send()["nodes"]):
+            assert time.monotonic() < deadline, "docs ctrl did not bind the PC Ctrl key"
+            time.sleep(.025)
+    finally:
+        host.close()
+
     source.write_text(source.read_text().replace("v.button(", "v.buton("))
     result = run("--dev", "--app", app)
     report = json.loads(result.stdout)

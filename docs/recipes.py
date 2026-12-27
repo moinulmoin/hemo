@@ -5,6 +5,8 @@ DRAW = {
                       'let width = v.width()\nv.label("Window: ${width}")'),
     "ui.View.height": ("height screen size window dimensions viewport",
                        'let height = v.height()\nv.label("Height: ${height}")'),
+    "ui.View.new": ("create view", "let view = ui.View.new<Msg>(32, 400.0, 300.0)\nview.begin()"),
+    "ui.View.empty": ("empty view", "let view = ui.View.empty<Msg>(400.0, 300.0)\nview.begin()"),
     "ui.View.row": ("row height horizontal layout spacing fixed width",
                     'v.row("line", ui.Box { h: .Fixed(36.0), gap: 8.0 }) { mut v => v.label("Wind") }'),
     "ui.View.col": ("column vertical layout padding",
@@ -25,8 +27,7 @@ DRAW = {
     "ui.View.button_box": ("button size height width",
                            'v.button_box("plus", "Add", .Fill, .Fixed(52.0), ui.StyleId.none(), .Add)'),
     "ui.View.key": ("shortcut keyboard ctrl control hotkey key binding shift alt command cmd modifiers",
-                    "let mac = env.platform is .MacOS\n"
-                    "v.key(.Char { ch: 'j' }, ui.Mods { cmd: mac, ctrl: !mac }, .Add)"),
+                    "v.key(.Char { ch: 'j' }, ui.Mods { cmd: true }, .Add)"),
     "ui.View.on_key": ("focused keyboard shortcut enter",
                        'v.button("plus", "Add", .Add)\nv.on_key(.Enter, ui.Mods {}, .Add)'),
     "ui.View.field": ("input text field single line",
@@ -46,7 +47,8 @@ DRAW = {
     "Platform": ("platform os host", 'if env.platform is .Linux { v.label("Linux") }'),
     "paper": ("palette theme dark mode", 'let p = paper(env.dark)\nkit_heading(mut v, "town", "Lima", p, .Page)'),
     "pigment": ("color hex", 'let ink = pigment(0x126060)\nlet st = v.style(ui.Style { color: .Some(ink) })\nv.text("city", "Lima", st)'),
-    "kit_page": ("page root", 'kit_page(mut v, "page", paper(env.dark)) { mut v => v.label("Weather") }'),
+    "kit_page": ("page root", 'let p = paper(env.dark)\nkit_page(mut v, "page", p) { mut v =>\n'
+                 '    let st = type_style(mut v, p.ink, 16.0, 0)\n    v.text("city", "Lima", st)\n}'),
     "kit_sidebar": ("sidebar rail", 'kit_sidebar(mut v, "rail", paper(env.dark), env, false) { mut v => v.label("Cities") }'),
     "kit_detail": ("detail pane", 'kit_detail(mut v, "main", env, false) { mut v => v.label("Weather") }'),
     "kit_heading": ("title heading", 'kit_heading(mut v, "town", "Lima", paper(env.dark), .Section)'),
@@ -104,7 +106,11 @@ for name, (words, args) in ACTIONS.items():
 NOTES = {
     "can_back": "Return true from can_back only while dismissal is possible (e.g. return s.focus). In on:",
     "ui.View.width": "In draw, read v.width() and v.height() in logical pixels. Env.size is a class, not a width.",
-    "ui.View.key": "In draw, before the root for a window shortcut; inside a container for its scope. Use cmd for Command, opt for Alt. Change .Add to your Msg.",
+    "ui.View.key": "In draw, before the root for a window shortcut; inside a container for its scope. Change .Add to your Msg.",
+    "ui.View.text": "In draw. With a Paper background use type_style(mut v, p.ink, 16.0, 0) instead of the default style; see docs kit_page.",
+    "kit_heading": "In draw, inside kit_page with the same palette so the heading contrasts with the background.",
+    "ui.View.new": "For a test fixture only. In an app, draw already receives mut v.",
+    "ui.View.empty": "For a test fixture only. In an app, draw already receives mut v.",
     "ui.View.on_key": "Binds the last declared control when focused. For window shortcuts use v.key.",
     "ui.View.row": "Use ui.Box.w and .h with .Fixed(points), .Fill or .Hug.",
     "kit_item": "Fixed at 48 points. Use v.button_box for custom sizes.",
@@ -116,8 +122,9 @@ NOTES = {
 ALL = "macOS, Windows, Linux, iOS and Android"
 FILES = ("All five: app keys, not paths. Apple: Application Support; Windows: LocalAppData; "
          "Android: private files; Linux: APP_FILES_DIR or current directory. See docs files.")
-KEYS = ("macOS uses Cmd, Windows/Linux Ctrl. Keep a visible action on iOS and Android; "
-        "do not rely on hardware shortcuts or intercept text editing.")
+KEYS = ("cmd: true means Command on macOS and Ctrl on Windows/Linux. ctrl: true means "
+        "Control on macOS and Super/Windows on Linux/Windows. opt is Alt/Option. "
+        "Keep a visible action on iOS and Android.")
 TEXT = ("All five: show_editor uses native text controls on Apple, Windows and Android; "
         "Linux uses the Hemo editor with IBus. Check focus and composition on the target.")
 BACK = ("Escape on desktop, system Back on Android when can_back is true. "
@@ -132,7 +139,7 @@ def platforms(name):
     if name in ("Env", "Platform", "SizeClass", "ui.View.width", "ui.View.height", "kit_navigation"):
         return ("All five: Compact below 600 logical pixels, Regular otherwise. Read v.width() and v.height() "
                 "in draw; env.height can be zero on desktop. Host applies safe areas.")
-    if name in ("save", "load"):
+    if name in ("save", "load", "restore"):
         return "All five: optional UI draft, not a durable save. Do not persist tickets or session IDs."
     if name.startswith("DeviceAction."):
         if "Clipboard" in name:
@@ -145,6 +152,8 @@ def platforms(name):
         return FILES
     if name in ("Launch", "Request.Write", "MemoryItem"):
         return FILES
+    if name == "started":
+        return "All five: optional hook after init and draft restore. Not called after a failed launch read."
     if name.startswith(("Memory", "DeviceCall")):
         return "Test data or service internals; use Request.Device for real host operations."
     if name.startswith("ui.View.editor"):
