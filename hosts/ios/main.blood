@@ -23,7 +23,7 @@ pub fn ios_close(handle: u64) -> bool needs { Storage } {
 @export("blood_ios_event")
 pub fn ios_event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: u64, reduce_motion: bool, text: [u8]) -> u32 needs { Storage, Apple, ui.WindowHost } {
     let .Some(h) = std.hot.try_box_take<Host>(handle) else { return 0 }
-    if h.app.env.dark != Apple.dark() || h.app.env.text_scale != Apple.scale() { h.surface.window.invalidate() }
+    if h.app.env.dark != Apple.dark() || h.app.env.text_scale != Apple.scale() || h.app.env.reduced_motion != reduce_motion { h.surface.window.invalidate() }
     h.app.env.dark = Apple.dark()
     h.app.env.text_scale = Apple.scale()
     h.app.env.reduced_motion = reduce_motion

@@ -121,8 +121,9 @@ static void screenshot(NSString *path) {
             if (w.windowID != number) continue;
             SCContentFilter *filter = [[SCContentFilter alloc] initWithDesktopIndependentWindow:w];
             SCStreamConfiguration *config = [SCStreamConfiguration new];
-            config.width = w.frame.size.width;
-            config.height = w.frame.size.height;
+            CGFloat scale = window().backingScaleFactor ?: 1.0;
+            config.width = lrint(w.frame.size.width * scale);
+            config.height = lrint(w.frame.size.height * scale);
             config.showsCursor = NO;
             [SCScreenshotManager captureImageWithFilter:filter configuration:config
                 completionHandler:^(CGImageRef image, NSError *error) {

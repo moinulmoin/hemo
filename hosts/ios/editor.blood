@@ -28,6 +28,7 @@ extern service Apple {
     fn dark() -> bool = "apple_dark"
     fn reduced() -> bool = "apple_reduced"
     fn scale() -> f32 = "apple_scale"
+    fn safe_top() -> f32 = "apple_safe_top"
     fn begin(session: u64, dark: bool) = "apple_begin"
     fn node(uid: u64, id: [u8], label: [u8], role: u8, x: f32, y: f32, w: f32, h: f32, focused: bool) = "apple_node"
     fn field(uid: u64, revision: u64, text: [u8], anchor: u64, caret: u64, focus: bool) = "apple_field"
@@ -40,7 +41,7 @@ extern service Apple {
     fn capturing() -> bool = "apple_capturing"
 }
 fn environment(platform: Platform) -> Env needs { Apple } {
-    Env { platform: platform.clone(), dark: Apple.dark(), reduced_motion: Apple.reduced(), text_scale: Apple.scale() }
+    Env { platform: platform.clone(), dark: Apple.dark(), reduced_motion: Apple.reduced(), text_scale: Apple.scale(), safe_top: Apple.safe_top() }
 }
 fn receive_edit(mut r: Runtime, i: u64) -> Option<Msg> needs { Apple } {
     let uid = field_id(i).bits

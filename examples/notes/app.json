@@ -3,6 +3,7 @@
   "name": "Notes",
   "id": "app.notes",
   "launchFiles": "note-",
+  "underTitlebar": true,
   "editors": [{"field": "entry", "path": "root/detail/text"}],
   "session": "session",
   "focus": "focus",

@@ -3,6 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 tools/build macos dev
 python3 agent/ui.py ui tests/notes.json --on macos
+python3 tests/macos_sync.py
 tools/build macos release
 source ".$(<tools/name)/macos/release/app.env"
 codesign --verify --strict "$APP_DEST/$APP_NAME.app"
