@@ -466,6 +466,12 @@ class _MessagesHomeState extends State<MessagesHome> {
     _ensureLoaded(data.chats[0]);
     _refilter();
     _scroll.addListener(_onScroll);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final view = _view;
+      if (view != null) _applyScroll(view);
+      _scheduleMeasure();
+    });
   }
 
   @override
