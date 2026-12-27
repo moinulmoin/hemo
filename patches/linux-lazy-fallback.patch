@@ -1,0 +1,150 @@
+--- a/pkg/ui/linux/text_linux.c
++++ b/pkg/ui/linux/text_linux.c
+@@ -246,6 +246,26 @@
+     memset(f, 0, sizeof(*f));
+ }
+
++static void ensure_fallbacks(UiText *t) {
++    if (t->fallback_count) return;
++    for (uint32_t g = 0u; g < UI_FALLBACK_GROUPS && t->fallback_count < FALLBACK_MAX; g++) {
++        FaceFile ff = { .set = false };
++        for (uint32_t c = 0u; c < UI_FALLBACK_CHOICES && ui_fallback_families[g][c]; c++) {
++            if (fc_find(FC_FAMILY, ui_fallback_families[g][c], FC_WEIGHT_REGULAR, true, &ff)) break;
++        }
++        if (!ff.set) continue;
++        bool dup = false;
++        for (uint32_t k = 0u; k < t->fallback_count; k++) {
++            if (t->fallbacks[k].index == ff.index && strcmp(t->fallbacks[k].path, ff.path) == 0) { dup = true; break; }
++        }
++        if (!dup) t->fallbacks[t->fallback_count++] = ff;
++    }
++    if (t->fallback_count == 0u) {
++        t->fallbacks[0] = t->faces[0];
++        t->fallback_count = 1u;
++    }
++}
++
+ UiText *ui_text_create(float scale) {
+     UiText *t = calloc(1, sizeof(UiText));
+     if (!t) return NULL;
+@@ -262,27 +282,10 @@
+     fc_find(FC_FAMILY, "monospace", FC_WEIGHT_REGULAR, false, &t->faces[UI_FACE_MONO]);
+     fc_find(FC_FAMILY, "sans-serif", FC_WEIGHT_LIGHT, false, &t->faces[UI_FACE_LIGHT]);
+     fc_find(FC_FAMILY, "monospace", FC_WEIGHT_REGULAR, false, &t->faces[UI_FACE_TABULAR_MONO]);
+-    t->fallback_count = 0u;
+-    for (uint32_t g = 0u; g < UI_FALLBACK_GROUPS && t->fallback_count < FALLBACK_MAX; g++) {
+-        FaceFile ff = { .set = false };
+-        for (uint32_t c = 0u; c < UI_FALLBACK_CHOICES && ui_fallback_families[g][c]; c++) {
+-            if (fc_find(FC_FAMILY, ui_fallback_families[g][c], FC_WEIGHT_REGULAR, true, &ff)) break;
+-        }
+-        if (!ff.set) continue;
+-        bool dup = false;
+-        for (uint32_t k = 0u; k < t->fallback_count; k++) {
+-            if (t->fallbacks[k].index == ff.index && strcmp(t->fallbacks[k].path, ff.path) == 0) { dup = true; break; }
+-        }
+-        if (!dup) t->fallbacks[t->fallback_count++] = ff;
+-    }
+     if (!t->faces[0].set) {
+         fprintf(stderr, "ui text: Fontconfig found no sans-serif face\n");
+         ui_text_destroy(t);
+         return NULL;
+-    }
+-    if (t->fallback_count == 0u) {
+-        t->fallbacks[0] = t->faces[0];
+-        t->fallback_count = 1u;
+     }
+     t->shelf_x = 1;
+     t->shelf_y = 1;
+@@ -722,6 +725,7 @@
+         adv = (float)f->ft->glyph->advance.x / 64.0f;
+         if (f->bitmap_scale > 0.0f) adv *= f->bitmap_scale;
+     } else {
++        ensure_fallbacks(t);
+         for (uint32_t k = 0u; k < t->fallback_count; k++) {
+             SizedFont *fb = get_font(t, FALLBACK_SLOT + k, size_milli);
+             if (!fb || fb == f) continue;
+@@ -752,7 +756,7 @@
+         *out_glyphs = t->shaped;
+         return 0u;
+     }
+-    uint32_t fb_key = (t->fallback_count << 16) | (uint32_t)size_milli;
++    uint32_t fb_key = (uint32_t)size_milli;
+     bool cacheable = len <= SHAPE_CACHE_MAX_BYTES;
+     uint64_t key_hash = 0uLL;
+     ShapeEntry *victim = NULL;
+@@ -823,7 +827,8 @@
+             if (end < start) end = start;
+             uint32_t clen = end - start;
+             bool replaced = false;
+-            if (clen > 0u && t->fallback_count > 0u) {
++            if (clen > 0u) {
++                ensure_fallbacks(t);
+                 FallbackEntry *slot = NULL;
+                 bool hit = false;
+                 uint64_t h = 0uLL;
+--- a/pkg/ui/linux/wgpu_linux.c
++++ b/pkg/ui/linux/wgpu_linux.c
+@@ -2429,6 +2429,26 @@
+     return false;
+ }
+
++static void ui_measure_ensure_fallbacks_locked(void) {
++    if (g_measure.fallback_count) return;
++    for (uint32_t g = 0u; g < UI_FALLBACK_GROUPS && g_measure.fallback_count < MEASURE_FALLBACK_MAX; g++) {
++        MeasureFaceFile ff = { .set = false };
++        for (uint32_t c = 0u; c < UI_FALLBACK_CHOICES && ui_fallback_families[g][c]; c++) {
++            if (ui_measure_fc_find(FC_FAMILY, ui_fallback_families[g][c], FC_WEIGHT_REGULAR, true, &ff)) break;
++        }
++        if (!ff.set) continue;
++        bool dup = false;
++        for (uint32_t k = 0u; k < g_measure.fallback_count; k++) {
++            if (g_measure.fallbacks[k].face_ix == ff.face_ix && strcmp(g_measure.fallbacks[k].path, ff.path) == 0) { dup = true; break; }
++        }
++        if (!dup) g_measure.fallbacks[g_measure.fallback_count++] = ff;
++    }
++    if (g_measure.fallback_count == 0u) {
++        g_measure.fallbacks[0] = g_measure.sys_faces[0];
++        g_measure.fallback_count = 1u;
++    }
++}
++
+ static bool ui_measure_ensure_init_locked(void) {
+     if (g_measure.inited) return !g_measure.failed;
+     g_measure.inited = true;
+@@ -2448,26 +2468,9 @@
+     ui_measure_fc_find(FC_FAMILY, "monospace", FC_WEIGHT_REGULAR, false, &g_measure.sys_faces[UI_FACE_MONO]);
+     ui_measure_fc_find(FC_FAMILY, "sans-serif", FC_WEIGHT_LIGHT, false, &g_measure.sys_faces[UI_FACE_LIGHT]);
+     ui_measure_fc_find(FC_FAMILY, "monospace", FC_WEIGHT_REGULAR, false, &g_measure.sys_faces[UI_FACE_TABULAR_MONO]);
+-    g_measure.fallback_count = 0u;
+-    for (uint32_t g = 0u; g < UI_FALLBACK_GROUPS && g_measure.fallback_count < MEASURE_FALLBACK_MAX; g++) {
+-        MeasureFaceFile ff = { .set = false };
+-        for (uint32_t c = 0u; c < UI_FALLBACK_CHOICES && ui_fallback_families[g][c]; c++) {
+-            if (ui_measure_fc_find(FC_FAMILY, ui_fallback_families[g][c], FC_WEIGHT_REGULAR, true, &ff)) break;
+-        }
+-        if (!ff.set) continue;
+-        bool dup = false;
+-        for (uint32_t k = 0u; k < g_measure.fallback_count; k++) {
+-            if (g_measure.fallbacks[k].face_ix == ff.face_ix && strcmp(g_measure.fallbacks[k].path, ff.path) == 0) { dup = true; break; }
+-        }
+-        if (!dup) g_measure.fallbacks[g_measure.fallback_count++] = ff;
+-    }
+     if (!g_measure.sys_faces[0].set) {
+         g_measure.failed = true;
+         return false;
+-    }
+-    if (g_measure.fallback_count == 0u) {
+-        g_measure.fallbacks[0] = g_measure.sys_faces[0];
+-        g_measure.fallback_count = 1u;
+     }
+     return true;
+ }
+@@ -2633,7 +2636,8 @@
+ // Advance of the whole cluster [bytes, bytes+len) through the chosen fallback face, using the
+ // same shared cluster chooser and HarfBuzz shaping as the painter, cached across measurements.
+ static bool ui_measure_fallback_cluster_locked(const MeasureSizedFont *f, const uint8_t *bytes, uint32_t len, double *out) {
+-    if (len == 0u || g_measure.fallback_count == 0u) return false;
++    if (len == 0u) return false;
++    ui_measure_ensure_fallbacks_locked();
+     if (len <= MEASURE_FALLBACK_KEY_MAX) {
+         uint64_t h = ui_measure_fb_hash(f, bytes, len);
+         bool hit = false;

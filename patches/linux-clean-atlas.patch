@@ -1,0 +1,17 @@
+--- a/pkg/ui/linux/text_linux.c
++++ b/pkg/ui/linux/text_linux.c
+@@ -346,9 +346,11 @@
+     for (uint32_t i = 0; i < FONT_CACHE; i++) {
+         if (t->fonts[i].used && (t->fonts[i].key >> 16) == face) drop_font(&t->fonts[i]);
+     }
+-    t->atlas_full = true;
+-    forget_shapes(t);
+-    forget_fallback_cache(t);
++    if (t->clock != 0) {
++        t->atlas_full = true;
++        forget_shapes(t);
++        forget_fallback_cache(t);
++    }
+     t->faces[face] = found;
+     return found.set;
+ }
