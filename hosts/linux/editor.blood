@@ -254,6 +254,12 @@ fn active_row(e: Editor) -> u64 {
     while i > 0 && e.rows[i].start > e.selection.caret { i -= 1 }
     i
 }
+fn focused_row(e: Editor, index: u64, focused: ui.Id) -> u64 {
+    for i in 0..e.rows.len() {
+        if focused == row_id(index, i) { return i }
+    }
+    active_row(e)
+}
 fn show_editor(e: Editor, mut v: ui.View<Msg>, key: str, label: str) {
     let index = field_index(key)
     let rev = e.revision
@@ -578,7 +584,8 @@ fn sync_editor(mut rt: ui.app.Runner<ui.app.Main, Msg>, mut r: Runtime) needs { 
         let pending = e.pending
         let action: Option<Edit> = .None
         let wrapped = false
-        let was_focused = focused == row_id(index, active_row(e))
+        let focus_i = focused_row(e, index, focused)
+        let was_focused = focused == row_id(index, focus_i)
         let rect_w = 0.0
         if bounds is .Some(rect) { rect_w = rect.w }
         if bounds is .Some(_) && rect_w > 8.0 && r.env.platform is .Linux {
@@ -673,7 +680,7 @@ fn sync_editor(mut rt: ui.app.Runner<ui.app.Main, Msg>, mut r: Runtime) needs { 
         if bounds is .Some(_) && r.env.platform is .Linux && action is .None {
                 let id = row_id(index, 0).bits
                 let n = LinuxEditor.sync(id, e.revision, e.doc.rev(), e.doc.text(), e.selection.anchor, e.selection.caret,
-                    if focused == row_id(index, active_row(e)) { 1u64 } else { 0u64 })
+                    if focused == row_id(index, focus_i) { 1u64 } else { 0u64 })
                 if n > 0 && n <= 65537 {
                     let buf: Vec<u8> = []
                     buf.resize_u8(n, 0u8)

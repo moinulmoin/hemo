@@ -133,8 +133,7 @@ def check_notes_double_click(scale):
         text = notes_editor().queryText()
         assert text.getNSelections() == 1, ("double-click did not select a word", scale, text.getNSelections())
         selected = text.getText(*text.getSelection(0))
-        assert selected and " " not in selected and "\n" not in selected, ("double-click selection", scale, repr(selected))
-        assert selected in content
+        assert selected == "alphabet", ("double-click selection", scale, repr(selected))
         print("passed notes double-click scale", int(scale), repr(selected), flush=True)
     finally:
         close_app(run)
@@ -178,44 +177,63 @@ def check_atspi(scale):
         await_value(lambda: find_accessible("Notes", "Note"))
         content = "Hello hello 日本語 🫠 alphabet " * 8
         set_notes_content(content)
-        click(scale, 310, 189)
+        obj = notes_editor()
+        ex, ey, ew, eh = obj.queryComponent().getExtents(pyatspi.WINDOW_COORDS)
+        row_y = ey + eh * 0.35
+        click(scale, ex + 2, row_y)
+        expected_home = obj.queryText().caretOffset
+        click(scale, ex + ew - 2, row_y)
+        expected_end = obj.queryText().caretOffset
+        assert 0 < expected_home < expected_end < len(content) and expected_end - expected_home > 1, (
+            "row edge setup", scale, expected_home, expected_end)
+        click(scale, ex + ew * 0.7, row_y)
         time.sleep(0.2)
-        text = notes_editor().queryText()
+        text = obj.queryText()
         clicked = text.caretOffset
-        assert text.getNSelections() == 0
+        assert expected_home < clicked < expected_end and text.getNSelections() == 0, (
+            "interior row click", scale, expected_home, clicked, expected_end)
+        assert obj.getState().contains(pyatspi.STATE_FOCUSED)
         keys("Home")
-        home = text.caretOffset
-        assert home < clicked and text.getNSelections() == 0, ("AT-SPI Home stale", scale, clicked, home)
+        assert text.caretOffset == expected_home and text.getNSelections() == 0, (
+            "AT-SPI Home", scale, text.caretOffset, expected_home)
+        assert obj.getState().contains(pyatspi.STATE_FOCUSED), ("AT-SPI Home focus", scale)
         keys("End")
-        end = text.caretOffset
-        assert end > home, ("AT-SPI End stale", scale, home, end)
+        assert text.caretOffset == expected_end, ("AT-SPI End", scale, text.caretOffset, expected_end)
+        assert obj.getState().contains(pyatspi.STATE_FOCUSED), ("AT-SPI End focus", scale)
         keys("Home")
         keys("shift+End")
         assert text.getNSelections() == 1, ("AT-SPI shift+End selection", scale)
         sel = tuple(text.getSelection(0))
-        assert sel == (home, end) and text.getText(*sel) == content[home:end], (
-            "AT-SPI shift+End selection", scale, sel, (home, end), repr(text.getText(*sel)))
+        assert sel == (expected_home, expected_end) and text.getText(*sel) == content[expected_home:expected_end], (
+            "AT-SPI shift+End selection", scale, sel, (expected_home, expected_end), repr(text.getText(*sel)))
+        assert obj.getState().contains(pyatspi.STATE_FOCUSED), ("AT-SPI shift+End focus", scale)
         keys("Home")
         keys("ctrl+shift+Right")
         assert text.getNSelections() == 1, ("AT-SPI word selection", scale)
         sel = tuple(text.getSelection(0))
-        word = text.getText(*sel)
-        assert sel[0] == home and sel[1] > sel[0] and word and " " not in word and "\n" not in word, (
-            "AT-SPI word selection", scale, sel, repr(word))
+        row_text = content[expected_home:expected_end]
+        leading = row_text.lstrip()
+        word = leading.split()[0]
+        word_start = expected_home + len(row_text) - len(leading)
+        assert len(word) > 1 and sel == (word_start, word_start + len(word)) and text.getText(*sel) == word, (
+            "AT-SPI word selection", scale, sel, repr(word), (word_start, word_start + len(word)))
+        assert obj.getState().contains(pyatspi.STATE_FOCUSED), ("AT-SPI word focus", scale)
         keys("End")
         keys("ctrl+shift+Left")
         assert text.getNSelections() == 1, ("AT-SPI reverse word selection", scale)
         sel = tuple(text.getSelection(0))
-        word = text.getText(*sel)
-        assert sel[1] == end and sel[0] < sel[1] and word.strip() and "\n" not in word, (
-            "AT-SPI reverse word selection", scale, sel, repr(word))
+        selected = text.getText(*sel)
+        last_word = row_text.rstrip().split()[-1]
+        assert sel[1] == expected_end and sel[0] < sel[1] and len(last_word) > 1 and selected.strip() == last_word, (
+            "AT-SPI reverse word selection", scale, sel, repr(selected), repr(last_word))
         keys("End")
         keys("shift+Home")
         assert text.getNSelections() == 1
         sel = tuple(text.getSelection(0))
-        assert sel == (home, end) and text.getText(*sel) == content[home:end], (
-            "AT-SPI shift+Home selection", scale, sel, (home, end))
-        print("passed atspi scale", int(scale), "row", (home, end), flush=True)
+        assert sel == (expected_home, expected_end) and text.getText(*sel) == content[expected_home:expected_end], (
+            "AT-SPI shift+Home selection", scale, sel, (expected_home, expected_end))
+        assert obj.getState().contains(pyatspi.STATE_FOCUSED), ("AT-SPI shift+Home focus", scale)
+        print("passed atspi scale", int(scale), "row", (expected_home, expected_end), flush=True)
     finally:
         close_app(run)
 
