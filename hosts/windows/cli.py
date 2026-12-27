@@ -1,5 +1,4 @@
 """Install or run the shared Blood CLI on Windows."""
-import json
 import os
 from pathlib import Path
 import subprocess
@@ -38,11 +37,7 @@ def main():
         launcher.write_text(f'@"{sys.executable}" -X utf8 "{Path(__file__).resolve()}" --run %*\n')
         print(f"Installed {launcher}. Keep this checkout and add {folder} to PATH.")
         return 0
-    result = subprocess.run([command, *sys.argv[2:]], stdout=subprocess.PIPE)
-    if result.returncode == 125:
-        return subprocess.call(json.loads(result.stdout))
-    sys.stdout.buffer.write(result.stdout)
-    return result.returncode
+    return subprocess.call([command, *sys.argv[2:]])
 
 
 if __name__ == "__main__":

@@ -66,11 +66,18 @@ fn scaffold(dest: str, template: str) needs { std.sys.Fs } fails { std.sys.IoErr
     std.sys.Fs.write("$dest/.agents/$skill", std.bytes.of_str(std.text.replace(instructions, "{{name}}", slug)))?
 }
 
+fn stream_child(args: Vec<str>) -> std.sys.Exit needs { std.sys.Process } fails { std.sys.IoError } {
+    let child = std.sys.spawn_io(std.sys.argv_command(args), std.sys.SpawnOptions {
+        stdin: .Inherit, stdout: .Inherit, stderr: .Inherit, own_group: false, reset_sigpipe: false
+    })?
+    std.sys.IoChild.wait(move child)?
+}
+
 fn run(o: Options, args: Vec<str>, stream: bool) -> u8 needs { std.sys.Process, std.sys.Stdio, std.sys.Env, std.sys.ProcSys } {
     if stream {
         if std.os.target() is .Windows {
-            let _ = try std.sys.Stdio.write_out(std.json.encode(args))
-            return 125
+            if (try stream_child(args)).ok() is .Some(.Code { code }) { return code }
+            return report(o, 3, "Toolchain", "Could not launch Python", "Install Python 3.10+ on PATH")
         }
         let python = std.sys.Env.var("APP_PYTHON") ?? ""
         if (try std.sys.exec_replace(python, args, std.sys.Env.snapshot())).is_ok() { return 0 }
