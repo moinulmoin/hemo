@@ -23,8 +23,8 @@ jobs:
             libcurl4-openssl-dev libwayland-dev wayland-protocols libxcb1-dev 'libxcb-*-dev' \
             libxkbcommon-dev libxkbcommon-x11-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev \
             mesa-vulkan-drivers xvfb xauth openbox dbus-x11 ibus ibus-hangul libibus-1.0-dev \
-            libatk-bridge2.0-dev python3-pyatspi at-spi2-core xdotool xclip fonts-noto-cjk \
-            fonts-dejavu-core fonts-noto-core fonts-noto-color-emoji fonts-freefont-ttf imagemagick
+            libatk-bridge2.0-dev python3-pyatspi at-spi2-core xdotool xclip x11-xserver-utils \
+            fonts-noto-cjk fonts-dejavu-core fonts-noto-core fonts-noto-color-emoji fonts-freefont-ttf imagemagick
           echo /usr/bin >> "$GITHUB_PATH"
       - name: Compile development and release builds
         run: |
