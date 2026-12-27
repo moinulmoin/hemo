@@ -98,13 +98,34 @@ def words(text):
     return re.findall(r"[a-z0-9]+", text.casefold().replace("colour", "color"))
 
 
+ALTERNATIVES = {
+    "kit_text": ("ui.View.text", "No kit_text helper. Use v.text with a style; see docs kit_page."),
+    "kit_label": ("ui.View.label", "No kit_label helper. Use v.label or v.text for a stable key."),
+    "date": ("ui.View.field", "No built-in date picker. Use a text field and validate the date in on."),
+    "notification": ("notice", "No system notification request. For an in-app message use notice."),
+    "camera": ("ui.View.image", "No camera capture request. v.image only displays an already uploaded image."),
+    "vibrate": ("ui.View.style", "No vibration request. Use a visible change of style for feedback."),
+    "sound": ("notice", "No audio playback request. For a visible alert use notice."),
+}
+
+
 def search(query):
     key = query.strip().casefold()
-    if key == "api":
+    if key in ("api all", "api full"):
         return [describe(item) for item in reference()]
+    if key == "api":
+        overview = dict(title="Hemo API", path="README.md", line=1, text=(
+            f"Search with {SLUG} docs WORDS or {SLUG} docs SYMBOL. Add --json for structured results.\n"
+            "Layout: screen size, row height, full width, v.col\n"
+            "Input: shortcut, touch, text field, dropdown, back button\n"
+            "Effects: timer, read file, copy text, fetch url\n"
+            "Guides: blood, platforms, files, requests, live reload, packaging\n"
+            f"Full reference (large): {SLUG} docs api all"))
+        return [overview, *(item for item in reference() if item["title"] in ("Env", "Ticket", "Request"))]
     aliases = {"trace": "testing", "traces": "testing", "linux": "platforms", "macos": "platforms",
                "windows": "platforms", "android": "platforms", "ios": "platforms", "iphone": "platforms",
-               "build all": "packaging", "package": "packaging", "build": "packaging"}
+               "build all": "packaging", "package": "packaging", "build": "packaging",
+               "hot reload": "dev", "live reload": "dev", "reload": "dev", "hot swap": "dev"}
     topic = aliases.get(key, key)
     pages = list(guides())
     for page in pages:
@@ -112,15 +133,28 @@ def search(query):
             return [page]
     declarations = list(reference())
     redirects = {"env.width": "ui.View.width", "v.shortcut": "ui.View.key",
-                 "ui.box.height": "ui.Box", "ui.box.width": "ui.Box", "cmds.timer": "ui.Cmds.after"}
+                 "ui.box.height": "ui.Box", "ui.box.width": "ui.Box", "cmds.timer": "ui.Cmds.after",
+                 "show picture": "ui.View.image", "picture": "ui.View.image", "show image": "ui.View.image",
+                 "date picker": "date", "calendar": "date", "notifications": "notification",
+                 "vibration": "vibrate", "audio": "sound", "v.input": "ui.View.field",
+                 "v.spacing": "ui.View.row", "v.slider": "ui.kit.slider", "v.checkbox": "ui.kit.checkbox"}
     key = key.removesuffix("()")
     key = redirects.get(key, key).casefold()
+    if key in ALTERNATIVES:
+        name, reason = ALTERNATIVES[key]
+        result = describe(next(item for item in declarations if item["title"] == name))
+        result["note"] = reason + " " + result["note"]
+        return [result]
+    tokens = set(words(query))
+    terms = tokens - {"the", "a", "of", "how", "to", "in", "or", "and"}
+    if "shortcut" in terms or (terms & {"ctrl", "cmd", "command", "control", "hotkey"}
+                               and any(len(term) == 1 for term in tokens)):
+        key = "ui.view.key"
     key = re.sub(r"^v\.", "ui.view.", key)
     key = re.sub(r"^(view|cmds)\.", r"ui.\1.", key)
     exact = [describe(item) for item in declarations if item["title"].casefold() == key]
     if exact:
         return exact
-    terms = set(words(query)) - {"the", "a", "of", "how", "to", "in", "or", "and"}
     hits = []
     for item in declarations:
         title = item["title"].casefold()

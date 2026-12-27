@@ -6,10 +6,9 @@ import re
 import sys
 
 sys.dont_write_bytecode = True
-from search import search
+from search import SLUG, call, search
 from recipes import DRAW, ON, ACTIONS
 from hints import suggestion
-from search import SLUG, call
 
 for term in ("state", "layout", "lists", "text", "files", "requests", "testing", "packaging", "blood", "dev", "notes", "platforms"):
     assert [item["path"] for item in search(term)] == [f"docs/{term}.md"], term
@@ -27,9 +26,19 @@ for folder in ("docs", "skills"):
         blocks.extend(matches)
 assert blocks and blocks[0].startswith("namespace notes")
 
-api = search("api")
+overview = search("api")
+assert len(json.dumps(overview)) < 3000 and "docs api all" in overview[0]["text"]
+api = search("api all")
 names = {item["title"] for item in api}
 assert len(names) == len(api)
+internal = set("Runtime start draft_bytes admit complete pending_count cancelled queued service_close "
+               "service_step launch_items launch_data device_call valid_key validate_call decode_reply "
+               "memory_item memory_call".split())
+for path in (Path("pkg") / SLUG).glob("*.blood"):
+    declared = set(re.findall(r"^(?:pub )?(?:enum|struct|fn) (\w+)", path.read_text(), re.M))
+    indexed = {item["title"] for item in api if item["path"] == str(path)}
+    missing = declared - internal - indexed
+    assert not missing, f"{path}: index the new public declarations or mark internal: {sorted(missing)}"
 for item in api:
     assert item["platforms"], item
     if "fn " in item["text"][:7]:
@@ -42,9 +51,32 @@ for query, expected in {
     "write setting": "DeviceAction.SetSetting", "v.text()": "ui.View.text",
     "narrow and wide layout": "Env", "back button": "can_back",
     "Cmd or Ctrl": "ui.View.key", "touch": "kit_button",
+    "ctrl s": "ui.View.key", "cmd s": "ui.View.key", "save shortcut": "ui.View.key",
+    "ctrl+shift+j": "ui.View.key", "go back": "can_back", "show picture": "ui.View.image",
+    "dropdown": "ui.kit.select", "fetch url": "DeviceAction.Get", "radio buttons": "ui.kit.radio_group",
+    "loading": "ui.kit.spinner", "full width": "ui.Box", "copy text": "DeviceAction.WriteClipboard",
+    "save data": "DeviceAction.WriteFile", "http request": "DeviceAction.Get",
+    "slider": "ui.kit.slider", "tabs": "ui.kit.tabs", "checkbox": "ui.kit.checkbox",
 }.items():
     result = search(query)[0]
     assert result["title"] == expected and result["example"], query
+for query in ("date", "date picker", "camera", "sound", "vibrate", "notification", "kit_text", "kit_label"):
+    assert search(query)[0]["note"].startswith("No "), query
+for query in ("live reload", "hot reload"):
+    result = search(query)[0]
+    assert result["path"] == "docs/dev.md" and "Windows launches once" in result["text"]
+for name, replacement in {
+    "input": "v.field", "spacing": "gap:", "checkbox": "ui.kit.checkbox", "slider": "ui.kit.slider",
+}.items():
+    assert replacement in suggestion(f"rejected dot_call: no method `.{name}` on `ui.View<hello.Msg>`")
+for name, replacement in {"kit_label": "v.label", "kit_text": "v.text"}.items():
+    assert replacement in suggestion(f"rejected unbound_name: {name} is not bound")
+for name, field in {"control": "cmd", "command": "cmd", "option": "opt", "alt": "opt", "super": "ctrl"}.items():
+    log = f"rejected extra_struct_field: {name} (hello.draw)\n10 | ui.Mods {{ {name}: true }}"
+    assert f"{field}: true" in suggestion(log)
+for name, platform in {"Mac": "MacOS", "iOS": "IOS", "Win32": "Windows"}.items():
+    assert f".{platform}" in suggestion(f"rejected unknown_field: no variant `{name}` on hello.Platform:")
+assert "ui.StyleId.none()" in suggestion('rejected argument_arity_mismatch: expected 4 arguments, got 3\n10 | v.text("a", "b")')
 for message, query in {
     "unknown_field: no `width` field on hello.Env: it has": "width",
     "dot_call: no method `.buton` on `ui.View<hello.Msg>`": "ui.View.button",

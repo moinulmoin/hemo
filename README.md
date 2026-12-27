@@ -176,7 +176,7 @@ Mac or Linux, or `& "$HOME\.local\bin\hemo.cmd"` in PowerShell.
 | `dev` | Launch once on Windows. Watch on Mac or Linux. Swap compatible Linux and macOS apps in process. Headless restarts from a draft; Android and iOS simulator adapters reinstall before restoring. |
 | `test` | Build and run headless assertions. Projects can add `test.blood` with `pub fn main() -> u8` in the app namespace. Otherwise checks draft round-trip or opt-out. The bundled Notes runs runtime tests. |
 | `check` | As above plus Blood lint and a basic layout check for empty literal keys and negative fixed sizes. Quiet on success. Both use the host's headless build. |
-| `docs QUERY` | Find signatures and examples offline by task (`docs screen size`, `docs keyboard shortcut`, `docs read file`), symbol (`docs v.row`) or guide (`docs testing`). `docs api --json` lists declarations. |
+| `docs QUERY` | Find signatures and examples offline by task (`docs screen size`, `docs keyboard shortcut`, `docs read file`), symbol (`docs v.row`) or guide (`docs testing`). `docs api` is a short overview; `docs api all --json` lists the full reference. |
 | `ui source ID [ID ...]` | Locate controls in source without a build or session. Returns the file, line and enclosing function, or `UnknownSource`. |
 | `ui see\|tap\|type\|activate\|wait\|back\|shot` | Run a dev action, or pass a [JSON trace](tests/notes.json) or `-` for stdin. Each invocation starts a fresh host. |
 | `record TRACE --out FILE` | Capture expectations for scripted actions, not arbitrary human input. |

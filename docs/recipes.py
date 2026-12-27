@@ -36,12 +36,27 @@ DRAW = {
                            'v.text_field("city", "City", ui.TextField {}, ui.FieldSpec {}, |move _change| .Add)'),
     "ui.View.toggle_on": ("switch checkbox toggle",
                           'v.toggle_on("alerts", "Alerts", false, |_checked| .Add)'),
+    "ui.kit.checkbox": ("checkbox check box",
+                        'ui.kit.checkbox(mut v, "alerts", "Alerts", .Unchecked, .Add, paper(env.dark).theme)'),
+    "ui.kit.select": ("dropdown drop down picker select options",
+                      'ui.kit.select(mut v, "city", "City", ["Lima", "Oslo"], .None, false, '
+                      'paper(env.dark).theme, .Add, |i| .Pick(i))'),
+    "ui.kit.radio_group": ("radio buttons choice group",
+                           'ui.kit.radio_group(mut v, "units", ["km", "mi"], 0, paper(env.dark).theme, |i| .Pick(i))'),
+    "ui.kit.tabs": ("tabs tab bar",
+                    'ui.kit.tabs(mut v, "range", ["Day", "Week"], 0, .Underline, paper(env.dark).theme, |i| .Pick(i))'),
+    "ui.kit.slider": ("slider range",
+                      'ui.kit.slider(mut v, "level", "Level", 0.5, ui.kit.SliderSpec {}, paper(env.dark).theme, |_value| .Add)'),
+    "ui.kit.spinner": ("loading spinner busy indicator",
+                       'ui.kit.spinner(mut v, "busy", 24.0, paper(env.dark).accent)'),
+    "ui.kit.progress_bar": ("progress bar",
+                            'ui.kit.progress_bar(mut v, "progress", 0.5, 180.0, paper(env.dark).theme)'),
     "ui.View.style": ("background color text font style",
                       'let ink = v.style(ui.Style { color: .Some(pigment(0x126060)) })\n'
                       'v.text("unit", "km", ink)'),
     "ui.Color.from_rgb": ("color rgb hex opacity alpha",
                           'let tint = ui.Color.from_rgb(0x126060, 0.8)\nlet st = v.style(ui.Style { bg: .Some(tint) })\nv.rect("tile", ui.Box { style: st })'),
-    "ui.Box": ("box size padding", 'v.rect("tile", ui.Box { w: .Fixed(80.0), h: .Fixed(40.0) })'),
+    "ui.Box": ("box size padding full width fill", 'v.rect("tile", ui.Box { w: .Fill, h: .Fixed(40.0) })'),
     "Env": ("environment dark theme platform size class reduced motion scale narrow wide layout responsive",
             'if env.size is .Compact { v.label("Compact") } else { v.label("Regular") }'),
     "Platform": ("platform os host", 'if env.platform is .Linux { v.label("Linux") }'),
@@ -82,31 +97,33 @@ ON = {
     "Request.Cancel": ("cancel request", "out.push(.Cancel(ticket))"),
     "Ticket": ("session request id", "let next = Ticket { session: s.session, id: ticket.id + 1 }"),
     "Event": ("event result reply completion", 'if msg is .Host(.Result(_, .Saved)) { s.status = "Saved" }'),
-    "can_back": ("back button escape navigation dismiss android",
+    "can_back": ("go back button escape navigation dismiss android",
                  'if msg is .Host(.Back) { s.focus = false }'),
 }
 
 ACTIONS = {
     "ReadFile": ("read file load storage", '("city")'),
-    "WriteFile": ("write file save storage", '("city", "Lima")'),
+    "WriteFile": ("write file save data storage", '("city", "Lima")'),
     "DeleteFile": ("delete remove file storage", '("city")'),
     "ListFiles": ("list files storage", ""),
     "GetSetting": ("read get setting preferences key value storage", '("unit")'),
     "SetSetting": ("save write setting preferences key value storage", '("unit", "km")'),
     "DeleteSetting": ("delete remove setting preferences storage", '("unit")'),
-    "Get": ("http https get fetch network", '("https://example.org")'),
-    "Post": ("http https post network", '("https://example.org", "{}")'),
+    "Get": ("http https request get fetch url network", '("https://example.org")'),
+    "Post": ("http https request post network", '("https://example.org", "{}")'),
     "ReadClipboard": ("paste read clipboard", ""),
-    "WriteClipboard": ("copy write clipboard", '("Lima")'),
+    "WriteClipboard": ("copy write clipboard text", '("Lima")'),
     "OpenLink": ("open link url browser", '("https://example.org")'),
 }
 for name, (words, args) in ACTIONS.items():
     ON["DeviceAction." + name] = (words, f"out.push(.Device(ticket, .{name}{args}))")
 
 NOTES = {
+    "ui.kit.select": "In draw. Store the selected index and open flag in State; replace .Add with your toggle message.",
+    "ui.kit.slider": "In draw. Replace the callback with a Msg carrying the new f32 value and update State in on.",
     "can_back": "Return true from can_back only while dismissal is possible (e.g. return s.focus). In on:",
     "ui.View.width": "In draw, read v.width() and v.height() in logical pixels. Env.size is a class, not a width.",
-    "ui.View.key": "In draw, before the root for a window shortcut; inside a container for its scope. Change .Add to your Msg.",
+    "ui.View.key": "In draw, before the root for a window shortcut; inside a container for its scope. Replace 'j' with the lowercase letter and .Add with your Msg.",
     "ui.View.text": "In draw. With a Paper background use type_style(mut v, p.ink, 16.0, 0) instead of the default style; see docs kit_page.",
     "kit_heading": "In draw, inside kit_page with the same palette so the heading contrasts with the background.",
     "ui.View.new": "For a test fixture only. In an app, draw already receives mut v.",
@@ -124,7 +141,7 @@ FILES = ("All five: app keys, not paths. Apple: Application Support; Windows: Lo
          "Android: private files; Linux: APP_FILES_DIR or current directory. See docs files.")
 KEYS = ("cmd: true means Command on macOS and Ctrl on Windows/Linux. ctrl: true means "
         "Control on macOS and Super/Windows on Linux/Windows. opt is Alt/Option. "
-        "Keep a visible action on iOS and Android.")
+        "iOS forwards Escape, Tab and Return, not letter shortcuts. Keep a visible action on iOS and Android.")
 TEXT = ("All five: show_editor uses native text controls on Apple, Windows and Android; "
         "Linux uses the Hemo editor with IBus. Check focus and composition on the target.")
 BACK = ("Escape on desktop, system Back on Android when can_back is true. "

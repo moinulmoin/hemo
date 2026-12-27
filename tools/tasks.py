@@ -46,7 +46,7 @@ def run(cmd, cwd=ROOT):
         if "rejected " in log:
             sys.path.insert(0, str(ROOT / "docs"))
             from hints import suggestion
-            if hint := suggestion(log):
+            if hint := suggestion(log, [*app_sources(SRC), SRC / "test.blood"]):
                 log += "\n" + hint
         raise Failure(log.strip() or f"{cmd[0]} exited {result.returncode}")
 

@@ -13,8 +13,12 @@ from the checkout to install the pinned tools, not inside your app.
 | Mac | `dev --target ios` | Install an iOS runtime in Xcode and boot Simulator. Set APP_SIMULATOR to its UDID if several are booted. |
 | Mac or Linux | `dev --target android` | Install JDK 21 and the Android SDK/NDK. Check `adb devices` for an unlocked, authorized arm64-capable Vulkan device. Use ANDROID_SERIAL to select one. |
 
-Edit app.blood. The watcher rebuilds while the old process runs, then
-restarts on success. Phone adapters reinstall the development build.
+For live reload, run `hemo dev` from the app directory and edit app.blood.
+On Linux and macOS, compatible edits swap into the running window. A new
+state layout or descriptor restarts from a draft. Compiler errors leave
+the last good app running. Headless restarts; iOS Simulator and Android
+reinstall the development build. Windows launches once; close and rerun
+`hemo dev` after changes. `build --dev` alone never starts the watcher.
 Use disposable data. Implement `save` and `load` for draft restoration;
 restart is not durable storage. Stop with Ctrl+C. Building a phone target
 with `build --target TARGET --dev` alone doesn't require a running device.

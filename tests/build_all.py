@@ -55,6 +55,11 @@ with tempfile.TemporaryDirectory() as tmp:
     failure = next(row for row in report["targets"] if row["target"] == "linux")
     assert failure["status"] == "failed" and "docs ui.View.button" in failure["message"], failure
 
-    source.write_text(source.read_text().replace("v.buton(", "let width = _env.width\n        v.button("))
+    source.write_text(source.read_text().replace("v.buton(", "v.button(").replace("cmd: true", "\n        control: true\n    "))
+    result = subprocess.run(["tools/cli", "build", "--dev", "--target", "linux", "--app", app, "--json"],
+                            capture_output=True, text=True)
+    assert result.returncode == 1 and "ui.Mods { cmd: true }" in json.loads(result.stdout)["message"], result
+
+    source.write_text(Path("tools/blank/app.blood").read_text().replace("v.button(", "let width = _env.width\n        v.button("))
     result = subprocess.run(["tools/cli", "check", "--app", app, "--json"], capture_output=True, text=True)
     assert result.returncode == 1 and "docs width" in json.loads(result.stdout)["message"], result
