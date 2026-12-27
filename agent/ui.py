@@ -127,7 +127,7 @@ class Host(Transport):
 
     def action(self, op, node, text=""):
         if self.target == "headless" or self.external:
-            reply = self.request(op, node, text, timeout=30 if self.external else 6)
+            reply = self.request(op, node, text, timeout=30 if self.target == "ios" else 6)
             if self.external and reply.get("ok") is not True:
                 raise Failure("Protocol", "expected action acknowledgement")
             return
