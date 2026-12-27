@@ -128,34 +128,34 @@ def verify(host, target, app, out):
         return got is not None and got.get("value") == CONTENT
 
     frame = wait(host, "typed field value", has_content, timeout=12.0)
+    if target in ("ios", "android"):
+        last = None
+        for _ in range(20):
+            got = current(host.send())
+            box = (got["x"], got["y"], got["w"], got["h"]) if got else None
+            if box == last:
+                break
+            last = box
+            time.sleep(0.4)
+        time.sleep(0.8)
+        frame = host.send()
     node = current(frame)
     left = node["x"] - node["w"] / 2.0
     text_left = left + pad
     y = node["y"]
 
-    start = dict(node)
-    start["uid"] = int(node["ref"].split(":")[1])
-    start["x"] = text_left + 1.0
-    start["y"] = y
-    host.action("tap", start)
-    time.sleep(0.6)
-    base_data = host.shot()
-    base = Shot(base_data)
-    if out:
-        (out / f"{target}-{app}-base.png").write_bytes(base_data)
-    widths = {}
+    shots = {}
     for k in SELECTS:
         host.action("select", uid(node), str(k))
-        time.sleep(0.35)
+        time.sleep(0.5)
         data = host.shot()
-        shot = Shot(data)
         if out:
             (out / f"{target}-{app}-select-{k}.png").write_bytes(data)
-        widths[k] = diff_width(base, shot)
-    narrow = widths[8] - widths[7]
-    wide = widths[9] - widths[8]
+        shots[k] = Shot(data)
+    narrow = diff_width(shots[7], shots[8])
+    wide = diff_width(shots[8], shots[9])
     if not (narrow > 0 and wide > narrow * 1.5):
-        raise VerifyError(f"{target}/{app}: selection not shaped: widths {widths}")
+        raise VerifyError(f"{target}/{app}: selection not shaped: narrow={narrow}, wide={wide}")
 
     point = dict(node)
     point["uid"] = int(node["ref"].split(":")[1])
@@ -173,7 +173,7 @@ def verify(host, target, app, out):
     index = got.index("x")
     if index != 3:
         raise VerifyError(f"{target}/{app}: click at 10 pt inserted at {index}, expected 3 (value {got!r})")
-    print(f"passed {target}/{app}: selection widths {widths}, click insertion {index}", flush=True)
+    print(f"passed {target}/{app}: selection advances narrow={narrow}, wide={wide}, click insertion {index}", flush=True)
 
 
 def main():
