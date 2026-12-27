@@ -1,0 +1,31 @@
+name: iOS replay stress check
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        run: [1, 2, 3, 4, 5, 6, 7, 8]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Install Blood and build headless + iOS dev
+        run: |
+          bash install
+          tools/build headless dev
+          tools/build ios dev
+      - name: Record Notes once on headless
+        run: python3 agent/ui.py record tests/notes.json --on headless --out "$RUNNER_TEMP/notes.json"
+      - name: Run iOS 12-step replay and 28-step compact library trace
+        run: bash .github/ios.sh
+      - name: Report library trace result
+        if: always()
+        run: python3 agent/trace_report.py "$RUNNER_TEMP/library-ios.jsonl" ios "$GITHUB_STEP_SUMMARY" examples/notes/library-compact.json
