@@ -1,0 +1,999 @@
+ui.Effect	pkg/ui/app.blood	12	pub enum Effect<Msg> {\nSend { msg: Msg },\nAfter { delay_ns: u64, msg: Msg },\nFocus { key: ui.Id },\nAnimate { key: ui.Id, prop: ui.Prop, to: f32, token: motion.Token },\nQuit,\nFullscreen,\nAuthority { change: ui.engine.AuthorityChange },\n}
+ui.Effect.map	pkg/ui/app.blood	29	pub fn Effect.map<Msg, Out>(move e: ui.Effect<Msg>, wrap: |move Msg| -> Out) -> ui.Effect<Out>
+ui.Cmds	pkg/ui/app.blood	46	pub struct Cmds<Msg> {\npriv items: Vec<ui.Effect<Msg>> = []\n}
+ui.Cmds.new	pkg/ui/app.blood	51	pub fn Cmds.new<Msg>() -> ui.Cmds<Msg>
+ui.Cmds.len	pkg/ui/app.blood	56	pub fn Cmds.len<Msg>(c: ui.Cmds<Msg>) -> u64
+ui.Cmds.is_empty	pkg/ui/app.blood	61	pub fn Cmds.is_empty<Msg>(c: ui.Cmds<Msg>) -> bool
+ui.Cmds.push	pkg/ui/app.blood	66	pub fn Cmds.push<Msg>(mut c: ui.Cmds<Msg>, move effect: ui.Effect<Msg>)
+ui.Cmds.pop	pkg/ui/app.blood	71	pub fn Cmds.pop<Msg>(mut c: ui.Cmds<Msg>) -> Option<ui.Effect<Msg>>
+ui.Cmds.drain	pkg/ui/app.blood	80	pub fn Cmds.drain<Msg>(mut c: ui.Cmds<Msg>, visit: |move ui.Effect<Msg>| -> ())
+ui.Cmds.send	pkg/ui/app.blood	92	pub fn Cmds.send<Msg>(mut c: ui.Cmds<Msg>, move msg: Msg)
+ui.Cmds.after	pkg/ui/app.blood	97	pub fn Cmds.after<Msg>(mut c: ui.Cmds<Msg>, delay: std.time.Duration, move msg: Msg)
+ui.Cmds.focus	pkg/ui/app.blood	103	pub fn Cmds.focus<Msg>(mut c: ui.Cmds<Msg>, key: ui.Id)
+ui.Cmds.animate	pkg/ui/app.blood	108	pub fn Cmds.animate<Msg>(mut c: ui.Cmds<Msg>, key: ui.Id, prop: ui.Prop, to: f32, token: motion.Token)
+ui.Cmds.quit	pkg/ui/app.blood	113	pub fn Cmds.quit<Msg>(mut c: ui.Cmds<Msg>)
+ui.Cmds.fullscreen	pkg/ui/app.blood	118	pub fn Cmds.fullscreen<Msg>(mut c: ui.Cmds<Msg>)
+ui.Cmds.scope	pkg/ui/app.blood	127	pub fn Cmds.scope<Msg, Child, R>(mut c: ui.Cmds<Msg>, wrap: |move Child| -> Msg, body: |mut ui.Cmds<Child>| -> R from { body }) -> R
+ui.Cmds.set_enabled	pkg/ui/app.blood	170	pub fn Cmds.set_enabled<Msg>(mut c: ui.Cmds<Msg>, id: ui.Id, enabled: bool)
+ui.Cmds.revoke	pkg/ui/app.blood	175	pub fn Cmds.revoke<Msg>(mut c: ui.Cmds<Msg>, id: ui.Id)
+ui.Cmds.retire	pkg/ui/app.blood	180	pub fn Cmds.retire<Msg>(mut c: ui.Cmds<Msg>, id: ui.Id)
+ui.canvas.Pt	pkg/ui/canvas.blood	20	pub struct Pt { x: f32, y: f32 }
+ui.canvas.Pt.new	pkg/ui/canvas.blood	22	pub fn Pt.new(x: f32, y: f32) -> ui.canvas.Pt
+ui.canvas.Pt.mid	pkg/ui/canvas.blood	24	pub fn Pt.mid(a: ui.canvas.Pt, b: ui.canvas.Pt) -> ui.canvas.Pt
+ui.canvas.Pt.dist	pkg/ui/canvas.blood	28	pub fn Pt.dist(a: ui.canvas.Pt, b: ui.canvas.Pt) -> f32
+ui.canvas.Pt.translate	pkg/ui/canvas.blood	35	pub fn Pt.translate(p: ui.canvas.Pt, dx: f32, dy: f32) -> ui.canvas.Pt
+ui.canvas.Pt.rotate	pkg/ui/canvas.blood	40	pub fn Pt.rotate(p: ui.canvas.Pt, center: ui.canvas.Pt, rad: f32) -> ui.canvas.Pt
+ui.canvas.Pt.scale	pkg/ui/canvas.blood	49	pub fn Pt.scale(p: ui.canvas.Pt, center: ui.canvas.Pt, sx: f32, sy: f32) -> ui.canvas.Pt
+ui.canvas.Drift	pkg/ui/canvas.blood	57	pub enum Drift {\nStill\nSlide { period_ns: u64 }\nSpin { rad_per_s: f32 }\nFill { period_ns: u64 }\nBreathe { period_ns: u64, low: f32 }\n}
+ui.canvas.StrokeStyle	pkg/ui/canvas.blood	74	pub struct StrokeStyle {\nwidth: f32 = 1.0\nink: ui.Color = ui.Color.clear()\ns0: f32 = 0.0\ns1: f32 = 1.0\ntail_feather_px: f32 = 0.0\ndash_period: f32 = 0.0\ndash_duty: f32 = 1.0\ncaps: u32 = 0u32\ndrift: ui.canvas.Drift = ui.canvas.Drift.Still\n}
+ui.canvas.StrokeStyle.plain	pkg/ui/canvas.blood	86	pub fn StrokeStyle.plain(ink: ui.Color) -> ui.canvas.StrokeStyle
+ui.canvas.StrokeStyle.sliced	pkg/ui/canvas.blood	89	pub fn StrokeStyle.sliced(st: ui.canvas.StrokeStyle, s0: f32, s1: f32) -> ui.canvas.StrokeStyle
+ui.canvas.Ctx	pkg/ui/canvas.blood	106	pub struct Ctx {\nbounds: ui.Rect\nt_ns: u64\nclip: ui.Rect = ui.Rect.zero()\npriv clips: [ui.Rect; 256]\nalpha: f32 = 1.0\noverlay: bool = false\npriv strokes: [ui.engine.StrokeInst; 256]\npriv drifts: [ui.canvas.Drift; 256]\npriv n: u64\npriv dropped: u64\npriv tris: [ui.engine.TriInst; 128] = [ui.engine.tri_zero(); 128]\npriv tri_clips: [ui.Rect; 128] = [ui.Rect.zero(); 128]\npriv tri_n: u64 = 0u64\n}
+ui.canvas.Ctx.new	pkg/ui/canvas.blood	129	pub fn Ctx.new(bounds: ui.Rect, t_ns: u64) -> ui.canvas.Ctx
+ui.canvas.Ctx.len	pkg/ui/canvas.blood	142	pub fn Ctx.len(c: ui.canvas.Ctx) -> u64
+ui.canvas.Ctx.tri_len	pkg/ui/canvas.blood	145	pub fn Ctx.tri_len(c: ui.canvas.Ctx) -> u64
+ui.canvas.Ctx.dropped	pkg/ui/canvas.blood	149	pub fn Ctx.dropped(c: ui.canvas.Ctx) -> u64
+ui.canvas.Ctx.begin	pkg/ui/canvas.blood	152	pub fn Ctx.begin(mut c: ui.canvas.Ctx)
+ui.canvas.Ctx.set_clip	pkg/ui/canvas.blood	165	pub fn Ctx.set_clip(mut c: ui.canvas.Ctx, clip: ui.Rect)
+ui.canvas.Ctx.clear_clip	pkg/ui/canvas.blood	174	pub fn Ctx.clear_clip(mut c: ui.canvas.Ctx)
+ui.canvas.Ctx.set_alpha	pkg/ui/canvas.blood	179	pub fn Ctx.set_alpha(mut c: ui.canvas.Ctx, alpha: f32)
+ui.canvas.Ctx.set_overlay	pkg/ui/canvas.blood	184	pub fn Ctx.set_overlay(mut c: ui.canvas.Ctx, overlay: bool)
+ui.canvas.Ctx.tri	pkg/ui/canvas.blood	217	pub fn Ctx.tri(mut c: ui.canvas.Ctx, a: ui.canvas.Pt, b: ui.canvas.Pt, p: ui.canvas.Pt, ink_a: ui.Color, ink_b: ui.Color, ink_c: ui.Color, flags: u32)
+ui.canvas.Ctx.tri_solid	pkg/ui/canvas.blood	233	pub fn Ctx.tri_solid(mut c: ui.canvas.Ctx, a: ui.canvas.Pt, b: ui.canvas.Pt, p: ui.canvas.Pt, ink: ui.Color, flags: u32)
+ui.canvas.tri_is_overlay	pkg/ui/canvas.blood	238	pub fn tri_is_overlay(t: ui.engine.TriInst) -> bool
+ui.canvas.tri_scale_alpha	pkg/ui/canvas.blood	259	pub fn tri_scale_alpha(t: ui.engine.TriInst, alpha: f32) -> ui.engine.TriInst
+ui.canvas.tri_styled	pkg/ui/canvas.blood	266	pub fn tri_styled(t: ui.engine.TriInst, clip_ix: u32, alpha: f32, overlay: bool) -> ui.engine.TriInst
+ui.canvas.tri_shifted	pkg/ui/canvas.blood	278	pub fn tri_shifted(t: ui.engine.TriInst, dx: f32, dy: f32) -> ui.engine.TriInst
+ui.canvas.tri_in_clip	pkg/ui/canvas.blood	291	pub fn tri_in_clip(t: ui.engine.TriInst, dx: f32, dy: f32, clip: ui.Rect) -> bool
+ui.canvas.Ctx.line	pkg/ui/canvas.blood	320	pub fn Ctx.line(mut c: ui.canvas.Ctx, a: ui.canvas.Pt, b: ui.canvas.Pt, st: ui.canvas.StrokeStyle)
+ui.canvas.Ctx.quad_bezier	pkg/ui/canvas.blood	325	pub fn Ctx.quad_bezier(mut c: ui.canvas.Ctx, p0: ui.canvas.Pt, ctrl: ui.canvas.Pt, p1: ui.canvas.Pt, st: ui.canvas.StrokeStyle)
+ui.canvas.Ctx.cubic_bezier	pkg/ui/canvas.blood	367	pub fn Ctx.cubic_bezier( mut c: ui.canvas.Ctx, p0: ui.canvas.Pt, c1: ui.canvas.Pt, c2: ui.canvas.Pt, p1: ui.canvas.Pt, st: ui.canvas.StrokeStyle, )
+ui.canvas.Ctx.pulse	pkg/ui/canvas.blood	507	pub fn Ctx.pulse(mut c: ui.canvas.Ctx, p0: ui.canvas.Pt, ctrl: ui.canvas.Pt, p1: ui.canvas.Pt, s0: f32, s1: f32, feather_px: f32, st: ui.canvas.StrokeStyle)
+ui.canvas.Ctx.arc	pkg/ui/canvas.blood	514	pub fn Ctx.arc(mut c: ui.canvas.Ctx, center: ui.canvas.Pt, radius: f32, a0_rad: f32, a1_rad: f32, st: ui.canvas.StrokeStyle)
+ui.canvas.Ctx.ring	pkg/ui/canvas.blood	523	pub fn Ctx.ring(mut c: ui.canvas.Ctx, center: ui.canvas.Pt, radius: f32, a0_rad: f32, a1_rad: f32, level: f32, st: ui.canvas.StrokeStyle)
+ui.canvas.quad_len	pkg/ui/canvas.blood	529	pub fn quad_len(p0: ui.canvas.Pt, ctrl: ui.canvas.Pt, p1: ui.canvas.Pt) -> f32
+ui.canvas.Rec	pkg/ui/canvas.blood	551	pub struct Rec {\nnode: u32\nfrom: u32\nto: u32\nlive: bool = false\ndrifts: bool = false\nclip: ui.Rect = ui.Rect.zero()\nclip_ix: u32 = ui.engine.NO_CLIP\nalpha: f32 = 1.0\noverlay: bool = false\npure: bool = false\ndropped: u32 = 0u32\n}
+ui.canvas.stroke_clip_ix	pkg/ui/canvas.blood	567	pub fn stroke_clip_ix(st: ui.engine.StrokeInst) -> u32
+ui.canvas.stroke_is_overlay	pkg/ui/canvas.blood	570	pub fn stroke_is_overlay(st: ui.engine.StrokeInst) -> bool
+ui.canvas.scale_alpha	pkg/ui/canvas.blood	575	pub fn scale_alpha(st: ui.engine.StrokeInst, alpha: f32) -> ui.engine.StrokeInst
+ui.canvas.styled	pkg/ui/canvas.blood	583	pub fn styled(st: ui.engine.StrokeInst, clip_ix: u32, alpha: f32, overlay: bool) -> ui.engine.StrokeInst
+ui.canvas.stroke_bounds	pkg/ui/canvas.blood	595	pub fn stroke_bounds(st: ui.engine.StrokeInst, dx: f32, dy: f32) -> (f32, f32, f32, f32)
+ui.canvas.in_clip	pkg/ui/canvas.blood	622	pub fn in_clip(st: ui.engine.StrokeInst, dx: f32, dy: f32, clip: ui.Rect) -> bool
+ui.canvas.drifted	pkg/ui/canvas.blood	644	pub fn drifted(st: ui.engine.StrokeInst, d: ui.canvas.Drift, t_ns: u64) -> ui.engine.StrokeInst
+ui.canvas.shifted	pkg/ui/canvas.blood	689	pub fn shifted(st: ui.engine.StrokeInst, dx: f32, dy: f32) -> ui.engine.StrokeInst
+ui.Time	pkg/ui/canvas.blood	713	pub struct Time {\npub ns: u64\n}
+ui.Time.from_ns	pkg/ui/canvas.blood	718	pub fn Time.from_ns(ns: u64) -> ui.Time
+ui.Time.seconds	pkg/ui/canvas.blood	723	pub fn Time.seconds(t: ui.Time) -> f64
+ui.Time.millis	pkg/ui/canvas.blood	728	pub fn Time.millis(t: ui.Time) -> f64
+ui.Time.cycle_ns	pkg/ui/canvas.blood	733	pub fn Time.cycle_ns(t: ui.Time, period_ns: u64) -> f32
+ui.Time.cycle_ms	pkg/ui/canvas.blood	742	pub fn Time.cycle_ms(t: ui.Time, period_ms: u64) -> f32
+ui.derive_choice	pkg/ui/choice.blood	22	pub fn derive_choice(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused }
+ui.SharedDocument	pkg/ui/editor.blood	9	pub struct SharedDocument {\npriv doc: ui.doc.Document\nowner: ui.authority.Owner\npriv panes: Vec<ui.doc.EditorSession<ui.authority.Owner>>\nlifetimes: ui.authority.ControlRegistry\n}
+ui.SharedDocument.new	pkg/ui/editor.blood	16	pub fn SharedDocument.new(id: ui.Id, move text: str, limit: ui.doc.HistoryLimit, cap: u64) -> Option<SharedDocument>
+ui.SharedDocument.pane_live	pkg/ui/editor.blood	30	pub fn SharedDocument.pane_live(s: SharedDocument, owner: ui.authority.Owner) -> bool
+ui.SharedDocument.mount	pkg/ui/editor.blood	39	pub fn SharedDocument.mount(mut s: SharedDocument, key: ui.Id, window: u64) -> Option<ui.authority.Owner>
+ui.SharedDocument.session	pkg/ui/editor.blood	54	pub fn SharedDocument.session(s: SharedDocument, owner: ui.authority.Owner) -> Option<ui.doc.EditorSession<ui.authority.Owner>>
+ui.SharedDocument.position	pkg/ui/editor.blood	61	pub fn SharedDocument.position(mut s: SharedDocument, owner: ui.authority.Owner, base_rev: u64, selection: ui.doc.Selection, scroll_y: f32) -> bool
+ui.View.editor	pkg/ui/editor.blood	80	pub fn View.editor<Msg>(mut v: View<Msg>, key: str, label: str, s: SharedDocument, owner: ui.authority.Owner)
+ui.View.editor_styled	pkg/ui/editor.blood	86	pub fn View.editor_styled<Msg>(mut v: View<Msg>, key: str, label: str, s: SharedDocument, owner: ui.authority.Owner, style: ui.StyleId)
+ui.View.editor_in	pkg/ui/editor.blood	108	pub fn View.editor_in<Msg>(mut v: View<Msg>, key: str, label: str, w: Sizing, h: Sizing, font: Font, s: SharedDocument, owner: ui.authority.Owner)
+ui.View.editor_in_styled	pkg/ui/editor.blood	114	pub fn View.editor_in_styled<Msg>(mut v: View<Msg>, key: str, label: str, w: Sizing, h: Sizing, style: ui.StyleId, s: SharedDocument, owner: ui.authority.Owner)
+ui.Scene.mark_document	pkg/ui/editor.blood	133	pub fn Scene.mark_document<Msg>(mut w: Scene<Msg>, s: SharedDocument, field: ui.Id, utf8: [u8], cursor_start: u32, cursor_end: u32) -> bool
+ui.Scene.reconcile_document	pkg/ui/editor.blood	152	pub fn Scene.reconcile_document<Msg>(mut w: Scene<Msg>, s: SharedDocument, delta: ui.doc.EditDelta)
+ui.Scene.edit_document	pkg/ui/editor.blood	176	pub fn Scene.edit_document<Msg>(mut w: Scene<Msg>, mut s: SharedDocument, field: ui.Id, base_rev: u64, edit: ui.doc.Edit) -> Option<ui.doc.EditDelta>
+ui.Scene.detach_editor	pkg/ui/editor.blood	186	pub fn Scene.detach_editor<Msg, Other>(mut w: Scene<Msg>, mut dest: Scene<Other>, mut s: SharedDocument, field: ui.Id) -> bool
+ui.FieldAction	pkg/ui/field/field.blood	7	pub enum FieldAction {\nPass\nHandled\nChanged\nCopy\nCut\nPaste\n}
+ui.FieldSelection	pkg/ui/field/field.blood	17	pub struct FieldSelection {\nanchor: u64 = 0\ncaret: u64 = 0\n}
+ui.FieldSelection.start	pkg/ui/field/field.blood	23	pub fn FieldSelection.start(s: FieldSelection) -> u64
+ui.FieldSelection.end	pkg/ui/field/field.blood	28	pub fn FieldSelection.end(s: FieldSelection) -> u64
+ui.FieldSelection.empty	pkg/ui/field/field.blood	33	pub fn FieldSelection.empty(s: FieldSelection) -> bool
+ui.TextField	pkg/ui/field/field.blood	48	pub struct TextField {\nread_only: bool = false\nended_preedit: bool = false\nvalue: str = ""\nrev: u64 = 0\nselection: FieldSelection = FieldSelection {}\nmarked_line: str = ""\nmarked: FieldSelection = FieldSelection {}\nclause: FieldSelection = FieldSelection {}\nundo_stack: FieldStack = FieldStack {}\nredo_stack: FieldStack = FieldStack {}\ngroup: FieldEdit = FieldEdit.Separate\nlast_edit_ns: u64 = 0\npointer: FieldPointer = FieldPointer {}\nline: FieldLine = FieldLine {}\n}
+ui.field_single_line	pkg/ui/field/field.blood	94	pub fn field_single_line(text: str) -> str
+ui.TextField.set	pkg/ui/field/field.blood	114	pub fn TextField.set(mut f: TextField, text: str)
+ui.TextField.selected	pkg/ui/field/field.blood	124	pub fn TextField.selected(f: TextField) -> str
+ui.TextField.unmark	pkg/ui/field/field.blood	133	pub fn TextField.unmark(mut f: TextField)
+ui.TextField.blur	pkg/ui/field/field.blood	141	pub fn TextField.blur(mut f: TextField)
+ui.TextField.select	pkg/ui/field/field.blood	157	pub fn TextField.select(mut f: TextField, anchor: u64, caret: u64)
+ui.TextField.select_all	pkg/ui/field/field.blood	163	pub fn TextField.select_all(mut f: TextField)
+ui.TextField.preedit	pkg/ui/field/field.blood	177	pub fn TextField.preedit(mut f: TextField, text: str, start: u64, end: u64)
+ui.TextField.paste	pkg/ui/field/field.blood	226	pub fn TextField.paste(mut f: TextField, text: str) -> FieldAction
+ui.TextField.cut	pkg/ui/field/field.blood	234	pub fn TextField.cut(mut f: TextField) -> FieldAction
+ui.TextField.commit	pkg/ui/field/field.blood	240	pub fn TextField.commit(mut f: TextField, text: str, ns: u64) -> FieldAction
+ui.TextField.commit_ime	pkg/ui/field/field.blood	254	pub fn TextField.commit_ime(mut f: TextField, text: str, ns: u64) -> FieldAction
+ui.field_ime_text	pkg/ui/field/host.blood	25	pub fn field_ime_text(host: u64, ev: ui.engine.HostEvent) -> str needs { ui.WindowHost }
+ui.TextField.handle	pkg/ui/field/host.blood	38	pub fn TextField.handle(mut f: TextField, host: u64, ev: ui.engine.HostEvent) -> FieldAction needs { ui.WindowHost }
+ui.TextField.pointer_event	pkg/ui/field/host.blood	58	pub fn TextField.pointer_event(mut f: TextField, viewport: ui.Rect, ev: ui.engine.HostEvent) -> bool
+ui.FieldBlink	pkg/ui/field/host.blood	90	pub struct FieldBlink {\nvisible: bool = true\nsince: u64 = 0\nperiod_ns: u64 = 530_000_000\n}
+ui.FieldBlink.focus	pkg/ui/field/host.blood	96	pub fn FieldBlink.focus(b: FieldBlink, active: bool) -> FieldFocus
+ui.FieldBlink.wake	pkg/ui/field/host.blood	100	pub fn FieldBlink.wake(mut b: FieldBlink)
+ui.FieldBlink.tick	pkg/ui/field/host.blood	105	pub fn FieldBlink.tick(mut b: FieldBlink, now_ns: u64) -> bool
+ui.TextField.describe	pkg/ui/field/host.blood	115	pub fn TextField.describe(f: TextField, mut sh: ui.Window, id: u64, label: str, r: ui.Rect, focused: bool)
+ui.TextField.key	pkg/ui/field/input.blood	38	pub fn TextField.key(mut f: TextField, ev: ui.engine.HostEvent) -> FieldAction
+ui.TextField.press	pkg/ui/field/input.blood	75	pub fn TextField.press(mut f: TextField, at: u64, x: f32, extend: bool, ns: u64)
+ui.TextField.drag	pkg/ui/field/input.blood	87	pub fn TextField.drag(mut f: TextField, at: u64)
+ui.TextField.release	pkg/ui/field/input.blood	105	pub fn TextField.release(mut f: TextField)
+ui.FieldOperation	pkg/ui/field/input.blood	110	pub enum FieldOperation { Select, Type, Commit, Paste, Backspace, ForwardDelete, Cut, Undo, Redo }
+ui.FieldChange	pkg/ui/field/input.blood	112	pub struct FieldChange {\noperation: FieldOperation\nselection: FieldSelection\ntext: str = ""\ntime_ns: u64 = 0\nbasis: Option<u64> = .None\n}
+ui.TextField.accepts	pkg/ui/field/input.blood	123	pub fn TextField.accepts(f: TextField, displayed_rev: u64, change: FieldChange) -> bool
+ui.TextField.apply_change	pkg/ui/field/input.blood	128	pub fn TextField.apply_change(mut f: TextField, change: FieldChange) -> FieldAction
+ui.FieldFont	pkg/ui/field/layout.blood	6	pub struct FieldFont {\nsize: f32 = 13.0\nface: u8 = 0\nletter_spacing: f32 = 0.0\ntabular_digits: bool = false\n}
+ui.TextField.hit	pkg/ui/field/layout.blood	109	pub fn TextField.hit(f: TextField, x: f32) -> u64
+ui.TextField.layout	pkg/ui/field/layout.blood	127	pub fn TextField.layout(mut f: TextField, host: u64, font: FieldFont, width: f32) needs { ui.WindowHost }
+ui.TextField.caret_x	pkg/ui/field/layout.blood	139	pub fn TextField.caret_x(f: TextField) -> f32
+ui.TextField.byte_x	pkg/ui/field/layout.blood	148	pub fn TextField.byte_x(f: TextField, byte: u64) -> Option<f32>
+ui.TextField.ime_cursor	pkg/ui/field/layout.blood	158	pub fn TextField.ime_cursor(f: TextField, viewport: ui.Rect) -> ui.ImeCursor
+ui.FieldFocus	pkg/ui/field/layout.blood	168	pub enum FieldFocus { Inactive, Visible, BlinkingOff }
+ui.FieldInk	pkg/ui/field/layout.blood	171	pub struct FieldInk {\ntext: ui.Color\nplaceholder: ui.Color\nselection: ui.Color\ncaret: ui.Color\ncaret_width: f32 = 1.5\n}
+ui.TextField.paint	pkg/ui/field/layout.blood	231	pub fn TextField.paint(f: TextField, mut fb: ui.engine.FrameBuffers, mut bytes: Vec<u8>, viewport: ui.Rect, placeholder: str, ink: FieldInk, focus: FieldFocus)
+ui.TextField.append_stops	pkg/ui/field/layout.blood	253	pub fn TextField.append_stops(f: TextField, mut out: Vec<ui.authority.GlyphStop>) -> u32
+ui.bidi_class	pkg/ui/field/offsets.blood	49	pub fn bidi_class(cp: u32) -> u8
+ui.bidi_offsets	pkg/ui/field/offsets.blood	76	pub fn bidi_offsets(text: Vec<u8>, bytes: Vec<u64>, mut out: Vec<f32>) -> u64 needs { ui.SpanWidth }
+ui.host_field_offsets	pkg/ui/field/offsets.blood	195	pub fn host_field_offsets(host: u64, text: Vec<u8>, size_pt: f32, face: u64, bytes: Vec<u64>, mut out: Vec<f32>) -> u64 needs { ui.WindowHost }
+ui.Color	pkg/ui/gpu/abi.blood	7	pub struct Color {\nr: f32\ng: f32\nb: f32\na: f32\n}
+ui.Color.clear	pkg/ui/gpu/abi.blood	20	pub fn Color.clear() -> ui.Color
+ui.linear_to_srgb_u8	pkg/ui/gpu/abi.blood	26	pub fn linear_to_srgb_u8(v: f32) -> u8
+ui.Color.srgb	pkg/ui/gpu/abi.blood	32	pub fn Color.srgb(r: u8, g: u8, b: u8, a: f32) -> ui.Color
+ui.rgb_bytes	pkg/ui/gpu/abi.blood	43	pub fn rgb_bytes(rgb: u32) -> [u8; 3]
+ui.Color.from_rgb	pkg/ui/gpu/abi.blood	49	pub fn Color.from_rgb(rgb: u32, a: f32) -> ui.Color
+ui.Color.over_srgb	pkg/ui/gpu/abi.blood	71	pub fn Color.over_srgb(bg: ui.Color, fg: ui.Color, alpha: f32) -> ui.Color
+ui.Color.mix_srgb	pkg/ui/gpu/abi.blood	84	pub fn Color.mix_srgb(a: ui.Color, b: ui.Color, t: f32) -> ui.Color
+ui.Color.with_alpha	pkg/ui/gpu/abi.blood	94	pub fn Color.with_alpha(c: ui.Color, a: f32) -> ui.Color
+ui.Color.scale_alpha	pkg/ui/gpu/abi.blood	101	pub fn Color.scale_alpha(c: ui.Color, factor: f32) -> ui.Color
+ui.Glass	pkg/ui/gpu/abi.blood	214	pub enum Glass { Flat, Surface, Pill }
+ui.CornerShape	pkg/ui/gpu/abi.blood	229	pub enum CornerShape {\nSharp\nRounded\nSquircle\nCapsule\nCircle\n}
+ui.TextAlign	pkg/ui/gpu/abi.blood	244	pub enum TextAlign { Left, Center, Right }
+ui.TextTrim	pkg/ui/gpu/abi.blood	249	pub enum TextTrim { None, Cap }
+ui.Gradient	pkg/ui/gpu/abi.blood	253	pub struct Gradient {\nfrom: ui.Color\nto: ui.Color\nvertical: bool = false\nrim_alpha: f32 = 0.0\n}
+ui.GlassRim	pkg/ui/gpu/abi.blood	267	pub struct GlassRim {\nwidth: f32 = 0.5\nglow_spread: f32 = 4.0\nglow: f32 = 0.0\nprism: f32 = 0.0\nsheen: f32 = 0.6\ncorner: f32 = 0.5\nwash: f32 = 0.0\n}
+ui.GlassStyle	pkg/ui/gpu/abi.blood	301	pub enum GlassStyle { Regular, Clear }
+ui.GlassAppearance	pkg/ui/gpu/abi.blood	305	pub enum GlassAppearance { Dark, Light }
+ui.GlassKnobs	pkg/ui/gpu/abi.blood	313	pub struct GlassKnobs {\nglass_opacity: f32\nfrost_opacity: f32\ntint_alpha: f32\ncorner_radius: f32\ntint_rgb: u32\nstyle: ui.GlassStyle\nappearance: ui.GlassAppearance\n}
+ui.GlassKnobs.off	pkg/ui/gpu/abi.blood	329	pub fn GlassKnobs.off() -> ui.GlassKnobs
+ui.GlassKnobs.glass	pkg/ui/gpu/abi.blood	334	pub fn GlassKnobs.glass(style: ui.GlassStyle, radius: f32) -> ui.GlassKnobs
+ui.has_clip_radii	pkg/ui/gpu/abi.blood	434	pub fn has_clip_radii(r: [f32; 4]) -> bool
+ui.CornerRadii	pkg/ui/gpu/abi.blood	440	pub struct CornerRadii {\ntl: f32 = 0.0\ntr: f32 = 0.0\nbr: f32 = 0.0\nbl: f32 = 0.0\n}
+ui.CornerRadii.new	pkg/ui/gpu/abi.blood	448	pub fn CornerRadii.new(tl: f32, tr: f32, br: f32, bl: f32) -> ui.CornerRadii
+ui.CornerRadii.zero	pkg/ui/gpu/abi.blood	453	pub fn CornerRadii.zero() -> ui.CornerRadii
+ui.CornerRadii.from_array	pkg/ui/gpu/abi.blood	456	pub fn CornerRadii.from_array(a: [f32; 4]) -> ui.CornerRadii
+ui.CornerRadii.to_array	pkg/ui/gpu/abi.blood	461	pub fn CornerRadii.to_array(c: ui.CornerRadii) -> [f32; 4]
+ui.max_clip_radius	pkg/ui/gpu/abi.blood	467	pub fn max_clip_radius(r: [f32; 4]) -> f32
+ui.normalize_clip_radii	pkg/ui/gpu/abi.blood	479	pub fn normalize_clip_radii(r: [f32; 4], w: f32, h: f32) -> [f32; 4]
+ui.ImageId	pkg/ui/gpu/abi.blood	620	pub struct ImageId { raw: u32 }
+ui.ImageId.none	pkg/ui/gpu/abi.blood	622	pub fn ImageId.none() -> ui.ImageId
+ui.ImageId.is_none	pkg/ui/gpu/abi.blood	624	pub fn ImageId.is_none(id: ui.ImageId) -> bool
+ui.ExternalSlot	pkg/ui/gpu/abi.blood	638	pub struct ExternalSlot { raw: u32 }
+ui.ExternalSlot.new	pkg/ui/gpu/abi.blood	641	pub fn ExternalSlot.new(n: u32) -> Option<ui.ExternalSlot>
+ui.ImageId.external	pkg/ui/gpu/abi.blood	646	pub fn ImageId.external(slot: ui.ExternalSlot) -> ui.ImageId
+ui.ImageId.is_external	pkg/ui/gpu/abi.blood	648	pub fn ImageId.is_external(id: ui.ImageId) -> bool
+ui.ExternalSource	pkg/ui/gpu/abi.blood	652	pub enum ExternalSource { MetalTexture, PixelBuffer, Surface }
+ui.PixelOrder	pkg/ui/gpu/abi.blood	656	pub enum PixelOrder { Rgba8, Bgra8 }
+ui.clamp01	pkg/ui/gpu/abi.blood	869	pub fn clamp01(x: f32) -> f32
+ui.Pin	pkg/ui/gpu/paint_rect.blood	6	pub enum Pin { Start, Center, End }
+ui.PaintRect	pkg/ui/gpu/paint_rect.blood	16	pub struct PaintRect {\nat: Rect\nfill: Color\nradius: f32 = 0.0\npin_x: Pin = .Start\npin_y: Pin = .Start\nborder_w: f32 = 0.0\nborder_color: Color = Color.clear()\nmaterial: u32 = 0u32\n}
+ui.View.paint_rect	pkg/ui/gpu/paint_rect.blood	125	pub fn View.paint_rect<Msg>(mut v: View<Msg>, mark: ui.PaintRect) -> bool
+ui.Scene.reserve_paint	pkg/ui/gpu/paint_rect.blood	140	pub fn Scene.reserve_paint<Msg>(mut w: Scene<Msg>, count: u64)
+ui.PaintText	pkg/ui/gpu/paint_text.blood	10	pub struct PaintText {\npub at: ui.Rect\npub color: ui.Color\npub font: ui.Font\npub pin_x: ui.Pin = .Start\npub pin_y: ui.Pin = .Start\npub scale: f32 = 1.0\npub trim_cap: bool = false\npub shift_x: f32 = 0.0\npub shift_y: f32 = 0.0\npub fade_y: f32 = 0.0\n}
+ui.View.paint_text	pkg/ui/gpu/paint_text.blood	199	pub fn View.paint_text<Msg>(mut v: ui.View<Msg>, text: str, mark: ui.PaintText) -> bool
+ui.Scene.reserve_paint_text	pkg/ui/gpu/paint_text.blood	250	pub fn Scene.reserve_paint_text<Msg>(mut w: ui.Scene<Msg>, count: u64)
+ui.PanelFocus	pkg/ui/host/abi.blood	22	pub enum PanelFocus {\nNonActivating\nActivating\nNoKey\n}
+ui.BackingScale	pkg/ui/host/abi.blood	33	pub enum BackingScale {\nRetina2x\nScale1x\n}
+ui.SurfaceMode	pkg/ui/host/abi.blood	45	pub enum SurfaceMode {\nStandard {\nstart_hidden: bool = false\nunified_toolbar: bool = false\ntabbed: bool = false\nmin_w_pt: f32 = 0.0\nmin_h_pt: f32 = 0.0\n}\nFloatingPanel {\nstart_hidden: bool = false\nfocus: ui.PanelFocus = ui.PanelFocus.NonActivating\nignores_mouse: bool = false\nmin_w_pt: f32 = 0.0\nmin_h_pt: f32 = 0.0\n}\nOverlayHud {\nstart_hidden: bool = false\nignores_mouse: bool = false\n}\nHeadless {\nscale: ui.BackingScale = ui.BackingScale.Retina2x\nmin_w_pt: f32 = 0.0\nmin_h_pt: f32 = 0.0\n}\n}
+ui.WindowLevel	pkg/ui/host/abi.blood	87	pub enum WindowLevel {\nNormal\nFloating\nStatus\nPopUp\nScreenSaver\n}
+ui.PointerCursor	pkg/ui/host/abi.blood	97	pub enum PointerCursor {\nDefault\nPointer\nText\nResizeEW\nResizeNS\n}
+ui.Capabilities	pkg/ui/host/abi.blood	178	pub struct Capabilities {\nbits: u64\n}
+ui.Capabilities.none	pkg/ui/host/abi.blood	183	pub fn Capabilities.none() -> ui.Capabilities
+ui.Capabilities.from_bits	pkg/ui/host/abi.blood	186	pub fn Capabilities.from_bits(bits: u64) -> ui.Capabilities
+ui.Capabilities.has	pkg/ui/host/abi.blood	189	pub fn Capabilities.has(c: ui.Capabilities, bit: u64) -> bool
+ui.Capabilities.is_empty	pkg/ui/host/abi.blood	192	pub fn Capabilities.is_empty(c: ui.Capabilities) -> bool
+ui.ImeCursor	pkg/ui/host/abi.blood	198	pub struct ImeCursor {\nx: f32\ny: f32\nw: f32\nh: f32\nsel_start: u32\nsel_end: u32\nactive: u32\npad: u32\n}
+ui.ImeCursor.inactive	pkg/ui/host/abi.blood	210	pub fn ImeCursor.inactive() -> ui.ImeCursor
+ui.ImeCursor.at	pkg/ui/host/abi.blood	215	pub fn ImeCursor.at(rect: ui.Rect, sel_start: u32, sel_end: u32) -> ui.ImeCursor
+ui.PixelSize	pkg/ui/host/abi.blood	223	pub struct PixelSize {\nw: u32\nh: u32\n}
+ui.PixelSize.unpack	pkg/ui/host/abi.blood	229	pub fn PixelSize.unpack(packed: u64) -> ui.PixelSize
+ui.PixelSize.is_empty	pkg/ui/host/abi.blood	237	pub fn PixelSize.is_empty(sz: ui.PixelSize) -> bool
+ui.PixelSize.byte_len	pkg/ui/host/abi.blood	243	pub fn PixelSize.byte_len(sz: ui.PixelSize) -> u64
+ui.ShaderReloadStatus	pkg/ui/host/abi.blood	250	pub struct ShaderReloadStatus {\ngen: u32\nstate: u32\nelapsed_ms: u32\nmsg_len: u32\n}
+ui.ShaderReloadStatus.unpack	pkg/ui/host/abi.blood	258	pub fn ShaderReloadStatus.unpack(packed: u64) -> ui.ShaderReloadStatus
+ui.LiveEventCAbi	pkg/ui/host/abi.blood	270	pub struct LiveEventCAbi { priv tag: u8 }
+ui.SurfaceMode.open_bits	pkg/ui/host/abi.blood	278	pub fn SurfaceMode.open_bits(m: ui.SurfaceMode) -> u64
+ui.SurfaceMode.starts_hidden	pkg/ui/host/abi.blood	315	pub fn SurfaceMode.starts_hidden(m: ui.SurfaceMode) -> bool
+ui.SurfaceMode.min_size_pt	pkg/ui/host/abi.blood	326	pub fn SurfaceMode.min_size_pt(m: ui.SurfaceMode) -> (f32, f32)
+ui.WindowLevel.bits	pkg/ui/host/abi.blood	336	pub fn WindowLevel.bits(l: ui.WindowLevel) -> u64
+ui.PointerCursor.raw	pkg/ui/host/abi.blood	352	pub fn PointerCursor.raw(c: ui.PointerCursor) -> u32
+ui.PointerCursor.from_raw	pkg/ui/host/abi.blood	364	pub fn PointerCursor.from_raw(raw: u32) -> Option<ui.PointerCursor>
+ui.pixel_order_raw	pkg/ui/host/abi.blood	376	pub fn pixel_order_raw(order: ui.PixelOrder) -> u64
+ui.host_capabilities	pkg/ui/host/abi.blood	526	pub fn host_capabilities() -> ui.Capabilities needs { ui.WindowHost }
+ui.host_abi_c_header	pkg/ui/host/abi.blood	549	pub fn host_abi_c_header() -> str
+ui.Scene.step_host_with	pkg/ui/host/layout.blood	170	pub fn Scene.step_host_with<A, Msg: std.Storable>( mut w: Scene<Msg>, app: A, mut sh: ui.Window, draw: |A, mut ui.View<Msg>| -> () from { draw }, ) -> ui.engine.FrameKind needs { ui.WindowHost }
+ui.Scene.step_host	pkg/ui/host/layout.blood	199	pub fn Scene.step_host<A: App<Msg>, Msg>(mut w: Scene<Msg>, app: A, mut sh: ui.Window) -> ui.engine.FrameKind needs { ui.WindowHost }
+ui.Scene.step_host_deferred	pkg/ui/host/layout.blood	209	pub fn Scene.step_host_deferred<A: App<Msg>, Msg>(mut w: Scene<Msg>, app: A, mut sh: ui.Window) -> ui.engine.FrameKind needs { ui.WindowHost }
+ui.Scene.step_host_with_deferred	pkg/ui/host/layout.blood	218	pub fn Scene.step_host_with_deferred<A, Msg: std.Storable>( mut w: Scene<Msg>, app: A, mut sh: ui.Window, draw: |A, mut ui.View<Msg>| -> () from { draw }, ) -> ui.engine.FrameKind needs { ui.WindowHost }
+ui.Scene.step_outline_with	pkg/ui/host/layout.blood	232	pub fn Scene.step_outline_with<A, Msg: std.Storable, S: ui.engine.Backend>( mut w: Scene<Msg>, app: A, mut shell: S, text: ui.OutlineText, draw: |A, mut ui.View<Msg>| -> () from { draw }, ) -> ui.engine.FrameKind
+ui.Scene.step_outline	pkg/ui/host/layout.blood	257	pub fn Scene.step_outline<A: App<Msg>, Msg, S: ui.engine.Backend>(mut w: Scene<Msg>, app: A, mut shell: S, text: ui.OutlineText) -> ui.engine.FrameKind
+ui.Window.host_text	pkg/ui/host/text.blood	24	pub fn Window.host_text(sh: ui.Window) -> ui.engine.HostText
+ui.Window.font_metrics	pkg/ui/host/text.blood	33	pub fn Window.font_metrics(sh: ui.Window, size_pt: f32, face: u8) -> Option<ui.FontMetrics> needs { ui.WindowHost }
+ui.next_utf8_cluster	pkg/ui/host/text.blood	177	pub fn next_utf8_cluster(bytes: [u8], at: u64, limit: u64) -> u64
+ui.utf8_scalar	pkg/ui/host/text.blood	186	pub fn utf8_scalar(bytes: [u8], at: u64, limit: u64) -> (u32, u64)
+ui.prev_utf8_cluster	pkg/ui/host/text.blood	195	pub fn prev_utf8_cluster(bytes: [u8], base: u64, at: u64) -> u64
+ui.snap_utf8_cluster	pkg/ui/host/text.blood	203	pub fn snap_utf8_cluster(bytes: [u8], base: u64, limit: u64, at: u64) -> u64
+ui.AuditKind	pkg/ui/inspect/audit.blood	8	pub enum AuditKind {\nClipViolation\nUnscrolledTopFade\nUnscrolledBottomFade\nZeroSizeDraw\nTextOverflow\nOffscreenSelection\nSiblingOverlap\nNonFiniteDraw\nDuplicateRef\n}
+ui.AuditKind.slug	pkg/ui/inspect/audit.blood	21	pub fn AuditKind.slug(k: ui.AuditKind) -> str
+ui.AuditWarning	pkg/ui/inspect/audit.blood	37	pub struct AuditWarning {\nkind: ui.AuditKind\nref_id: str\ndetail: str\nrect: ui.Rect\nlimit_rect: ui.Rect\n}
+ui.AuditItem	pkg/ui/inspect/audit.blood	46	pub struct AuditItem {\nref_id: str\nparent_ref: str = ""\nrect: ui.Rect\nlayer: u8 = 0\ninteractive: bool = true\nselected: bool = false\n}
+ui.AuditConfig	pkg/ui/inspect/audit.blood	57	pub struct AuditConfig {\nviewport: ui.Rect\nclip_tol: f32 = 0.5\ntext_overflow_tol: f32 = 1.5\noverlap_area_tol: f32 = 1.0\ncheck_all_text_runs: bool = false\n}
+ui.AuditPane	pkg/ui/inspect/audit.blood	72	pub struct AuditPane {\nid: u64 = 0u64\nlayer: u8 = 0u8\nclip: ui.Rect\ncrisp: ui.Rect = ui.Rect.zero()\nscroll_y: f32 = 0.0\nmax_scroll_y: Option<f32> = Option.None\ntop_fade_h: f32 = 0.0\nbottom_fade_h: f32 = 0.0\n}
+ui.audit_frame_panes	pkg/ui/inspect/audit.blood	314	pub fn audit_frame_panes( fb: ui.engine.FrameBuffers, extra_icons: [ui.engine.IconRun], run_advances: [f32], items: [ui.AuditItem], panes: [ui.AuditPane], quad_pane: [i32], icon_pane: [i32], extra_icon_pane: [i32], image_pane: [i32], run_pane: [i32], item_pane: [i32], cfg: ui.AuditConfig, mut out: Vec<ui.AuditWarning>, )
+ui.LayoutRule	pkg/ui/inspect/layout_lint.blood	7	pub enum LayoutRule {\nPillPadAsymmetry, RowAlignmentDrift, ContentOverflow, ClipSlice,\nZeroSizeInteractive, TinyHitTarget, SiblingOverlap, DuplicateSiblingKey,\nViewportRead, TextBelow6pt,\nSquircleClip, ConcentricRadius, RedundantOverdraw, FocusInHiddenFade,\nLowContrast, HoverLayoutShift, CanvasOverflow,\nAuditDefect { kind: ui.AuditKind },\n}
+ui.LayoutRule.slug	pkg/ui/inspect/layout_lint.blood	17	pub fn LayoutRule.slug(r: ui.LayoutRule) -> str
+ui.LayoutFinding	pkg/ui/inspect/layout_lint.blood	42	pub struct LayoutFinding {\nrule: ui.LayoutRule, node: u32, other: u32, detail: str,\nrect: ui.Rect, target_rect: ui.Rect, measured: f32 = 0.0, limit: f32 = 0.0,\n}
+ui.LayoutLintConfig	pkg/ui/inspect/layout_lint.blood	72	pub struct LayoutLintConfig {\nviewport: ui.Rect = ui.Rect.zero(), theme: ui.tokens.Theme = ui.tokens.Theme.Dark,\ncheck_viewport_read: bool = false, check_text_below_6pt: bool = false,\nflags: u8 = 0u8,\npad_tol_pt: f32 = 3.0, min_pill_edge_pt: f32 = 2.0,\npill_min_pt: f32 = 10.0, pill_max_w_pt: f32 = 260.0, pill_max_h_pt: f32 = 56.0,\nleft_row_min_w_pt: f32 = 180.0, inline_row_max_h_pt: f32 = 52.0, row_align_tol_pt: f32 = 3.0,\noverflow_tol_pt: f32 = 1.5, overlap_area_tol: f32 = 1.0, min_hit_pt: f32 = 16.0,\n}
+ui.LayoutLintConfig.strict	pkg/ui/inspect/layout_lint.blood	84	pub fn LayoutLintConfig.strict() -> ui.LayoutLintConfig
+ui.ContrastConfig	pkg/ui/inspect/layout_lint.blood	95	pub struct ContrastConfig {\npub theme: ui.tokens.Theme = ui.tokens.Theme.Dark\npub min_text: f32 = 4.5\npub min_ui: f32 = 3.0\n}
+ui.PixelGrid	pkg/ui/inspect/layout_lint.blood	106	pub struct PixelGrid {\npub width: u32 = 0u32\npub height: u32 = 0u32\npub stride: u32 = 0u32\npub px_per_pt: f32 = 1.0\npub bgra: bool = true\n}
+ui.RectSnapshot	pkg/ui/inspect/layout_lint.blood	116	pub struct RectSnapshot {\npub id: ui.Id\npub node: u32\npub rect: ui.Rect\n}
+ui.Scene.reads_viewport	pkg/ui/inspect/layout_lint.blood	378	pub fn Scene.reads_viewport<Msg>(w: ui.Scene<Msg>) -> bool
+ui.lint_viewport_read	pkg/ui/inspect/layout_lint.blood	384	pub fn lint_viewport_read<Msg>(w: ui.Scene<Msg>) -> Option<ui.LayoutFinding>
+ui.lint_layout_frame	pkg/ui/inspect/layout_lint.blood	391	pub fn lint_layout_frame<Msg>(w: ui.Scene<Msg>, fb: ui.engine.FrameBuffers, cfg: ui.LayoutLintConfig) -> Vec<ui.LayoutFinding>
+ui.lint_contrast	pkg/ui/inspect/layout_lint.blood	1394	pub fn lint_contrast<Msg>(w: ui.Scene<Msg>, config: ui.ContrastConfig, mut out: Vec<ui.LayoutFinding>)
+ui.lint_contrast_pixels	pkg/ui/inspect/layout_lint.blood	1402	pub fn lint_contrast_pixels<Msg>( w: ui.Scene<Msg>, pixels: [u8], grid: ui.PixelGrid, config: ui.ContrastConfig, mut out: Vec<ui.LayoutFinding>, )
+ui.snapshot_rects	pkg/ui/inspect/layout_lint.blood	1460	pub fn snapshot_rects<Msg>(w: ui.Scene<Msg>, ids: [ui.Id]) -> Vec<ui.RectSnapshot>
+ui.lint_layout_invariance	pkg/ui/inspect/layout_lint.blood	1478	pub fn lint_layout_invariance( before: [ui.RectSnapshot], after: [ui.RectSnapshot], tol_pt: f32, mut out: Vec<ui.LayoutFinding>, )
+ui.lint_layout	pkg/ui/inspect/layout_lint.blood	1516	pub fn lint_layout<Msg>(w: ui.Scene<Msg>, cfg: ui.LayoutLintConfig) -> Vec<ui.LayoutFinding>
+ui.Histo	pkg/ui/inspect/metrics.blood	21	pub struct Histo {\npub buckets: [u32; 16] = [0u32; 16]\n}
+ui.Histo.empty	pkg/ui/inspect/metrics.blood	26	pub fn Histo.empty() -> ui.Histo
+ui.Histo.bucket_index	pkg/ui/inspect/metrics.blood	31	pub fn Histo.bucket_index(value: u64) -> u64
+ui.Histo.bucket_bounds	pkg/ui/inspect/metrics.blood	38	pub fn Histo.bucket_bounds(bucket: u64) -> (u64, u64)
+ui.Histo.record	pkg/ui/inspect/metrics.blood	47	pub fn Histo.record(mut h: ui.Histo, value: u64)
+ui.Histo.total	pkg/ui/inspect/metrics.blood	53	pub fn Histo.total(h: ui.Histo) -> u64
+ui.Histo.is_empty	pkg/ui/inspect/metrics.blood	62	pub fn Histo.is_empty(h: ui.Histo) -> bool
+ui.Histo.percentile_upper	pkg/ui/inspect/metrics.blood	68	pub fn Histo.percentile_upper(h: ui.Histo, permille: u64) -> Option<u64>
+ui.Histo.merge	pkg/ui/inspect/metrics.blood	88	pub fn Histo.merge(mut dst: ui.Histo, src: ui.Histo)
+ui.Histo.reset	pkg/ui/inspect/metrics.blood	95	pub fn Histo.reset(mut h: ui.Histo)
+ui.Metrics	pkg/ui/inspect/metrics.blood	104	pub struct Metrics {\npub frames: u64 = 0u64\npub rebuilds: u64 = 0u64\npub relayouts: u64 = 0u64\npub paints: u64 = 0u64\npub idles: u64 = 0u64\npub viewport_rebuilds: u64 = 0u64\npub style_interns: u64 = 0u64\npub style_probes: u64 = 0u64\npub style_unique_peak: u64 = 0u64\npub nodes_last: u64 = 0u64\npub nodes_peak: u64 = 0u64\npub heap_allocs: u64 = 0u64\npub warm_heap_allocs: u64 = 0u64\npub memo_hits: u64 = 0u64\npub memo_misses: u64 = 0u64\npub a11y_nodes_synced: u64 = 0u64\npub frame_us: ui.Histo = ui.Histo {}\npub build_us: ui.Histo = ui.Histo {}\npub layout_us: ui.Histo = ui.Histo {}\npub paint_us: ui.Histo = ui.Histo {}\npub intern_us: ui.Histo = ui.Histo {}\npub a11y_us: ui.Histo = ui.Histo {}\n}
+ui.Metrics.new	pkg/ui/inspect/metrics.blood	130	pub fn Metrics.new() -> ui.Metrics
+ui.Metrics.active_frames	pkg/ui/inspect/metrics.blood	135	pub fn Metrics.active_frames(m: ui.Metrics) -> u64
+ui.Metrics.record_frame	pkg/ui/inspect/metrics.blood	144	pub fn Metrics.record_frame( mut m: ui.Metrics, kind: ui.engine.FrameKind, frame_us: u64, allocs: u64, nodes: u64, unique_styles: u64, )
+ui.Metrics.sample_scene	pkg/ui/inspect/metrics.blood	178	pub fn Metrics.sample_scene<Msg>( mut m: ui.Metrics, w: ui.Scene<Msg>, kind: ui.engine.FrameKind, frame_us: u64, allocs: u64, )
+ui.Metrics.record_phases	pkg/ui/inspect/metrics.blood	189	pub fn Metrics.record_phases(mut m: ui.Metrics, build_us: u64, layout_us: u64, paint_us: u64)
+ui.Metrics.record_intern	pkg/ui/inspect/metrics.blood	196	pub fn Metrics.record_intern(mut m: ui.Metrics, interns: u64, probes: u64, unique_styles: u64, intern_us: u64)
+ui.Metrics.record_memo	pkg/ui/inspect/metrics.blood	204	pub fn Metrics.record_memo(mut m: ui.Metrics, hits: u64, misses: u64)
+ui.Metrics.record_a11y	pkg/ui/inspect/metrics.blood	210	pub fn Metrics.record_a11y(mut m: ui.Metrics, nodes_synced: u64, a11y_us: u64)
+ui.Metrics.merge	pkg/ui/inspect/metrics.blood	216	pub fn Metrics.merge(mut dst: ui.Metrics, src: ui.Metrics)
+ui.Metrics.reset	pkg/ui/inspect/metrics.blood	242	pub fn Metrics.reset(mut m: ui.Metrics)
+ui.OutlineText	pkg/ui/inspect/tape.blood	9	pub struct OutlineText { advance: f32 = 7.0, line: f32 = 16.0, ascent: f32 = 12.0, cap: f32 = 9.0 }
+ui.Breaker	pkg/ui/inspect/tape.blood	14	pub struct Breaker { fit: u64, cur: u64 = 0, lines: u64 = 1, widest: u64 = 0 }
+ui.FakeShell	pkg/ui/inspect/tape.blood	123	pub struct FakeShell {\npresented: u64 = 0\nquads: u64 = 0\nruns: u64 = 0\nhits: u64 = 0\nstrokes: u64 = 0\nfullscreens: u64 = 0\na11y_updates: u64 = 0\na11y_nodes: u64 = 0\na11y_removed: u64 = 0\ncursor: ui.PointerCursor = ui.PointerCursor.Default\ncursor_changes: u64 = 0\n}
+ui.FakeShell.set_cursor	pkg/ui/inspect/tape.blood	143	pub fn FakeShell.set_cursor(mut sh: ui.FakeShell, cursor: ui.PointerCursor)
+ui.Tape	pkg/ui/inspect/tape.blood	168	pub struct Tape { steps: Vec<ui.Input> }
+ui.TapeRun	pkg/ui/inspect/tape.blood	172	pub struct TapeRun { kinds: Vec<ui.engine.FrameKind>, allocs: Vec<u64>, a11y: Vec<u64> }
+ui.Tape.run_with	pkg/ui/inspect/tape.blood	177	pub fn Tape.run_with<A, Msg: std.Clone + std.Storable, S: ui.engine.Backend, T: ui.engine.TextSystem>( t: ui.Tape, mut w: ui.Scene<Msg>, mut app: A, mut shell: S, text: T, draw: |A, mut ui.View<Msg>| -> () from { draw }, on: |mut A, move Msg, move ui.Cmds<Msg>| -> ui.Cmds<Msg> from { w, on }, ) -> ui.TapeRun
+ui.Tape.run	pkg/ui/inspect/tape.blood	241	pub fn Tape.run<A: ui.App<Msg>, Msg: std.Clone, S: ui.engine.Backend, T: ui.engine.TextSystem>(t: ui.Tape, mut w: ui.Scene<Msg>, mut app: A, mut shell: S, text: T) -> ui.TapeRun
+ui.TapeRun.kinds_text	pkg/ui/inspect/tape.blood	256	pub fn TapeRun.kinds_text(r: ui.TapeRun) -> str
+ui.TapeRun.a11y_text	pkg/ui/inspect/tape.blood	267	pub fn TapeRun.a11y_text(r: ui.TapeRun) -> str
+ui.TapeRun.allocs_from	pkg/ui/inspect/tape.blood	277	pub fn TapeRun.allocs_from(r: ui.TapeRun, from: u64) -> u64
+ui.TestText	pkg/ui/inspect/test.blood	14	pub struct TestText {\noutline: ui.OutlineText = ui.OutlineText { advance: 7.375, line: 16.25, ascent: 12.1875, cap: 9.140625 }\n}
+ui.TestText.fractional	pkg/ui/inspect/test.blood	24	pub fn TestText.fractional(advance: f32, line_h: f32) -> ui.TestText
+ui.TestText.default_fractional	pkg/ui/inspect/test.blood	33	pub fn TestText.default_fractional() -> ui.TestText
+ui.TestText.as_outline	pkg/ui/inspect/test.blood	38	pub fn TestText.as_outline(t: ui.TestText) -> ui.OutlineText
+ui.KeyChord	pkg/ui/interaction.blood	12	pub struct KeyChord {\npub key_code: u32\npub mods: u16 = 0u16\n}
+ui.mods_to_bits	pkg/ui/interaction.blood	19	pub fn mods_to_bits(m: ui.Mods) -> u16
+ui.KeyChord.from_key_in	pkg/ui/interaction.blood	31	pub fn KeyChord.from_key_in(key: ui.KeyIn, mods: ui.Mods) -> Option<ui.KeyChord>
+ui.kit.AccordionMode	pkg/ui/kit/accordion.blood	9	pub enum AccordionMode {\nSingle\nMultiple\n}
+ui.kit.AccordionState	pkg/ui/kit/accordion.blood	21	pub struct AccordionState {\npub mask: u64 = 0u64\npub count: u64 = 0u64\npub mode: AccordionMode = .Single\npub collapsible: bool = true\n}
+ui.kit.AccordionState.new	pkg/ui/kit/accordion.blood	41	pub fn AccordionState.new(count: u64, mode: AccordionMode, collapsible: bool) -> AccordionState
+ui.kit.AccordionState.is_open	pkg/ui/kit/accordion.blood	52	pub fn AccordionState.is_open(state: AccordionState, index: u64) -> bool
+ui.kit.AccordionState.open_count	pkg/ui/kit/accordion.blood	59	pub fn AccordionState.open_count(state: AccordionState) -> u64
+ui.kit.AccordionState.open	pkg/ui/kit/accordion.blood	68	pub fn AccordionState.open(mut state: AccordionState, index: u64) -> bool
+ui.kit.AccordionState.close	pkg/ui/kit/accordion.blood	87	pub fn AccordionState.close(mut state: AccordionState, index: u64) -> bool
+ui.kit.AccordionState.toggle	pkg/ui/kit/accordion.blood	107	pub fn AccordionState.toggle(mut state: AccordionState, index: u64) -> bool
+ui.kit.AccordionState.collapse_all	pkg/ui/kit/accordion.blood	117	pub fn AccordionState.collapse_all(mut state: AccordionState) -> bool
+ui.kit.accordion_section	pkg/ui/kit/accordion.blood	133	pub fn accordion_section<Msg>( mut v: ui.View<Msg>, key: str, title: str, index: u64, state: AccordionState, theme: ui.tokens.Theme, move on_toggle: Msg, body: |mut ui.View<Msg>| -> (), )
+ui.kit.AvatarShape	pkg/ui/kit/avatar.blood	8	pub enum AvatarShape { Circle, Rounded }
+ui.kit.avatar_initials	pkg/ui/kit/avatar.blood	23	pub fn avatar_initials<Msg>( mut v: ui.View<Msg>, key: str, initials: str, size_pt: f32, bg: ui.Color, fg: ui.Color, shape: AvatarShape, )
+ui.kit.avatar_image	pkg/ui/kit/avatar.blood	51	pub fn avatar_image<Msg>( mut v: ui.View<Msg>, key: str, image: ui.ImageId, size_pt: f32, shape: AvatarShape, )
+ui.kit.BadgeTone	pkg/ui/kit/badge.blood	6	pub enum BadgeTone { Neutral, Accent, Ok, Warn, Danger, Link }
+ui.kit.badge	pkg/ui/kit/badge.blood	31	pub fn badge<Msg>(mut v: ui.View<Msg>, key: str, label: str, tone: BadgeTone, theme: ui.tokens.Theme)
+ui.kit.kbd	pkg/ui/kit/badge.blood	49	pub fn kbd<Msg>(mut v: ui.View<Msg>, key: str, keys: str, theme: ui.tokens.Theme)
+ui.kit.ButtonKind	pkg/ui/kit/button.blood	11	pub enum ButtonKind { Primary, Secondary, Ghost, Danger }
+ui.kit.ButtonSize	pkg/ui/kit/button.blood	15	pub enum ButtonSize { Sm, Md, Lg }
+ui.kit.ButtonMetrics	pkg/ui/kit/button.blood	18	pub struct ButtonMetrics {\nfont_pt: f32\npad: ui.Insets\nh: f32\nicon_box: f32\nicon_pt: f32\n}
+ui.kit.ButtonSize.metrics	pkg/ui/kit/button.blood	28	pub fn ButtonSize.metrics(size: ButtonSize) -> ButtonMetrics
+ui.kit.ButtonStyle	pkg/ui/kit/button.blood	56	pub struct ButtonStyle {\nkind: ButtonKind = .Secondary\nsize: ButtonSize = .Md\nradius: f32 = 6.0\ndisabled: bool = false\nfill: bool = false\n}
+ui.kit.button	pkg/ui/kit/button.blood	100	pub fn button<Msg>(mut v: ui.View<Msg>, key: str, label: str, spec: ButtonStyle, theme: ui.tokens.Theme, move msg: Msg)
+ui.kit.icon_button	pkg/ui/kit/button.blood	191	pub fn icon_button<Msg>(mut v: ui.View<Msg>, key: str, label: str, symbol: str, size: ButtonSize, kind: ButtonKind, theme: ui.tokens.Theme, move msg: Msg)
+ui.kit.CardTone	pkg/ui/kit/card.blood	10	pub enum CardTone {\nDefault\nElevated\nOutlined\nSubtle\n}
+ui.kit.card_toned	pkg/ui/kit/card.blood	45	pub fn card_toned<Msg>( mut v: ui.View<Msg>, key: str, tone: CardTone, theme: ui.tokens.Theme, body: |mut ui.View<Msg>| -> (), )
+ui.kit.card_titled	pkg/ui/kit/card.blood	77	pub fn card_titled<Msg>( mut v: ui.View<Msg>, key: str, title: str, subtitle: str, tone: CardTone, theme: ui.tokens.Theme, body: |mut ui.View<Msg>| -> (), )
+ui.kit.CheckState	pkg/ui/kit/checkbox.blood	10	pub enum CheckState { Unchecked, Checked, Indeterminate }
+ui.kit.checkbox	pkg/ui/kit/checkbox.blood	14	pub fn checkbox<Msg>(mut v: ui.View<Msg>, key: str, label: str, state: CheckState, move msg: Msg, theme: ui.tokens.Theme)
+ui.kit.segments	pkg/ui/kit/controls.blood	50	pub fn segments<Msg>(mut v: ui.View<Msg>, key: str, labels: [str], choice: u64, width: f32, theme: ui.tokens.Theme, pick: |u64| -> Msg)
+ui.kit.field	pkg/ui/kit/controls.blood	60	pub fn field<Msg>(mut v: ui.View<Msg>, key: str, label: str, f: ui.TextField, theme: ui.tokens.Theme, send: |move ui.FieldChange| -> Msg)
+ui.kit.dialog	pkg/ui/kit/dialog.blood	14	pub fn dialog<Msg: std.Clone>( mut v: ui.View<Msg>, key: str, open: bool, title: str, theme: ui.tokens.Theme, move on_close: Msg, body: |mut ui.View<Msg>| -> (), )
+ui.kit.DividerOrientation	pkg/ui/kit/divider.blood	6	pub enum DividerOrientation { Horizontal, Vertical }
+ui.kit.divider_oriented	pkg/ui/kit/divider.blood	10	pub fn divider_oriented<Msg>( mut v: ui.View<Msg>, key: str, orientation: DividerOrientation, theme: ui.tokens.Theme, )
+ui.kit.DrawerEdge	pkg/ui/kit/drawer.blood	9	pub enum DrawerEdge { Left, Right, Top, Bottom }
+ui.kit.DrawerSpec	pkg/ui/kit/drawer.blood	13	pub struct DrawerSpec {\npub edge: DrawerEdge = .Right\npub size: f32 = 360.0\npub dismiss_on_scrim: bool = true\npub dismiss_on_escape: bool = true\n}
+ui.kit.drawer	pkg/ui/kit/drawer.blood	89	pub fn drawer<Msg: std.Clone>( mut v: ui.View<Msg>, key: str, open: bool, title: str, theme: ui.tokens.Theme, spec: DrawerSpec, move on_close: Msg, body: |mut ui.View<Msg>| -> (), )
+ui.kit.FeedbackTone	pkg/ui/kit/feedback.blood	6	pub enum FeedbackTone {\nInfo\nOk\nWarn\nDanger\n}
+ui.kit.callout	pkg/ui/kit/feedback.blood	29	pub fn callout<Msg>( mut v: ui.View<Msg>, key: str, tone: FeedbackTone, title: str, message: str, theme: ui.tokens.Theme, )
+ui.kit.toast	pkg/ui/kit/feedback.blood	75	pub fn toast<Msg>( mut v: ui.View<Msg>, key: str, tone: FeedbackTone, message: str, dismiss_label: str, theme: ui.tokens.Theme, move on_dismiss: Option<Msg>, )
+ui.kit.empty_state	pkg/ui/kit/feedback.blood	123	pub fn empty_state<Msg>( mut v: ui.View<Msg>, key: str, symbol: str, title: str, detail: str, action_label: str, theme: ui.tokens.Theme, move on_action: Option<Msg>, )
+ui.kit.tooltip	pkg/ui/kit/feedback.blood	192	pub fn tooltip<Msg>(mut v: ui.View<Msg>, key: str, text: str, theme: ui.tokens.Theme)
+ui.kit.MenuEntry	pkg/ui/kit/menu.blood	19	pub enum MenuEntry {\nAction {\nid: str\nlabel: str\nshortcut: str = ""\ndisabled: bool = false\ndestructive: bool = false\n}\nSeparator\nSectionHeader { label: str }\n}
+ui.kit.MenuEntry.is_selectable	pkg/ui/kit/menu.blood	32	pub fn MenuEntry.is_selectable(entry: MenuEntry) -> bool
+ui.kit.MenuConfig	pkg/ui/kit/menu.blood	41	pub struct MenuConfig {\npub width: f32 = 220.0\npub max_height: f32 = 320.0\npub radius: f32 = 6.0\npub side: PopoverSide = .Bottom\npub align: PopoverAlign = .Start\npub dismiss_on_outside: bool = false\npub dismiss_on_escape: bool = true\n}
+ui.kit.MenuState	pkg/ui/kit/menu.blood	55	pub struct MenuState {\npub open: bool = false\npub highlighted: Option<u32> = .None\n}
+ui.kit.MenuState.new	pkg/ui/kit/menu.blood	61	pub fn MenuState.new() -> MenuState
+ui.kit.MenuState.set_open	pkg/ui/kit/menu.blood	66	pub fn MenuState.set_open(mut s: MenuState, open: bool)
+ui.kit.MenuState.close	pkg/ui/kit/menu.blood	74	pub fn MenuState.close(mut s: MenuState)
+ui.kit.MenuState.reset	pkg/ui/kit/menu.blood	80	pub fn MenuState.reset(mut s: MenuState)
+ui.kit.MenuState.clamp	pkg/ui/kit/menu.blood	90	pub fn MenuState.clamp(mut s: MenuState, entries: [MenuEntry])
+ui.kit.MenuState.move_first	pkg/ui/kit/menu.blood	102	pub fn MenuState.move_first(mut s: MenuState, entries: [MenuEntry]) -> bool
+ui.kit.MenuState.move_last	pkg/ui/kit/menu.blood	116	pub fn MenuState.move_last(mut s: MenuState, entries: [MenuEntry]) -> bool
+ui.kit.MenuState.move_next	pkg/ui/kit/menu.blood	133	pub fn MenuState.move_next(mut s: MenuState, entries: [MenuEntry]) -> bool
+ui.kit.MenuState.move_prev	pkg/ui/kit/menu.blood	161	pub fn MenuState.move_prev(mut s: MenuState, entries: [MenuEntry]) -> bool
+ui.kit.MenuState.select_highlighted	pkg/ui/kit/menu.blood	187	pub fn MenuState.select_highlighted(s: MenuState, entries: [MenuEntry]) -> Option<u32>
+ui.kit.MenuState.typeahead	pkg/ui/kit/menu.blood	224	pub fn MenuState.typeahead(mut s: MenuState, entries: [MenuEntry], query: str) -> bool
+ui.kit.menu_with	pkg/ui/kit/menu.blood	253	pub fn menu_with<Msg: std.Clone>( mut v: ui.View<Msg>, key: str, state: MenuState, entries: [MenuEntry], theme: ui.tokens.Theme, config: MenuConfig, move on_close: Msg, on_select: |u32| -> Msg, )
+ui.kit.PopoverAlign	pkg/ui/kit/popover.blood	15	pub enum PopoverAlign {\nStart\nCenter\nEnd\n}
+ui.kit.PopoverSide	pkg/ui/kit/popover.blood	27	pub enum PopoverSide {\nTop\nBottom\nLeft\nRight\n}
+ui.kit.PopoverConfig	pkg/ui/kit/popover.blood	43	pub struct PopoverConfig {\npub width: f32 = 280.0\npub max_height: f32 = 360.0\npub radius: f32 = 8.0\npub pad: f32 = 12.0\npub side: PopoverSide = .Bottom\npub align: PopoverAlign = .Start\npub dismiss_on_outside: bool = true\npub dismiss_on_escape: bool = true\n}
+ui.kit.PopoverState	pkg/ui/kit/popover.blood	56	pub struct PopoverState {\npub open: bool = false\n}
+ui.kit.popover_state	pkg/ui/kit/popover.blood	61	pub fn popover_state() -> PopoverState
+ui.kit.PopoverState.new	pkg/ui/kit/popover.blood	66	pub fn PopoverState.new() -> PopoverState
+ui.kit.PopoverState.set_open	pkg/ui/kit/popover.blood	71	pub fn PopoverState.set_open(mut s: PopoverState, open: bool)
+ui.kit.popover_open	pkg/ui/kit/popover.blood	76	pub fn popover_open(mut s: PopoverState)
+ui.kit.popover_close	pkg/ui/kit/popover.blood	81	pub fn popover_close(mut s: PopoverState)
+ui.kit.popover_toggle	pkg/ui/kit/popover.blood	86	pub fn popover_toggle(mut s: PopoverState)
+ui.kit.PopoverState.toggle	pkg/ui/kit/popover.blood	91	pub fn PopoverState.toggle(mut s: PopoverState)
+ui.kit.PopoverState.close	pkg/ui/kit/popover.blood	96	pub fn PopoverState.close(mut s: PopoverState)
+ui.kit.popover	pkg/ui/kit/popover.blood	119	pub fn popover<Msg: std.Clone>( mut v: ui.View<Msg>, key: str, open: bool, theme: ui.tokens.Theme, config: PopoverConfig, move on_close: Msg, body: |mut ui.View<Msg>| -> (), )
+ui.kit.progress_bar	pkg/ui/kit/progress.blood	55	pub fn progress_bar<Msg>(mut v: ui.View<Msg>, key: str, value: f32, width: f32, theme: ui.tokens.Theme)
+ui.kit.meter	pkg/ui/kit/progress.blood	63	pub fn meter<Msg>(mut v: ui.View<Msg>, key: str, value: f32, warn_at: f32, danger_at: f32, width: f32, theme: ui.tokens.Theme)
+ui.kit.spinner	pkg/ui/kit/progress.blood	94	pub fn spinner<Msg>(mut v: ui.View<Msg>, key: str, size_pt: f32, color: ui.Color)
+ui.kit.radio_row	pkg/ui/kit/radio.blood	11	pub fn radio_row<Msg>(mut v: ui.View<Msg>, key: str, label: str, selected: bool, move msg: Msg, theme: ui.tokens.Theme)
+ui.kit.radio_group	pkg/ui/kit/radio.blood	50	pub fn radio_group<Msg>(mut v: ui.View<Msg>, key: str, labels: [str], selected: u64, theme: ui.tokens.Theme, pick: |u64| -> Msg)
+ui.kit.Wheel	pkg/ui/kit/rolling_number.blood	11	pub struct Wheel {\nphase: motion.Value\nreveal: motion.Value\ndelay: f32 = 0.0\nbrake: Option<Brake> = .None\n}
+ui.kit.Odometer	pkg/ui/kit/rolling_number.blood	20	pub struct Odometer {\nwheels: Vec<Wheel>\ntarget: u64\nlabel: str\nduration: f32\nspring: motion.Spring\n}
+ui.kit.Odometer.new	pkg/ui/kit/rolling_number.blood	37	pub fn Odometer.new(value: u64, columns: u64, duration: f32) -> Odometer requires columns > 0 && columns <= 20 && duration >= 0.01 && duration <= 10.0
+ui.kit.Odometer.with_spring	pkg/ui/kit/rolling_number.blood	57	pub fn Odometer.with_spring(value: u64, columns: u64, spring: motion.Spring) -> Odometer requires columns > 0 && columns <= 20 && spring.duration >= 0.01 && spring.duration <= 10.0
+ui.kit.Odometer.set	pkg/ui/kit/rolling_number.blood	111	pub fn Odometer.set(mut o: Odometer, value: u64, reduced: bool) -> bool
+ui.kit.Odometer.finish	pkg/ui/kit/rolling_number.blood	149	pub fn Odometer.finish(mut o: Odometer, span: f32)
+ui.kit.Odometer.advance	pkg/ui/kit/rolling_number.blood	197	pub fn Odometer.advance(mut o: Odometer, dt: f32) -> bool
+ui.kit.Odometer.update	pkg/ui/kit/rolling_number.blood	213	pub fn Odometer.update(mut o: Odometer, value: u64, dt: f32, reduced: bool) -> bool
+ui.kit.Faces	pkg/ui/kit/rolling_number.blood	219	pub struct Faces { first: u64, second: u64, fraction: f32, reveal: f32 }
+ui.kit.Wheel.faces	pkg/ui/kit/rolling_number.blood	223	pub fn Wheel.faces(w: Wheel) -> Faces
+ui.kit.NumberType	pkg/ui/kit/rolling_number.blood	230	pub struct NumberType {\ncolumn: f32\nheight: f32\nsize: f32\ncolor: ui.Color\noverlay: bool = false\n}
+ui.kit.NumberType.from_theme	pkg/ui/kit/rolling_number.blood	240	pub fn NumberType.from_theme(theme: ui.tokens.Theme, size: f32) -> NumberType
+ui.kit.rolling_number	pkg/ui/kit/rolling_number.blood	266	pub fn rolling_number<Msg>(mut v: ui.View<Msg>, key: str, o: Odometer, f: NumberType)
+ui.kit.segments_of	pkg/ui/kit/segments_choice.blood	7	pub fn segments_of<C: ui.Choice, Msg>( mut v: ui.View<Msg>, key: str, choice: C, width: f32, theme: ui.tokens.Theme, pick: |C| -> Msg from {}, )
+ui.kit.select	pkg/ui/kit/select.blood	9	pub fn select<Msg>( mut v: ui.View<Msg>, key: str, placeholder: str, options: [str], selected: Option<u64>, open: bool, theme: ui.tokens.Theme, move on_toggle: Msg, pick: |u64| -> Msg, )
+ui.kit.menu	pkg/ui/kit/select.blood	73	pub fn menu<Msg>(mut v: ui.View<Msg>, key: str, labels: [str], theme: ui.tokens.Theme, pick: |u64| -> Msg)
+ui.kit.skeleton	pkg/ui/kit/skeleton.blood	11	pub fn skeleton<Msg>( mut v: ui.View<Msg>, key: str, w: ui.Sizing, h: ui.Sizing, radius: f32, theme: ui.tokens.Theme, )
+ui.kit.skeleton_lines	pkg/ui/kit/skeleton.blood	29	pub fn skeleton_lines<Msg>( mut v: ui.View<Msg>, key: str, count: u64, line_h: f32, gap: f32, theme: ui.tokens.Theme, )
+ui.kit.accordion	pkg/ui/kit/skeleton.blood	54	pub fn accordion<Msg>( mut v: ui.View<Msg>, key: str, title: str, expanded: bool, theme: ui.tokens.Theme, move on_toggle: Msg, body: |mut ui.View<Msg>| -> (), )
+ui.kit.SliderSpec	pkg/ui/kit/slider.blood	14	pub struct SliderSpec {\npub min: f32 = 0.0\npub max: f32 = 1.0\npub step: f32 = 0.0\npub width: f32 = 180.0\npub disabled: bool = false\n}
+ui.kit.slider_clamp	pkg/ui/kit/slider.blood	60	pub fn slider_clamp(value: f32, spec: SliderSpec) -> f32
+ui.kit.slider_snap	pkg/ui/kit/slider.blood	74	pub fn slider_snap(value: f32, spec: SliderSpec) -> f32
+ui.kit.slider_ratio	pkg/ui/kit/slider.blood	91	pub fn slider_ratio(value: f32, spec: SliderSpec) -> f32
+ui.kit.slider_from_ratio	pkg/ui/kit/slider.blood	102	pub fn slider_from_ratio(ratio: f32, spec: SliderSpec) -> f32
+ui.kit.slider_step_by	pkg/ui/kit/slider.blood	113	pub fn slider_step_by(value: f32, delta: i64, spec: SliderSpec) -> f32
+ui.kit.slider	pkg/ui/kit/slider.blood	148	pub fn slider<Msg: std.Clone>( mut v: ui.View<Msg>, key: str, label: str, value: f32, spec: SliderSpec, theme: ui.tokens.Theme, on_change: |f32| -> Msg, )
+ui.kit.divider_h	pkg/ui/kit/surface.blood	40	pub fn divider_h<Msg>(mut v: ui.View<Msg>, key: str, theme: ui.tokens.Theme)
+ui.kit.divider_v	pkg/ui/kit/surface.blood	45	pub fn divider_v<Msg>(mut v: ui.View<Msg>, key: str, theme: ui.tokens.Theme)
+ui.kit.section_heading	pkg/ui/kit/surface.blood	50	pub fn section_heading<Msg>(mut v: ui.View<Msg>, key: str, title: str, theme: ui.tokens.Theme)
+ui.kit.card	pkg/ui/kit/surface.blood	57	pub fn card<Msg>(mut v: ui.View<Msg>, key: str, pad: f32, gap: f32, radius: f32, theme: ui.tokens.Theme, body: |mut ui.View<Msg>| -> ())
+ui.kit.panel	pkg/ui/kit/surface.blood	68	pub fn panel<Msg>(mut v: ui.View<Msg>, key: str, pad: f32, gap: f32, theme: ui.tokens.Theme, body: |mut ui.View<Msg>| -> ())
+ui.kit.SwitchSize	pkg/ui/kit/switch.blood	6	pub struct SwitchSize { w: f32, h: f32, thumb_w: f32 }
+ui.kit.SwitchSize.track	pkg/ui/kit/switch.blood	12	pub fn SwitchSize.track(size: SwitchSize, right: f32, cy: f32) -> ui.Rect
+ui.kit.SwitchSize.thumb	pkg/ui/kit/switch.blood	18	pub fn SwitchSize.thumb(size: SwitchSize, position: f32, stretch: f32) -> ui.Rect
+ui.kit.SwitchPose	pkg/ui/kit/switch.blood	25	pub struct SwitchPose { x: f32 = 0.0, v: f32 = 0.0 }
+ui.kit.SwitchPose.rest	pkg/ui/kit/switch.blood	28	pub fn SwitchPose.rest(checked: bool) -> SwitchPose
+ui.kit.SwitchPose.step	pkg/ui/kit/switch.blood	35	pub fn SwitchPose.step(mut p: SwitchPose, checked: bool, dt: f32) -> bool
+ui.kit.SwitchClock	pkg/ui/kit/switch.blood	49	pub struct SwitchClock { previous_ns: u64 = 0, now_ns: u64 = 0 }
+ui.kit.SwitchClock.advance	pkg/ui/kit/switch.blood	52	pub fn SwitchClock.advance(mut c: SwitchClock, now_ns: u64, snap: bool)
+ui.kit.SwitchTrack	pkg/ui/kit/switch.blood	61	pub struct SwitchTrack {\npose: SwitchPose = SwitchPose {}\nseen: u64 = 0\n}
+ui.kit.SwitchTrack.drive	pkg/ui/kit/switch.blood	67	pub fn SwitchTrack.drive(mut t: SwitchTrack, checked: bool, clock: SwitchClock) -> bool
+ui.kit.switch	pkg/ui/kit/switch.blood	84	pub fn switch<Msg>(mut v: ui.View<Msg>, key: str, label: str, checked: bool, move msg: Msg, theme: ui.tokens.Theme)
+ui.kit.switch_compact	pkg/ui/kit/switch.blood	89	pub fn switch_compact<Msg>(mut v: ui.View<Msg>, key: str, label: str, checked: bool, move msg: Msg, theme: ui.tokens.Theme)
+ui.kit.TabVariant	pkg/ui/kit/tabs.blood	6	pub enum TabVariant {\nUnderline\nPill\n}
+ui.kit.tabs	pkg/ui/kit/tabs.blood	15	pub fn tabs<Msg>( mut v: ui.View<Msg>, key: str, labels: [str], active: u64, variant: TabVariant, theme: ui.tokens.Theme, pick: |u64| -> Msg, )
+ui.kit.ToastTone	pkg/ui/kit/toast.blood	24	pub enum ToastTone {\nInfo\nSuccess\nWarning\nError\n}
+ui.kit.ToastTone.to_feedback	pkg/ui/kit/toast.blood	36	pub fn ToastTone.to_feedback(tone: ToastTone) -> FeedbackTone
+ui.kit.ToastItem	pkg/ui/kit/toast.blood	58	pub struct ToastItem {\npub id: u64\npub title: str\npub detail: str\npub ttl_ms: u32\npub elapsed_ms: u32 = 0u32\npub tone: ToastTone = .Info\npub dismissible: bool = true\n}
+ui.kit.ToastItem.is_sticky	pkg/ui/kit/toast.blood	69	pub fn ToastItem.is_sticky(item: ToastItem) -> bool
+ui.kit.ToastItem.is_expired	pkg/ui/kit/toast.blood	74	pub fn ToastItem.is_expired(item: ToastItem) -> bool
+ui.kit.ToastQueue	pkg/ui/kit/toast.blood	79	pub struct ToastQueue {\npriv items: Vec<ToastItem>\npriv max_items: u64\npriv next_id: u64\npriv paused: bool\n}
+ui.kit.ToastQueue.new	pkg/ui/kit/toast.blood	87	pub fn ToastQueue.new() -> ToastQueue
+ui.kit.ToastQueue.with_max	pkg/ui/kit/toast.blood	94	pub fn ToastQueue.with_max(max_items: u64) -> ToastQueue
+ui.kit.ToastQueue.len	pkg/ui/kit/toast.blood	99	pub fn ToastQueue.len(q: ToastQueue) -> u64
+ui.kit.ToastQueue.is_empty	pkg/ui/kit/toast.blood	104	pub fn ToastQueue.is_empty(q: ToastQueue) -> bool
+ui.kit.ToastQueue.max_items	pkg/ui/kit/toast.blood	109	pub fn ToastQueue.max_items(q: ToastQueue) -> u64
+ui.kit.ToastQueue.is_paused	pkg/ui/kit/toast.blood	114	pub fn ToastQueue.is_paused(q: ToastQueue) -> bool
+ui.kit.ToastQueue.items	pkg/ui/kit/toast.blood	119	pub fn ToastQueue.items(q: ToastQueue) -> [ToastItem]
+ui.kit.ToastQueue.push	pkg/ui/kit/toast.blood	126	pub fn ToastQueue.push( mut q: ToastQueue, tone: ToastTone, move title: str, move detail: str, ttl_ms: u32, dismissible: bool, ) -> u64
+ui.kit.ToastQueue.dismiss	pkg/ui/kit/toast.blood	158	pub fn ToastQueue.dismiss(mut q: ToastQueue, id: u64) -> bool
+ui.kit.ToastQueue.dismiss_all	pkg/ui/kit/toast.blood	169	pub fn ToastQueue.dismiss_all(mut q: ToastQueue)
+ui.kit.ToastQueue.pause	pkg/ui/kit/toast.blood	174	pub fn ToastQueue.pause(mut q: ToastQueue)
+ui.kit.ToastQueue.resume	pkg/ui/kit/toast.blood	179	pub fn ToastQueue.resume(mut q: ToastQueue)
+ui.kit.ToastQueue.tick	pkg/ui/kit/toast.blood	187	pub fn ToastQueue.tick(mut q: ToastQueue, dt_ms: u32) -> u64
+ui.kit.toast_stack	pkg/ui/kit/toast.blood	211	pub fn toast_stack<Msg>( mut v: ui.View<Msg>, key: str, items: [ToastItem], theme: ui.tokens.Theme, on_dismiss: |u64| -> Msg, )
+ui.kit.TooltipState	pkg/ui/kit/tooltip.blood	25	pub enum TooltipState {\nHidden\nHoverDelay { elapsed_ms: u32 }\nVisible\nCooldown { elapsed_ms: u32 }\n}
+ui.kit.TooltipConfig	pkg/ui/kit/tooltip.blood	40	pub struct TooltipConfig {\npub open_delay_ms: u32 = DEFAULT_TOOLTIP_OPEN_DELAY_MS\npub cooldown_ms: u32 = DEFAULT_TOOLTIP_COOLDOWN_MS\npub max_width: f32 = DEFAULT_TOOLTIP_MAX_WIDTH\npub side: PopoverSide = .Top\n}
+ui.kit.TooltipState.new	pkg/ui/kit/tooltip.blood	48	pub fn TooltipState.new() -> TooltipState
+ui.kit.TooltipState.is_visible	pkg/ui/kit/tooltip.blood	53	pub fn TooltipState.is_visible(s: TooltipState) -> bool
+ui.kit.TooltipState.on_enter	pkg/ui/kit/tooltip.blood	60	pub fn TooltipState.on_enter(mut s: TooltipState, config: TooltipConfig)
+ui.kit.TooltipState.on_leave	pkg/ui/kit/tooltip.blood	80	pub fn TooltipState.on_leave(mut s: TooltipState, config: TooltipConfig)
+ui.kit.TooltipState.on_pointer_down	pkg/ui/kit/tooltip.blood	97	pub fn TooltipState.on_pointer_down(mut s: TooltipState)
+ui.kit.TooltipState.reset	pkg/ui/kit/tooltip.blood	102	pub fn TooltipState.reset(mut s: TooltipState)
+ui.kit.TooltipState.tick	pkg/ui/kit/tooltip.blood	110	pub fn TooltipState.tick(mut s: TooltipState, dt_ms: u32, config: TooltipConfig) -> bool
+ui.kit.tooltip_with	pkg/ui/kit/tooltip.blood	142	pub fn tooltip_with<Msg>( mut v: ui.View<Msg>, key: str, visible: bool, text: str, theme: ui.tokens.Theme, config: TooltipConfig, )
+ui.cmd	pkg/ui/menu.blood	94	pub fn cmd(ch: str) -> ui.KeyChord
+ui.cmd_shift	pkg/ui/menu.blood	102	pub fn cmd_shift(ch: str) -> ui.KeyChord
+ui.alt	pkg/ui/menu.blood	109	pub fn alt(ch: str) -> ui.KeyChord
+ui.keys	pkg/ui/menu.blood	120	pub fn keys(key: ui.KeyIn, mods: ui.Mods) -> ui.KeyChord
+ui.MenuNode	pkg/ui/menu.blood	180	pub enum MenuNode {\nItem {\npub id: u32\npub label: str\npub chord: Option<ui.KeyChord>\npub enabled: bool\npub checked: bool\n}\nLine\nSubmenuStart { pub label: str }\nSubmenuEnd\n}
+ui.Menu	pkg/ui/menu.blood	199	pub struct Menu<Msg> {\npriv nodes: Vec<ui.MenuNode>\npriv msgs: Vec<Option<Msg>>\npriv last_item: Option<u64>\npriv depth: u8\npriv base_id: u32\npriv reserved_ends: u64\npriv overflowed: bool\n}
+ui.Menu.new	pkg/ui/menu.blood	214	pub fn Menu.new<Msg>() -> ui.Menu<Msg>
+ui.Menu.with_base_id	pkg/ui/menu.blood	220	pub fn Menu.with_base_id<Msg>(first_id: u32) -> ui.Menu<Msg>
+ui.Menu.clear	pkg/ui/menu.blood	235	pub fn Menu.clear<Msg>(mut m: ui.Menu<Msg>)
+ui.Menu.is_empty	pkg/ui/menu.blood	245	pub fn Menu.is_empty<Msg>(m: ui.Menu<Msg>) -> bool
+ui.Menu.node_count	pkg/ui/menu.blood	250	pub fn Menu.node_count<Msg>(m: ui.Menu<Msg>) -> u64
+ui.Menu.item_count	pkg/ui/menu.blood	256	pub fn Menu.item_count<Msg>(m: ui.Menu<Msg>) -> u64
+ui.Menu.next_id	pkg/ui/menu.blood	264	pub fn Menu.next_id<Msg>(m: ui.Menu<Msg>) -> Option<u32>
+ui.Menu.overflowed	pkg/ui/menu.blood	276	pub fn Menu.overflowed<Msg>(m: ui.Menu<Msg>) -> bool
+ui.Menu.nodes	pkg/ui/menu.blood	281	pub fn Menu.nodes<Msg>(m: ui.Menu<Msg>) -> [ui.MenuNode]
+ui.Menu.item	pkg/ui/menu.blood	291	pub fn Menu.item<Msg>(mut m: ui.Menu<Msg>, label: str, move msg: Msg)
+ui.Menu.key	pkg/ui/menu.blood	348	pub fn Menu.key<Msg>(mut m: ui.Menu<Msg>, chord: ui.KeyChord)
+ui.Menu.enabled	pkg/ui/menu.blood	358	pub fn Menu.enabled<Msg>(mut m: ui.Menu<Msg>, on: bool)
+ui.Menu.checked	pkg/ui/menu.blood	363	pub fn Menu.checked<Msg>(mut m: ui.Menu<Msg>, on: bool)
+ui.Menu.line	pkg/ui/menu.blood	368	pub fn Menu.line<Msg>(mut m: ui.Menu<Msg>)
+ui.Menu.menu	pkg/ui/menu.blood	382	pub fn Menu.menu<Msg>(mut m: ui.Menu<Msg>, label: str, body: |mut ui.Menu<Msg>| -> ())
+ui.Menu.take	pkg/ui/menu.blood	405	pub fn Menu.take<Msg>(mut m: ui.Menu<Msg>, id: u32) -> Option<Msg>
+ui.Menu.is_enabled	pkg/ui/menu.blood	425	pub fn Menu.is_enabled<Msg>(m: ui.Menu<Msg>, id: u32) -> bool
+ui.Menu.encode	pkg/ui/menu.blood	450	pub fn Menu.encode<Msg>(m: ui.Menu<Msg>, mut out: std.bytes.Bytes)
+ui.Menu.encode_bytes	pkg/ui/menu.blood	502	pub fn Menu.encode_bytes<Msg>(m: ui.Menu<Msg>) -> std.bytes.Bytes
+ui.Menu.matches_wire	pkg/ui/menu.blood	509	pub fn Menu.matches_wire<Msg>(m: ui.Menu<Msg>, prev: [u8], mut scratch: std.bytes.Bytes) -> bool
+ui.MenuDecodeError	pkg/ui/menu.blood	516	pub enum MenuDecodeError {\nEmpty\nUnsupportedVersion { pub found: u8 }\nTooLarge { pub have: u64, pub max: u64 }\nTruncated { pub at: u64 }\nUnknownTag { pub tag: u8 }\nInvalidFlags { pub flags: u8 }\nZeroItemId\nDuplicateItemId { pub id: u32 }\nInvalidKeyChord\nLabelTooLong { pub have: u64, pub max: u64 }\nInvalidUtf8\nInvalidLabel { pub at: u64 }\nTooDeep { pub max: u8 }\nUnmatchedSubmenuEnd\nUnclosedSubmenu { pub depth: u8 }\nTooManyNodes { pub max: u64 }\n}
+ui.decode_menu	pkg/ui/menu.blood	570	pub fn decode_menu(bytes: [u8]) -> Vec<ui.MenuNode> fails { ui.MenuDecodeError }
+ui.Scene.capture_morph	pkg/ui/motion/morph.blood	114	pub fn Scene.capture_morph<Msg>(w: Scene<Msg>, mut out: Vec<ui.handoff.MorphSnapshot>)
+ui.Scene.reset_motion	pkg/ui/motion/morph.blood	146	pub fn Scene.reset_motion<Msg>(mut w: Scene<Msg>)
+ui.Scene.resume_morph	pkg/ui/motion/morph.blood	154	pub fn Scene.resume_morph<Msg>(mut w: Scene<Msg>, samples: [ui.handoff.MorphSnapshot])
+ui.Scene.release_unmounted	pkg/ui/routing/authority.blood	610	pub fn Scene.release_unmounted<Msg>(mut w: Scene<Msg>) -> bool
+ui.Scene.release_occluded	pkg/ui/routing/authority.blood	667	pub fn Scene.release_occluded<Msg>(mut w: Scene<Msg>) -> bool
+ui.Scene.release_stale	pkg/ui/routing/authority.blood	675	pub fn Scene.release_stale<Msg>(mut w: Scene<Msg>)
+ui.Scene.absorb_fling	pkg/ui/routing/overscroll.blood	664	pub fn Scene.absorb_fling<Msg>(mut w: Scene<Msg>, x: f32, y: f32, vy_px_s: f32, pre_fling: bool) -> bool
+ui.Scene.project_controls	pkg/ui/routing/projection.blood	963	pub fn Scene.project_controls<Msg>(w: ui.Scene<Msg>, mut out: ui.engine.Projected)
+ui.Scene.bind_messages	pkg/ui/routing/routes.blood	55	pub fn Scene.bind_messages<Msg>(mut w: Scene<Msg>)
+ui.Scene.prepared_stamp	pkg/ui/routing/routes.blood	619	pub fn Scene.prepared_stamp<Msg>(w: Scene<Msg>) -> Option<ui.authority.Stamp>
+ui.Scene.submit_present	pkg/ui/routing/routes.blood	622	pub fn Scene.submit_present<Msg>(mut w: Scene<Msg>, receipt: ui.authority.Submission) -> bool
+ui.Scene.confirm_present	pkg/ui/routing/routes.blood	635	pub fn Scene.confirm_present<Msg>(mut w: Scene<Msg>, receipt: ui.authority.Submission, result: ui.authority.Presentation) -> bool
+ui.Scene.control	pkg/ui/routing/routes.blood	658	pub fn Scene.control<Msg>(w: Scene<Msg>, id: ui.Id) -> Option<ui.authority.Pick>
+ui.Scene.pointer_routes_len	pkg/ui/routing/routes.blood	664	pub fn Scene.pointer_routes_len<Msg>(w: Scene<Msg>) -> u64
+ui.Scene.pick	pkg/ui/routing/routes.blood	737	pub fn Scene.pick<Msg>(w: Scene<Msg>, lane: ui.authority.Lane, x: f32, y: f32) -> Option<ui.authority.Pick>
+ui.Scene.field_route	pkg/ui/routing/routes.blood	750	pub fn Scene.field_route<Msg>(w: Scene<Msg>, id: ui.Id) -> Option<ui.authority.FieldRoute>
+ui.Scene.scroll_range	pkg/ui/routing/routes.blood	941	pub fn Scene.scroll_range<Msg>(w: Scene<Msg>, x: f32, y: f32) -> Option<ui.engine.ScrollRange>
+ui.Scene.scroll_range_below	pkg/ui/routing/routes.blood	948	pub fn Scene.scroll_range_below<Msg>(w: Scene<Msg>, x: f32, y: f32, before: u64) -> Option<(ui.engine.ScrollRange, u64)>
+ui.Session	pkg/ui/session/session.blood	8	pub struct Session<Msg> {\npub scene: ui.Scene<Msg>\npub window: u64\npub dirty: bool = true\n}
+ui.Session.open	pkg/ui/session/session.blood	15	pub fn Session.open<Msg>(cap: u64, w: f32, h: f32) -> ui.Session<Msg>
+ui.Session.open_in	pkg/ui/session/session.blood	20	pub fn Session.open_in<Msg>(window: u64, cap: u64, w: f32, h: f32) -> ui.Session<Msg>
+ui.Session.wakeup	pkg/ui/session/session.blood	25	pub fn Session.wakeup<Msg>(s: ui.Session<Msg>) -> ui.Wakeup
+ui.Session.now_ns	pkg/ui/session/session.blood	34	pub fn Session.now_ns<Msg>(s: ui.Session<Msg>) -> u64
+ui.Session.sync_clock	pkg/ui/session/session.blood	39	pub fn Session.sync_clock<Msg>(mut s: ui.Session<Msg>, now_ns: u64)
+ui.Session.quit	pkg/ui/session/session.blood	50	pub fn Session.quit<Msg>(s: ui.Session<Msg>) -> bool
+ui.Session.invalidate	pkg/ui/session/session.blood	53	pub fn Session.invalidate<Msg>(mut s: ui.Session<Msg>)
+ui.Session.set_motion	pkg/ui/session/session.blood	59	pub fn Session.set_motion<Msg>(mut s: ui.Session<Msg>, pref: ui.MotionPref)
+ui.Session.accepts_tick	pkg/ui/session/session.blood	65	pub fn Session.accepts_tick<Msg>(s: ui.Session<Msg>, ev: ui.engine.HostEvent) -> bool
+ui.Session.has_work	pkg/ui/session/session.blood	70	pub fn Session.has_work<Msg>(s: ui.Session<Msg>) -> bool
+ui.Session.cmd_floor	pkg/ui/session/session.blood	75	pub fn Session.cmd_floor<Msg>(s: ui.Session<Msg>) -> u64
+ui.Session.take_cmds	pkg/ui/session/session.blood	79	pub fn Session.take_cmds<Msg>(mut s: ui.Session<Msg>) -> ui.Cmds<Msg>
+ui.Session.queue_cmds	pkg/ui/session/session.blood	87	pub fn Session.queue_cmds<Msg>(mut s: ui.Session<Msg>, move sink: ui.Cmds<Msg>)
+ui.Session.next_send	pkg/ui/session/session.blood	99	pub fn Session.next_send<Msg>(mut s: ui.Session<Msg>, floor: u64) -> Option<Msg>
+ui.Session.abort_cmds	pkg/ui/session/session.blood	105	pub fn Session.abort_cmds<Msg>(mut s: ui.Session<Msg>, floor: u64)
+ui.Wakeup	pkg/ui/session/wakeup.blood	7	pub enum Wakeup {\nIdle\nAt { pub deadline_ns: u64 }\nNow\n}
+ui.Wakeup.join	pkg/ui/session/wakeup.blood	17	pub fn Wakeup.join(a: ui.Wakeup, b: ui.Wakeup) -> ui.Wakeup
+ui.Wakeup.wait_ms	pkg/ui/session/wakeup.blood	31	pub fn Wakeup.wait_ms(w: ui.Wakeup, now_ns: u64, idle_ms: u64) -> u64
+ui.Anchor	pkg/ui/slab/fenwick.blood	209	pub struct Anchor { row: u64, within: i64 }
+ui.Sticky	pkg/ui/slab/fenwick.blood	214	pub struct Sticky { row: u64, y: f32 }
+ui.ListAt	pkg/ui/slab/fenwick.blood	221	pub struct ListAt { first: u64, end: u64, anchor: u64, top: f32, sticky: Option<ui.Sticky>, count: u64 }
+ui.ListAt.none	pkg/ui/slab/fenwick.blood	223	pub fn ListAt.none() -> ui.ListAt
+ui.VList	pkg/ui/slab/fenwick.blood	229	pub struct VList {\nrows: ui.engine.Fenwick\nheads: ui.engine.Fenwick\nanchor: ui.Anchor\nview: i64\nover: i64\n}
+ui.VList.from	pkg/ui/slab/fenwick.blood	239	pub fn VList.from(cap: u64, front: u64, heights: Vec<i64>, heads: Vec<bool>, view: f32, over: f32) -> ui.VList
+ui.VList.len	pkg/ui/slab/fenwick.blood	251	pub fn VList.len(l: ui.VList) -> u64
+ui.VList.offset	pkg/ui/slab/fenwick.blood	254	pub fn VList.offset(l: ui.VList) -> i64
+ui.VList.scroll_to	pkg/ui/slab/fenwick.blood	265	pub fn VList.scroll_to(mut l: ui.VList, y: i64) -> bool
+ui.VList.scroll_by	pkg/ui/slab/fenwick.blood	275	pub fn VList.scroll_by(mut l: ui.VList, dy: f32) -> bool
+ui.VList.push	pkg/ui/slab/fenwick.blood	279	pub fn VList.push(mut l: ui.VList, h: f32, head: bool) -> bool
+ui.VList.prepend	pkg/ui/slab/fenwick.blood	288	pub fn VList.prepend(mut l: ui.VList, h: f32, head: bool) -> bool
+ui.VList.resize	pkg/ui/slab/fenwick.blood	304	pub fn VList.resize(mut l: ui.VList, row: u64, h: f32) -> bool
+ui.VList.sticky	pkg/ui/slab/fenwick.blood	316	pub fn VList.sticky(l: ui.VList) -> Option<ui.Sticky>
+ui.VList.shown	pkg/ui/slab/fenwick.blood	328	pub fn VList.shown(l: ui.VList) -> ui.ListAt
+ui.VList.measured	pkg/ui/slab/fenwick.blood	337	pub fn VList.measured(mut l: ui.VList, decl: ui.engine.Decl, laid: ui.engine.Laid, node: u32) -> bool
+ui.MemoGroup	pkg/ui/slab/memo.blood	106	pub struct MemoGroup { priv serial: u64 }
+ui.View.take_memo	pkg/ui/slab/memo.blood	348	pub fn View.take_memo<Msg>(mut v: View<Msg>, mut other: View<Msg>)
+ui.View.reset_memo	pkg/ui/slab/memo.blood	362	pub fn View.reset_memo<Msg>(mut v: View<Msg>)
+ui.View.memo_edit	pkg/ui/slab/memo.blood	379	pub fn View.memo_edit<Msg>(mut v: View<Msg>, node: u64)
+ui.View.begin_memo	pkg/ui/slab/memo.blood	738	pub fn View.begin_memo<Msg: std.Clone>(mut v: View<Msg>, key: str, stamp: u64) -> Option<MemoGroup>
+ui.View.begin_memo_bytes	pkg/ui/slab/memo.blood	752	pub fn View.begin_memo_bytes<Msg: std.Clone>(mut v: View<Msg>, key: [u8], stamp: u64) -> Option<MemoGroup>
+ui.View.begin_memo_prefixed	pkg/ui/slab/memo.blood	766	pub fn View.begin_memo_prefixed<Msg: std.Clone>(mut v: View<Msg>, prefix: str, ix: u64, stamp: u64) -> Option<MemoGroup>
+ui.View.memo	pkg/ui/slab/memo.blood	798	pub fn View.memo<Msg: std.Clone + std.Storable, D: ui.Stamp>(mut v: View<Msg>, key: str, deps: D, body: fn(mut ui.View<Msg>, D) -> ())
+ui.View.memo2	pkg/ui/slab/memo.blood	808	pub fn View.memo2<Msg: std.Clone + std.Storable, A: ui.Stamp, B: ui.Stamp>( mut v: View<Msg>, key: str, a: A, b: B, body: fn(mut ui.View<Msg>, A, B) -> (), )
+ui.View.memo3	pkg/ui/slab/memo.blood	824	pub fn View.memo3<Msg: std.Clone + std.Storable, A: ui.Stamp, B: ui.Stamp, C: ui.Stamp>( mut v: View<Msg>, key: str, a: A, b: B, c: C, body: fn(mut ui.View<Msg>, A, B, C) -> (), )
+ui.View.memo_bytes	pkg/ui/slab/memo.blood	844	pub fn View.memo_bytes<Msg: std.Clone + std.Storable, D: ui.Stamp>(mut v: View<Msg>, key: [u8], deps: D, body: fn(mut ui.View<Msg>, D) -> ())
+ui.View.memo_prefixed	pkg/ui/slab/memo.blood	855	pub fn View.memo_prefixed<Msg: std.Clone + std.Storable, D: ui.Stamp>( mut v: View<Msg>, prefix: str, ix: u64, deps: D, body: fn(mut ui.View<Msg>, D) -> (), )
+ui.View.end_memo	pkg/ui/slab/memo.blood	874	pub fn View.end_memo<Msg: std.Clone>(mut v: View<Msg>, move group: MemoGroup)
+ui.View.abort_memo	pkg/ui/slab/memo.blood	901	pub fn View.abort_memo<Msg>(mut v: View<Msg>, move group: MemoGroup)
+ui.View.place_regions	pkg/ui/slab/memo_layout.blood	362	pub fn View.place_regions<Msg, T: ui.engine.TextSystem>(mut v: View<Msg>, text: T, mut l: ui.engine.Laid) -> bool
+ui.MotionPref	pkg/ui/slab/motion.blood	12	pub enum MotionPref {\nFull\nReduced\nInstant\n}
+ui.Prop	pkg/ui/slab/motion.blood	23	pub enum Prop {\nX\nY\nAlpha\nShared\nScroll\nWidth\nHeight\nRadius\nBorder\nRed\nGreen\nBlue\nFillAlpha\nOffsetW\nOffsetH\nScale\nRotation\n}
+ui.Prop.rest	pkg/ui/slab/motion.blood	44	pub fn Prop.rest(p: ui.Prop) -> f32
+ui.Rev	pkg/ui/slab/rev.blood	87	pub struct Rev<T> { priv inner: ui.rev.Inner<T> }
+ui.Rev.new	pkg/ui/slab/rev.blood	89	pub fn Rev.new<T: std.Clone + std.Storable>(move value: T) -> ui.Rev<T>
+ui.Rev.stamp	pkg/ui/slab/rev.blood	94	pub fn Rev.stamp<T>(r: ui.Rev<T>) -> u64
+ui.Rev.get	pkg/ui/slab/rev.blood	97	pub fn Rev.get<T>(r: ui.Rev<T>) -> view T from { r }
+ui.Rev.get_cloned	pkg/ui/slab/rev.blood	99	pub fn Rev.get_cloned<T: std.Clone + std.Storable>(r: ui.Rev<T>) -> T
+ui.Rev.edit	pkg/ui/slab/rev.blood	103	pub fn Rev.edit<T, R: ?Discard>(mut r: ui.Rev<T>, f: |mut T| -> R from { f } fails E) -> R fails E
+ui.Rev.set	pkg/ui/slab/rev.blood	107	pub fn Rev.set<T>(mut r: ui.Rev<T>, move value: T)
+ui.Rev.replace	pkg/ui/slab/rev.blood	112	pub fn Rev.replace<T>(mut r: ui.Rev<T>, move value: T) -> T
+ui.Rev.set_if_changed	pkg/ui/slab/rev.blood	117	pub fn Rev.set_if_changed<T: std.Eq>(mut r: ui.Rev<T>, move value: T) -> bool
+ui.Rev.into_inner	pkg/ui/slab/rev.blood	121	pub fn Rev.into_inner<T>(move r: ui.Rev<T>) -> T
+ui.stamp_mix	pkg/ui/slab/rev.blood	149	pub fn stamp_mix(a: u64, b: u64) -> u64
+ui.Sizing	pkg/ui/slab/slab.blood	10	pub enum Sizing {\nFixed { pt: f32 }\nFill\nHug\n}
+ui.Sizing.fixed	pkg/ui/slab/slab.blood	17	pub fn Sizing.fixed(pt: f32) -> ui.Sizing
+ui.Sizing.fill	pkg/ui/slab/slab.blood	20	pub fn Sizing.fill() -> ui.Sizing
+ui.Sizing.hug	pkg/ui/slab/slab.blood	23	pub fn Sizing.hug() -> ui.Sizing
+ui.Align	pkg/ui/slab/slab.blood	28	pub enum Align {\nStart\nCenter\nEnd\nBaseline\n}
+ui.Justify	pkg/ui/slab/slab.blood	37	pub enum Justify {\nStart\nCenter\nEnd\nSpaceBetween\nSpaceAround\nSpaceEvenly\n}
+ui.GridTrack	pkg/ui/slab/slab.blood	49	pub enum GridTrack {\nFixed { pt: f32 }\nFr { n: f32 }\nAuto\n}
+ui.GridTrack.fixed	pkg/ui/slab/slab.blood	56	pub fn GridTrack.fixed(pt: f32) -> ui.GridTrack
+ui.GridTrack.fr	pkg/ui/slab/slab.blood	59	pub fn GridTrack.fr(n: f32) -> ui.GridTrack
+ui.GridTrack.auto	pkg/ui/slab/slab.blood	62	pub fn GridTrack.auto() -> ui.GridTrack
+ui.IconKind	pkg/ui/slab/slab.blood	89	pub enum IconKind {\nSymbol\nFile\nEmoji\nPrewarm\n}
+ui.IconTint	pkg/ui/slab/slab.blood	103	pub enum IconTint {\nStyleInk\nColor { color: ui.Color }\nNative { alpha: f32 = 1.0 }\n}
+ui.IconSpec	pkg/ui/slab/slab.blood	111	pub struct IconSpec {\nkind: ui.IconKind = ui.IconKind.Symbol\nweight: u8 = 0u8\npt_size: f32 = 0.0\ntint: ui.IconTint = ui.IconTint.StyleInk\noverlay: bool = false\n}
+ui.Insets	pkg/ui/slab/slab.blood	202	pub struct Insets {\nleft: f32 = 0.0\ntop: f32 = 0.0\nright: f32 = 0.0\nbottom: f32 = 0.0\nspecified: bool = true\n}
+ui.Insets.unset	pkg/ui/slab/slab.blood	213	pub fn Insets.unset() -> ui.Insets
+ui.Insets.zero	pkg/ui/slab/slab.blood	216	pub fn Insets.zero() -> ui.Insets
+ui.Insets.all	pkg/ui/slab/slab.blood	219	pub fn Insets.all(pt: f32) -> ui.Insets
+ui.Insets.xy	pkg/ui/slab/slab.blood	222	pub fn Insets.xy(x: f32, y: f32) -> ui.Insets
+ui.OpacityWindow	pkg/ui/slab/slab.blood	239	pub struct OpacityWindow {\nstart: f32 = 0.0\nend: f32 = 1.0\n}
+ui.OpacityWindow.full	pkg/ui/slab/slab.blood	245	pub fn OpacityWindow.full() -> ui.OpacityWindow
+ui.OpacityWindow.new	pkg/ui/slab/slab.blood	248	pub fn OpacityWindow.new(start: f32, end: f32) -> ui.OpacityWindow
+ui.OpacityWindow.normalize	pkg/ui/slab/slab.blood	251	pub fn OpacityWindow.normalize(w: ui.OpacityWindow) -> ui.OpacityWindow
+ui.OpacityWindow.apply	pkg/ui/slab/slab.blood	260	pub fn OpacityWindow.apply(w: ui.OpacityWindow, op: f32) -> f32
+ui.Transition	pkg/ui/slab/slab.blood	325	pub enum Transition {\nInherit\nSnap\nCurve(motion.Spring)\n}
+ui.Direction	pkg/ui/slab/slab.blood	336	pub enum Direction { Inherit, LeftToRight, RightToLeft }
+ui.Direction.horizontal	pkg/ui/slab/slab.blood	341	pub fn Direction.horizontal(dir: ui.Direction, x: f32) -> f32
+ui.Overscroll	pkg/ui/slab/slab.blood	347	pub enum Overscroll {\nNone\nStretch\n}
+ui.Style	pkg/ui/slab/slab.blood	357	pub struct Style {\ndirection: ui.Direction = .Inherit\npad: ui.Insets = ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0, specified: false }\nradius: f32 = 0.0\nradii: Option<ui.CornerRadii> = Option.None\nsquircle: bool = false\ncorners: ui.CornerShape = ui.CornerShape.Rounded\nborder_w: f32 = 0.0\nbg: Option<ui.Color> = Option.None\nhover_bg: Option<ui.Color> = Option.None\npressed_bg: Option<ui.Color> = Option.None\nborder: Option<ui.Color> = Option.None\nhover_border: Option<ui.Color> = Option.None\npressed_border: Option<ui.Color> = Option.None\ncolor: Option<ui.Color> = Option.None\nhover_color: Option<ui.Color> = Option.None\npressed_color: Option<ui.Color> = Option.None\ncaret_ink: Option<ui.Color> = Option.None\nfont: ui.Font = ui.Font {}\ntext_align: Option<ui.TextAlign> = Option.None\ntext_trim: ui.TextTrim = ui.TextTrim.None\nskip_text_measure: bool = false\nshadow_blur: f32 = 0.0\nshadow_dy: f32 = 0.0\nshadow_alpha: f32 = 0.0\nscale: f32 = 1.0\nrotation: f32 = 0.0\nanchor_x: f32 = 0.5\nanchor_y: f32 = 0.5\nopacity: f32 = 1.0\nhover_opacity: Option<f32> = Option.None\npressed_opacity: Option<f32> = Option.None\ninherit_hover: bool = false\nopacity_window: ui.OpacityWindow = ui.OpacityWindow {}\ntransition: ui.Transition = ui.Transition.Inherit\nanimate: bool = false\nfade_enter: bool = false\nfade_exit: bool = false\nsnap_children: bool = false\nfocus_for: ui.Id = ui.NO_KEY\nenter_dy: f32 = 0.0\nvibrancy: bool = false\nclip_children: bool = false\noverlay: bool = false\nblocks_input: bool = true\nfrost: f32 = 0.0\nglass: ui.Glass = ui.Glass.Flat\npub overscroll: ui.Overscroll = ui.Overscroll.None\npub scroll_fade_top: u8 = 0u8\npub group_opacity: bool = false\nglass_rim: Option<ui.GlassRim> = Option.None\ngradient: Option<ui.Gradient> = Option.None\n}
+ui.Style.plain	pkg/ui/slab/slab.blood	470	pub fn Style.plain() -> ui.Style
+ui.Style.with_bg	pkg/ui/slab/slab.blood	473	pub fn Style.with_bg(s: ui.Style, bg: ui.Color) -> ui.Style
+ui.Style.with_hover_bg	pkg/ui/slab/slab.blood	476	pub fn Style.with_hover_bg(s: ui.Style, hover_bg: ui.Color) -> ui.Style
+ui.Style.with_pressed_bg	pkg/ui/slab/slab.blood	479	pub fn Style.with_pressed_bg(s: ui.Style, pressed_bg: ui.Color) -> ui.Style
+ui.Style.with_hover_border	pkg/ui/slab/slab.blood	482	pub fn Style.with_hover_border(s: ui.Style, hover_border: ui.Color) -> ui.Style
+ui.Style.with_pressed_border	pkg/ui/slab/slab.blood	485	pub fn Style.with_pressed_border(s: ui.Style, pressed_border: ui.Color) -> ui.Style
+ui.Style.with_color	pkg/ui/slab/slab.blood	488	pub fn Style.with_color(s: ui.Style, color: ui.Color) -> ui.Style
+ui.Style.with_hover_color	pkg/ui/slab/slab.blood	491	pub fn Style.with_hover_color(s: ui.Style, hover_color: ui.Color) -> ui.Style
+ui.Style.with_pressed_color	pkg/ui/slab/slab.blood	494	pub fn Style.with_pressed_color(s: ui.Style, pressed_color: ui.Color) -> ui.Style
+ui.Style.with_pad	pkg/ui/slab/slab.blood	497	pub fn Style.with_pad(s: ui.Style, pad: ui.Insets) -> ui.Style
+ui.Style.with_radius	pkg/ui/slab/slab.blood	500	pub fn Style.with_radius(s: ui.Style, radius: f32) -> ui.Style
+ui.Style.with_border	pkg/ui/slab/slab.blood	503	pub fn Style.with_border(s: ui.Style, w: f32, c: ui.Color) -> ui.Style
+ui.Style.with_pad_all	pkg/ui/slab/slab.blood	509	pub fn Style.with_pad_all(s: ui.Style, pt: f32) -> ui.Style
+ui.Style.with_pad_xy	pkg/ui/slab/slab.blood	515	pub fn Style.with_pad_xy(s: ui.Style, x: f32, y: f32) -> ui.Style
+ui.Style.with_font	pkg/ui/slab/slab.blood	520	pub fn Style.with_font(s: ui.Style, font: ui.Font) -> ui.Style
+ui.Style.with_corners	pkg/ui/slab/slab.blood	523	pub fn Style.with_corners(s: ui.Style, corners: ui.CornerShape) -> ui.Style
+ui.Style.with_opacity	pkg/ui/slab/slab.blood	528	pub fn Style.with_opacity(s: ui.Style, opacity: f32) -> ui.Style
+ui.Style.with_hover_opacity	pkg/ui/slab/slab.blood	531	pub fn Style.with_hover_opacity(s: ui.Style, hover_opacity: f32) -> ui.Style
+ui.Style.with_pressed_opacity	pkg/ui/slab/slab.blood	534	pub fn Style.with_pressed_opacity(s: ui.Style, pressed_opacity: f32) -> ui.Style
+ui.Style.with_inherit_hover	pkg/ui/slab/slab.blood	537	pub fn Style.with_inherit_hover(s: ui.Style, inherit_hover: bool) -> ui.Style
+ui.Style.with_opacity_window	pkg/ui/slab/slab.blood	540	pub fn Style.with_opacity_window(s: ui.Style, window: ui.OpacityWindow) -> ui.Style
+ui.Style.with_focus_for	pkg/ui/slab/slab.blood	545	pub fn Style.with_focus_for(s: ui.Style, focus_for: ui.Id) -> ui.Style
+ui.Style.with_transition	pkg/ui/slab/slab.blood	550	pub fn Style.with_transition(s: ui.Style, transition: ui.Transition) -> ui.Style
+ui.StyleId	pkg/ui/slab/slab.blood	558	pub struct StyleId {\npriv raw: u32 = 0u32\n}
+ui.StyleId.none	pkg/ui/slab/slab.blood	564	pub fn StyleId.none() -> ui.StyleId
+ui.StyleId.is_none	pkg/ui/slab/slab.blood	568	pub fn StyleId.is_none(id: ui.StyleId) -> bool
+ui.StyleId.is_some	pkg/ui/slab/slab.blood	572	pub fn StyleId.is_some(id: ui.StyleId) -> bool
+ui.Box	pkg/ui/slab/slab.blood	589	pub struct Box {\nstyle: ui.StyleId = ui.StyleId.none()\nw: ui.Sizing = ui.Sizing.Fill\nh: ui.Sizing = ui.Sizing.Hug\ngap: f32 = 0.0\nmin_w: f32 = 0.0\nmax_w: f32 = 0.0\nmin_h: f32 = 0.0\nmax_h: f32 = 0.0\nalign: ui.Align = ui.Align.Start\njustify: ui.Justify = ui.Justify.Start\nsnap: bool = false\npad: ui.Insets = ui.Insets.unset()\n}
+ui.Box.fill	pkg/ui/slab/slab.blood	611	pub fn Box.fill() -> ui.Box
+ui.Box.hug	pkg/ui/slab/slab.blood	614	pub fn Box.hug() -> ui.Box
+ui.Box.fixed	pkg/ui/slab/slab.blood	617	pub fn Box.fixed(w: f32, h: f32) -> ui.Box
+ui.Box.gap	pkg/ui/slab/slab.blood	622	pub fn Box.gap(gap: f32) -> ui.Box
+ui.Box.row	pkg/ui/slab/slab.blood	625	pub fn Box.row(gap: f32) -> ui.Box
+ui.Box.col	pkg/ui/slab/slab.blood	628	pub fn Box.col(gap: f32) -> ui.Box
+ui.Box.with_size	pkg/ui/slab/slab.blood	631	pub fn Box.with_size(b: ui.Box, w: ui.Sizing, h: ui.Sizing) -> ui.Box
+ui.Box.with_w	pkg/ui/slab/slab.blood	640	pub fn Box.with_w(b: ui.Box, w: ui.Sizing) -> ui.Box
+ui.Box.with_h	pkg/ui/slab/slab.blood	643	pub fn Box.with_h(b: ui.Box, h: ui.Sizing) -> ui.Box
+ui.Box.with_gap	pkg/ui/slab/slab.blood	646	pub fn Box.with_gap(b: ui.Box, gap: f32) -> ui.Box
+ui.Box.with_align	pkg/ui/slab/slab.blood	655	pub fn Box.with_align(b: ui.Box, a: ui.Align) -> ui.Box
+ui.Box.with_justify	pkg/ui/slab/slab.blood	664	pub fn Box.with_justify(b: ui.Box, justify: ui.Justify) -> ui.Box
+ui.Box.with_min	pkg/ui/slab/slab.blood	673	pub fn Box.with_min(b: ui.Box, w: f32, h: f32) -> ui.Box
+ui.Box.with_max	pkg/ui/slab/slab.blood	682	pub fn Box.with_max(b: ui.Box, w: f32, h: f32) -> ui.Box
+ui.Box.with_style	pkg/ui/slab/slab.blood	691	pub fn Box.with_style(b: ui.Box, s: ui.StyleId) -> ui.Box
+ui.Box.with_pad	pkg/ui/slab/slab.blood	700	pub fn Box.with_pad(b: ui.Box, pad: ui.Insets) -> ui.Box
+ui.Box.with_pad_all	pkg/ui/slab/slab.blood	710	pub fn Box.with_pad_all(b: ui.Box, pt: f32) -> ui.Box
+ui.Box.with_pad_xy	pkg/ui/slab/slab.blood	714	pub fn Box.with_pad_xy(b: ui.Box, x: f32, y: f32) -> ui.Box
+ui.Size	pkg/ui/slab/slab.blood	815	pub struct Size { w: f32, h: f32 }
+ui.Font	pkg/ui/slab/slab.blood	830	pub struct Font {\nscale: f32 = 1.0\nface: u8 = 0u8\nsize_pt: f32 = 0.0\nalign: ui.TextAlign = ui.TextAlign.Left\nexplicit_face: bool = false\nline_height: f32 = 0.0\ntrim_line_height: bool = true\ntabular_digits: bool = false\nletter_spacing: f32 = 0.0\n}
+ui.Font.block_height	pkg/ui/slab/slab.blood	847	pub fn Font.block_height(f: ui.Font, natural: f32, lines: u64) -> f32
+ui.Font.body	pkg/ui/slab/slab.blood	904	pub fn Font.body() -> ui.Font
+ui.Font.sized	pkg/ui/slab/slab.blood	909	pub fn Font.sized(size_pt: f32, face: u8) -> ui.Font
+ui.Font.aligned	pkg/ui/slab/slab.blood	915	pub fn Font.aligned(size_pt: f32, face: u8, align: ui.TextAlign) -> ui.Font
+ui.Font.effective_pt	pkg/ui/slab/slab.blood	921	pub fn Font.effective_pt(f: ui.Font) -> f32
+ui.Font.effective_scale	pkg/ui/slab/slab.blood	928	pub fn Font.effective_scale(f: ui.Font) -> f32
+ui.KeyIn	pkg/ui/step.blood	35	pub enum KeyIn {\nTab\nEnter\nEscape\nBackspace\nSpace\nInsert\nDelete\nHome\nEnd\nPageUp\nPageDown\nLeft\nRight\nUp\nDown\nF { n: u8 }\nChar { ch: u32 }\nHotkey { id: u32 }\n}
+ui.Mods	pkg/ui/step.blood	58	pub struct Mods { cmd: bool = false, shift: bool = false, opt: bool = false, ctrl: bool = false }
+ui.ScrollPhase	pkg/ui/step.blood	72	pub enum ScrollPhase {\nNone\nMayBegin\nBegan\nChanged\nStationary\nEnded\nCancelled\n}
+ui.Input	pkg/ui/step.blood	83	pub enum Input {\nMove { x: f32, y: f32 }\nDown { x: f32, y: f32 }\nUp { x: f32, y: f32 }\nWheel {\nx: f32\ny: f32\ndy: f32\ndx: f32 = 0.0\nphase: ui.ScrollPhase = ui.ScrollPhase.None\nmomentum_phase: ui.ScrollPhase = ui.ScrollPhase.None\nprecise: bool = false\n}\nPan { x: f32, y: f32, dy: f32 }\nKey { key: ui.KeyIn, mods: ui.Mods = ui.Mods {} }\nPreedit { text: str, cursor_start: u32 = 0u32, cursor_end: u32 = 0u32 }\nCommit { text: str, composed: bool = false }\nCancel\nFocus { id: ui.Id }\nActivate { id: ui.Id }\nVoice { id: ui.Id }\nResize { width: f32, height: f32 }\nTick { now_ns: u64 }\n}
+ui.Scene	pkg/ui/step.blood	138	pub struct Scene<Msg> {\nslab: ui.engine.Frame<Msg>\neph: ui.engine.Ephemera\nmotion: ui.engine.Tracks\npriv clock: ui.motion.Clock = ui.motion.Clock.new(0)\na11y: ui.engine.Access\nauthority: ui.authority.ControlRegistry\nlatch: ui.authority.DisplayedLatch\nauto_confirm: bool = true\nimage_boundary: u64 = 0\nrouting: ui.engine.Routing\nmembers: ui.engine.Membership\nbindings: Vec<ui.engine.Bindings<Msg>>\ndraft: View<Msg>\nstaged: bool = false\npending: ui.engine.FrameKind\nlater: Vec<ui.engine.Later<Msg>>\npriv cmd_buf: ui.Cmds<Msg>\npriv cmd_pending: Vec<ui.Effect<Msg>>\nnow_ns: u64\nshown_ns: u64\nframes: u64\nquit: bool\npub key_handled: bool = false\npub escape_keeps_pointer_focus: bool = false\npub platform_editor_drawn: ui.Id = ui.Id.none()\nfullscreen: bool\nclipboard: str\nclipboard_dirty: bool = false\nhost_clip: HostClip = .Local\nsurfaces_dirty: bool = false\nscroll_moved: bool = false\npending_focus: Option<ui.authority.Target> = .None\npriv pending_focus_key: ui.Id = ui.Id.none()\nlive_routes_hash: u64 = 0\nsidecars: ui.engine.SidecarCaps = ui.engine.SidecarCaps {}\npriv hover_only_paint: bool = false\npriv shown_pose_gen: u64 = 0u64\npriv prev_pose_gen: u64 = 0u64\npriv last_commit_focus: ui.Id = ui.Id.none()\npriv last_commit_press: ui.Id = ui.Id.none()\npriv last_commit_pointer_focus: bool = false\npriv last_projects_paint: bool = false\npriv last_commit_auto_confirm: bool = true\npriv last_commit_scroll_clock: u64 = 0u64\npriv last_commit_sidecars: ui.engine.SidecarCaps = ui.engine.SidecarCaps {}\npriv last_step_frames: u64 = 0u64\npriv last_commit_edit_gen: u64 = 0u64\npriv last_commit_styles_len: u64 = 0u64\npriv last_commit_palette_gen: u64 = 0u64\npriv last_commit_style_sig: u64 = 0u64\npriv last_commit_had_tracks: bool = false\npriv trim_gen: u64 = 0u64\npriv last_commit_trim_gen: u64 = 0u64\nhover_fast_hits: u64 = 0u64\nlast_probe_nodes: u64 = 0u64\ninput_stashed: Option<ui.Input> = .None\ninput_pending_msg: Vec<Msg> = []\ninput_pending_grip: Option<ui.engine.InputGrip> = .None\ninput_pending_leave: Option<ui.engine.InputTarget> = .None\npriv probe_view: Option<View<Msg>> = .None\npriv has_staged_backup: bool = false\npriv staged_measure_dropped: bool = false\npriv drag_cleared_leave_target: Option<ui.engine.InputTarget> = .None\n}
+ui.Scene.open	pkg/ui/step.blood	244	pub fn Scene.open<Msg>(cap: u64, vw: f32, vh: f32) -> ui.Scene<Msg>
+ui.Scene.open_in	pkg/ui/step.blood	249	pub fn Scene.open_in<Msg>(window: u64, cap: u64, vw: f32, vh: f32) -> Scene<Msg>
+ui.Scene.prefer	pkg/ui/step.blood	278	pub fn Scene.prefer<Msg>(mut w: ui.Scene<Msg>, pref: ui.MotionPref)
+ui.Scene.set_pixel_scale	pkg/ui/step.blood	301	pub fn Scene.set_pixel_scale<Msg>(mut w: ui.Scene<Msg>, scale: f32)
+ui.Scene.clock	pkg/ui/step.blood	311	pub fn Scene.clock<Msg>(w: ui.Scene<Msg>) -> ui.motion.Clock
+ui.Scene.pause_motion	pkg/ui/step.blood	318	pub fn Scene.pause_motion<Msg>(mut w: ui.Scene<Msg>)
+ui.Scene.resume_motion	pkg/ui/step.blood	325	pub fn Scene.resume_motion<Msg>(mut w: ui.Scene<Msg>)
+ui.Scene.toggle_motion	pkg/ui/step.blood	332	pub fn Scene.toggle_motion<Msg>(mut w: ui.Scene<Msg>)
+ui.Scene.set_motion_scale	pkg/ui/step.blood	339	pub fn Scene.set_motion_scale<Msg>(mut w: ui.Scene<Msg>, scale_milli: u32)
+ui.Scene.step_motion	pkg/ui/step.blood	346	pub fn Scene.step_motion<Msg>(mut w: ui.Scene<Msg>, dt_ns: u64) -> u64
+ui.Scene.wants_frame_now	pkg/ui/step.blood	353	pub fn Scene.wants_frame_now<Msg>(w: ui.Scene<Msg>) -> bool
+ui.Scene.next_deadline_ns	pkg/ui/step.blood	360	pub fn Scene.next_deadline_ns<Msg>(w: ui.Scene<Msg>) -> Option<u64>
+ui.Scene.wants_frame	pkg/ui/step.blood	374	pub fn Scene.wants_frame<Msg>(w: ui.Scene<Msg>) -> bool
+ui.Scene.invalidate	pkg/ui/step.blood	381	pub fn Scene.invalidate<Msg>(mut w: ui.Scene<Msg>)
+ui.Scene.intern_style	pkg/ui/step.blood	397	pub fn Scene.intern_style<Msg>(mut w: ui.Scene<Msg>, s: ui.Style) -> ui.StyleId
+ui.Scene.lookup_style	pkg/ui/step.blood	404	pub fn Scene.lookup_style<Msg>(w: ui.Scene<Msg>, id: ui.StyleId) -> ui.Style
+ui.Scene.rect_of	pkg/ui/step.blood	411	pub fn Scene.rect_of<Msg>(w: ui.Scene<Msg>, id: ui.Id) -> Option<ui.Rect>
+ui.Scene.scroll_of	pkg/ui/step.blood	423	pub fn Scene.scroll_of<Msg>(w: ui.Scene<Msg>, id: ui.Id) -> f32
+ui.Scene.vp	pkg/ui/step.blood	429	pub fn Scene.vp<Msg>(w: ui.Scene<Msg>) -> ui.Size
+ui.Scene.node_count	pkg/ui/step.blood	435	pub fn Scene.node_count<Msg>(w: ui.Scene<Msg>) -> u64
+ui.Scene.hovered	pkg/ui/step.blood	441	pub fn Scene.hovered<Msg>(w: ui.Scene<Msg>) -> ui.Id
+ui.Scene.focused	pkg/ui/step.blood	447	pub fn Scene.focused<Msg>(w: ui.Scene<Msg>) -> ui.Id
+ui.Scene.pressed	pkg/ui/step.blood	453	pub fn Scene.pressed<Msg>(w: ui.Scene<Msg>) -> ui.Id
+ui.Scene.needs_routes_step	pkg/ui/step.blood	460	pub fn Scene.needs_routes_step<Msg>(w: ui.Scene<Msg>) -> bool
+ui.Scene.a11y_count	pkg/ui/step.blood	587	pub fn Scene.a11y_count<Msg>(w: ui.Scene<Msg>) -> u64
+ui.Scene.focus_visible	pkg/ui/step.blood	594	pub fn Scene.focus_visible<Msg>(w: ui.Scene<Msg>) -> bool
+ui.Scene.close	pkg/ui/step.blood	628	pub fn Scene.close<Msg>(mut w: Scene<Msg>)
+ui.Scene.is_dragging	pkg/ui/step.blood	949	pub fn Scene.is_dragging<Msg>(w: Scene<Msg>) -> bool
+ui.Scene.drag_id	pkg/ui/step.blood	978	pub fn Scene.drag_id<Msg>(w: Scene<Msg>) -> ui.Id
+ui.Scene.step_with	pkg/ui/step.blood	1114	pub fn Scene.step_with<A, Msg: std.Storable, S: ui.engine.Backend, T: ui.engine.TextSystem>( mut w: ui.Scene<Msg>, app: A, mut shell: S, text: T, draw: |A, mut ui.View<Msg>| -> () from { draw }, ) -> ui.engine.FrameKind
+ui.Scene.step	pkg/ui/step.blood	1136	pub fn Scene.step<A: ui.App<Msg>, Msg, S: ui.engine.Backend, T: ui.engine.TextSystem>(mut w: ui.Scene<Msg>, app: A, mut shell: S, text: T) -> ui.engine.FrameKind
+ui.dispatch_with	pkg/ui/step.blood	3579	pub fn dispatch_with<A, Msg: std.Clone + std.Storable>( mut w: ui.Scene<Msg>, mut app: A, move msg: Msg, draw: |A, mut ui.View<Msg>| -> () from { draw }, on: |mut A, move Msg, move ui.Cmds<Msg>| -> ui.Cmds<Msg> from { w, msg, on }, )
+ui.dispatch	pkg/ui/step.blood	3609	pub fn dispatch<A: ui.App<Msg>, Msg: std.Clone>(mut w: ui.Scene<Msg>, mut app: A, msg: Msg)
+ui.Scene.dispatch_pick_with	pkg/ui/step.blood	3647	pub fn Scene.dispatch_pick_with<A, Msg: std.Clone + std.Storable>( mut w: Scene<Msg>, mut app: A, p: ui.authority.Pick, draw: |A, mut ui.View<Msg>| -> () from { draw }, on: |mut A, move Msg, move ui.Cmds<Msg>| -> ui.Cmds<Msg> from { w, on }, )
+ui.Scene.dispatch_pick	pkg/ui/step.blood	3677	pub fn Scene.dispatch_pick<A: App<Msg>, Msg: std.Clone>(mut w: Scene<Msg>, mut app: A, p: ui.authority.Pick)
+ui.Scene.edit_field_with	pkg/ui/step.blood	3735	pub fn Scene.edit_field_with<A, Msg: std.Clone + std.Storable>( mut w: Scene<Msg>, mut app: A, id: ui.Id, change: ui.FieldChange, draw: |A, mut ui.View<Msg>| -> () from { draw }, on: |mut A, move Msg, move ui.Cmds<Msg>| -> ui.Cmds<Msg> from { w, on }, ) -> bool
+ui.Scene.edit_field	pkg/ui/step.blood	3768	pub fn Scene.edit_field<A: App<Msg>, Msg: std.Clone>(mut w: Scene<Msg>, mut app: A, id: ui.Id, change: ui.FieldChange) -> bool
+ui.Scene.rebase_clock	pkg/ui/step.blood	4093	pub fn Scene.rebase_clock<Msg>(mut w: ui.Scene<Msg>, now_ns: u64)
+ui.Scene.input_with	pkg/ui/step.blood	4515	pub fn Scene.input_with<A, Msg: std.Clone + std.Storable>( mut w: ui.Scene<Msg>, mut app: A, ev: ui.Input, draw: |A, mut ui.View<Msg>| -> () from { draw }, on: |mut A, move Msg, move ui.Cmds<Msg>| -> ui.Cmds<Msg> from { w, on }, )
+ui.Scene.input	pkg/ui/step.blood	4546	pub fn Scene.input<A: ui.App<Msg>, Msg: std.Clone>(mut w: ui.Scene<Msg>, mut app: A, ev: ui.Input)
+ui.Scene.input_serial	pkg/ui/step.blood	4552	pub fn Scene.input_serial<A: App<Msg>, Msg: std.Clone>(mut w: Scene<Msg>, mut app: A, ev: Input, serial: u64)
+ui.Scene.input_serial_with	pkg/ui/step.blood	4561	pub fn Scene.input_serial_with<A, Msg: std.Clone + std.Storable>( mut w: Scene<Msg>, mut app: A, ev: Input, serial: u64, draw: |A, mut ui.View<Msg>| -> () from { draw }, on: |mut A, move Msg, move ui.Cmds<Msg>| -> ui.Cmds<Msg> from { w, on }, )
+ui.CaretUnit	pkg/ui/text/edit_core.blood	11	pub enum CaretUnit { Grapheme, Word, Line }
+ui.EditKey	pkg/ui/text/edit_core.blood	15	pub enum EditKey {\nPass\nMove { unit: ui.CaretUnit, right: bool, extend: bool }\nDelete { unit: ui.CaretUnit, right: bool }\nSelectAll\nCopy\nCut\nPaste\nUndo\nRedo\n}
+ui.edit_key	pkg/ui/text/edit_core.blood	31	pub fn edit_key(key: ui.KeyIn, mods: ui.Mods) -> ui.EditKey
+ui.edit_key_on	pkg/ui/text/edit_core.blood	37	pub fn edit_key_on(key: ui.KeyIn, mods: ui.Mods, mac: bool) -> ui.EditKey
+ui.edit_snap	pkg/ui/text/edit_core.blood	113	pub fn edit_snap(bytes: [u8], base: u64, len: u64, pos: u64) -> u64
+ui.edit_step	pkg/ui/text/edit_core.blood	123	pub fn edit_step(bytes: [u8], base: u64, len: u64, from: u64, right: bool, unit: ui.CaretUnit) -> u64
+ui.edit_run	pkg/ui/text/edit_core.blood	147	pub fn edit_run(bytes: [u8], base: u64, len: u64, at: u64) -> (u64, u64)
+ui.edit_utf16	pkg/ui/text/edit_core.blood	167	pub fn edit_utf16(bytes: [u8], base: u64, len: u64, upto: u64) -> u32
+ui.Scene.keep_text_widths	pkg/ui/text/measure_cache.blood	487	pub fn Scene.keep_text_widths<Msg>(mut w: ui.Scene<Msg>)
+ui.FontMetrics	pkg/ui/text/metrics.blood	11	pub struct FontMetrics { ascent: f32, descent: f32, leading: f32, cap_height: f32 }
+ui.FontMetrics.fallback	pkg/ui/text/metrics.blood	16	pub fn FontMetrics.fallback(sc: f32) -> ui.FontMetrics
+ui.FontMetrics.valid	pkg/ui/text/metrics.blood	23	pub fn FontMetrics.valid(m: ui.FontMetrics) -> bool
+ui.FontMetrics.line_h	pkg/ui/text/metrics.blood	31	pub fn FontMetrics.line_h(m: ui.FontMetrics) -> f32
+ui.FontMetrics.base	pkg/ui/text/metrics.blood	35	pub fn FontMetrics.base(m: ui.FontMetrics) -> f32
+ui.FontMetrics.ink	pkg/ui/text/metrics.blood	39	pub fn FontMetrics.ink(m: ui.FontMetrics, w: f32, lines: u64) -> ui.engine.GlyphMetrics
+ui.View.slide_text	pkg/ui/text/slide.blood	13	pub fn View.slide_text<Msg>(mut v: View<Msg>, dx: f32, dy: f32, fade_y: f32) -> bool
+ui.SoftBreaks	pkg/ui/text/soft_breaks.blood	6	pub struct SoftBreaks {\npriv end: u64 = 0\npriv link: bool = false\n}
+ui.SoftBreaks.new	pkg/ui/text/soft_breaks.blood	11	pub fn SoftBreaks.new() -> ui.SoftBreaks
+ui.SoftBreaks.at	pkg/ui/text/soft_breaks.blood	14	pub fn SoftBreaks.at(mut b: ui.SoftBreaks, bytes: [u8], lo: u64, pos: u64, hi: u64) -> bool
+ui.Rect	pkg/ui/ui.blood	18	pub struct Rect {\nx: f32,\ny: f32,\nw: f32,\nh: f32,\n}
+ui.nonneg_f32	pkg/ui/ui.blood	36	pub fn nonneg_f32(v: f32) -> f32
+ui.Rect.new	pkg/ui/ui.blood	43	pub fn Rect.new(x: f32, y: f32, w: f32, h: f32) -> Rect
+ui.Rect.zero	pkg/ui/ui.blood	49	pub fn Rect.zero() -> Rect
+ui.Rect.contains	pkg/ui/ui.blood	54	pub fn Rect.contains(r: Rect, x: f32, y: f32) -> bool
+ui.Rect.right	pkg/ui/ui.blood	63	pub fn Rect.right(r: Rect) -> f32
+ui.Rect.bottom	pkg/ui/ui.blood	68	pub fn Rect.bottom(r: Rect) -> f32
+ui.Rect.offset	pkg/ui/ui.blood	73	pub fn Rect.offset(r: Rect, dx: f32, dy: f32) -> Rect
+ui.Rect.inset_xy	pkg/ui/ui.blood	78	pub fn Rect.inset_xy(r: Rect, px: f32, py: f32) -> Rect
+ui.Rect.inset	pkg/ui/ui.blood	94	pub fn Rect.inset(r: Rect, pad: f32) -> Rect
+ui.Rect.with_w	pkg/ui/ui.blood	99	pub fn Rect.with_w(r: Rect, w: f32) -> Rect
+ui.Rect.with_h	pkg/ui/ui.blood	104	pub fn Rect.with_h(r: Rect, h: f32) -> Rect
+ui.Rect.split_left	pkg/ui/ui.blood	118	pub fn Rect.split_left(r: Rect, w: f32, gap: f32) -> (Rect, Rect)
+ui.Rect.split_top	pkg/ui/ui.blood	124	pub fn Rect.split_top(r: Rect, h: f32, gap: f32) -> (Rect, Rect)
+ui.snapped_edge	pkg/ui/ui.blood	141	pub fn snapped_edge(v: f32) -> i64
+ui.Axis	pkg/ui/ui.blood	151	pub enum Axis {\nRow,\nCol,\n}
+ui.Id	pkg/ui/ui.blood	158	pub struct Id {\nbits: u64,\n}
+ui.Id.root	pkg/ui/ui.blood	224	pub fn Id.root() -> Id
+ui.Id.none	pkg/ui/ui.blood	229	pub fn Id.none() -> Id
+ui.Id.is_none	pkg/ui/ui.blood	234	pub fn Id.is_none(k: Id) -> bool
+ui.Id.child	pkg/ui/ui.blood	239	pub fn Id.child(parent: Id, name: str) -> Id
+ui.Id.child_bytes	pkg/ui/ui.blood	245	pub fn Id.child_bytes(parent: Id, name: [u8]) -> Id
+ui.Id.index	pkg/ui/ui.blood	250	pub fn Id.index(parent: Id, at: u64) -> Id
+ui.key	pkg/ui/ui.blood	255	pub fn key(name: str) -> Id
+ui.utf8_is_lead	pkg/ui/ui.blood	261	pub fn utf8_is_lead(b: u8) -> bool
+ui.View	pkg/ui/view.blood	24	pub struct View<Msg> {\nwindow: u64 = 1\ndecl: ui.engine.Decl\npriv memo: ui.engine.MemoBook<Msg> = ui.engine.MemoBook<Msg> { entries: [] }\npriv simple_fields: ui.engine.SimpleFieldBook = ui.engine.SimpleFieldBook {}\nsprings: ui.engine.SpringBook = ui.engine.SpringBook {}\nmsgs: Vec<Msg>\nfields: Vec<ui.engine.FieldBinding>\nfield_stops: Vec<ui.authority.GlyphStop>\nrequest: Option<ui.engine.FieldRequest> = .None\ndrag_request: Option<ui.engine.DragRequest> = .None\ninput_request: Option<ui.engine.InputRequest> = .None\ninput_reply: u8 = 0u8\nis_probe: bool = false\nrequest_consumed: bool = false\nreply: Option<Msg> = .None\nopen: Vec<u32>\npriv next_ord: Vec<u32>\npriv scopes: Vec<ui.engine.KeyScope> = []\npriv msg_floor: u64 = 0u64\npriv last_closed: u32 = ui.NO_NODE\npriv hover_trail: Vec<ui.Id> = []\npriv probe_trail: Vec<ui.Id> = []\npriv probe_prune: ui.engine.ProbePrune = .Off\nprobe_target_seen: bool = false\npriv measure: ui.engine.TextMeasureCache = ui.engine.TextMeasureCache.empty()\nvw: f32\nvh: f32\nnow_ns: u64\npriv hovered: ui.Id = ui.Id.none()\nreads_viewport: bool\nreads_hover: bool = false\nreads_measure: bool = false\npriv measure_miss: bool = false\npriv measure_font_epoch: u64 = 0u64\npriv measure_fill_rev: u64 = 0u64\nedit_gen: u64 = 0u64\npriv memo_edit_floor: u64 = std.u64.MAX\npriv memo_poisoned: bool = false\npriv memo_uncached: bool = false\npriv group_gen: u64 = 0u64\n}
+ui.View.finish_build	pkg/ui/view.blood	114	pub fn View.finish_build<Msg>(v: ui.View<Msg>)
+ui.Scene.new	pkg/ui/view.blood	119	pub fn Scene.new<Msg>(vw: f32, vh: f32) -> ui.Scene<Msg>
+ui.Scene.new_in	pkg/ui/view.blood	124	pub fn Scene.new_in<Msg>(window: u64, vw: f32, vh: f32) -> ui.Scene<Msg>
+ui.View.empty	pkg/ui/view.blood	129	pub fn View.empty<Msg>(vw: f32, vh: f32) -> ui.View<Msg>
+ui.View.new	pkg/ui/view.blood	133	pub fn View.new<Msg>(cap: u64, vw: f32, vh: f32) -> ui.View<Msg>
+ui.View.begin	pkg/ui/view.blood	159	pub fn View.begin<Msg>(mut v: ui.View<Msg>)
+ui.View.vp	pkg/ui/view.blood	202	pub fn View.vp<Msg>(v: ui.View<Msg>) -> ui.Size
+ui.View.node_count	pkg/ui/view.blood	211	pub fn View.node_count<Msg>(v: ui.View<Msg>) -> u64
+ui.View.width	pkg/ui/view.blood	217	pub fn View.width<Msg>(mut v: ui.View<Msg>) -> f32
+ui.View.height	pkg/ui/view.blood	224	pub fn View.height<Msg>(mut v: ui.View<Msg>) -> f32
+ui.View.hovered	pkg/ui/view.blood	233	pub fn View.hovered<Msg>(mut v: ui.View<Msg>) -> ui.Id
+ui.View.is_hovered	pkg/ui/view.blood	241	pub fn View.is_hovered<Msg>(mut v: ui.View<Msg>, id: ui.Id) -> bool
+ui.View.hover_within	pkg/ui/view.blood	251	pub fn View.hover_within<Msg>(mut v: ui.View<Msg>, id: ui.Id) -> bool
+ui.View.measure_bytes	pkg/ui/view.blood	358	pub fn View.measure_bytes<Msg>(mut v: ui.View<Msg>, text: [u8], font: ui.Font) -> f32
+ui.View.measure_text	pkg/ui/view.blood	376	pub fn View.measure_text<Msg>(mut v: ui.View<Msg>, text: str, font: ui.Font) -> f32
+ui.View.scope_id	pkg/ui/view.blood	497	pub fn View.scope_id<Msg>(v: ui.View<Msg>) -> ui.Id
+ui.View.id_at	pkg/ui/view.blood	519	pub fn View.id_at<Msg>(v: ui.View<Msg>, name: str, ix: u64) -> ui.Id
+ui.View.rtl	pkg/ui/view.blood	558	pub fn View.rtl<Msg>(v: ui.View<Msg>) -> bool
+ui.View.open_row_ix	pkg/ui/view.blood	644	pub fn View.open_row_ix<Msg>(mut v: ui.View<Msg>, ix: u64, b: ui.Box) -> ui.Group
+ui.View.open_col_ix	pkg/ui/view.blood	650	pub fn View.open_col_ix<Msg>(mut v: ui.View<Msg>, ix: u64, b: ui.Box) -> ui.Group
+ui.View.open_stack_ix	pkg/ui/view.blood	656	pub fn View.open_stack_ix<Msg>(mut v: ui.View<Msg>, ix: u64, b: ui.Box) -> ui.Group
+ui.View.open_row_at	pkg/ui/view.blood	663	pub fn View.open_row_at<Msg>(mut v: ui.View<Msg>, name: str, ix: u64, b: ui.Box) -> ui.Group
+ui.View.open_col_at	pkg/ui/view.blood	670	pub fn View.open_col_at<Msg>(mut v: ui.View<Msg>, name: str, ix: u64, b: ui.Box) -> ui.Group
+ui.View.open_stack_at	pkg/ui/view.blood	677	pub fn View.open_stack_at<Msg>(mut v: ui.View<Msg>, name: str, ix: u64, b: ui.Box) -> ui.Group
+ui.View.open_row	pkg/ui/view.blood	684	pub fn View.open_row<Msg>(mut v: ui.View<Msg>, key: str, b: ui.Box) -> ui.Group
+ui.View.open_row_bytes	pkg/ui/view.blood	691	pub fn View.open_row_bytes<Msg>(mut v: ui.View<Msg>, key: [u8], b: ui.Box) -> ui.Group
+ui.View.open_col	pkg/ui/view.blood	697	pub fn View.open_col<Msg>(mut v: ui.View<Msg>, key: str, b: ui.Box) -> ui.Group
+ui.View.open_col_bytes	pkg/ui/view.blood	704	pub fn View.open_col_bytes<Msg>(mut v: ui.View<Msg>, key: [u8], b: ui.Box) -> ui.Group
+ui.View.open_stack	pkg/ui/view.blood	710	pub fn View.open_stack<Msg>(mut v: ui.View<Msg>, key: str, b: ui.Box) -> ui.Group
+ui.View.open_stack_bytes	pkg/ui/view.blood	717	pub fn View.open_stack_bytes<Msg>(mut v: ui.View<Msg>, key: [u8], b: ui.Box) -> ui.Group
+ui.View.open_scroll	pkg/ui/view.blood	723	pub fn View.open_scroll<Msg>(mut v: ui.View<Msg>, key: str, b: ui.Box) -> ui.Group
+ui.View.open_grid	pkg/ui/view.blood	730	pub fn View.open_grid<Msg>(mut v: ui.View<Msg>, key: str, b: ui.Box, cols: [ui.GridTrack]) -> ui.Group
+ui.View.open_list	pkg/ui/view.blood	742	pub fn View.open_list<Msg>(mut v: ui.View<Msg>, key: str, b: ui.Box, at: ui.ListAt) -> ui.Group
+ui.View.row	pkg/ui/view.blood	757	pub fn View.row<Msg>(mut v: ui.View<Msg>, key: str, b: ui.Box, body: |mut ui.View<Msg>| -> ())
+ui.View.row_bytes	pkg/ui/view.blood	766	pub fn View.row_bytes<Msg>(mut v: ui.View<Msg>, key: [u8], b: ui.Box, body: |mut ui.View<Msg>| -> ())
+ui.View.col	pkg/ui/view.blood	777	pub fn View.col<Msg>(mut v: ui.View<Msg>, key: str, b: ui.Box, body: |mut ui.View<Msg>| -> ())
+ui.View.col_bytes	pkg/ui/view.blood	786	pub fn View.col_bytes<Msg>(mut v: ui.View<Msg>, key: [u8], b: ui.Box, body: |mut ui.View<Msg>| -> ())
+ui.View.stack	pkg/ui/view.blood	794	pub fn View.stack<Msg>(mut v: ui.View<Msg>, key: str, b: ui.Box, body: |mut ui.View<Msg>| -> ())
+ui.View.stack_bytes	pkg/ui/view.blood	803	pub fn View.stack_bytes<Msg>(mut v: ui.View<Msg>, key: [u8], b: ui.Box, body: |mut ui.View<Msg>| -> ())
+ui.View.scroll	pkg/ui/view.blood	811	pub fn View.scroll<Msg>(mut v: ui.View<Msg>, key: str, b: ui.Box, body: |mut ui.View<Msg>| -> ())
+ui.View.row_ix	pkg/ui/view.blood	819	pub fn View.row_ix<Msg>(mut v: ui.View<Msg>, ix: u64, b: ui.Box, body: |mut ui.View<Msg>| -> ())
+ui.View.col_ix	pkg/ui/view.blood	827	pub fn View.col_ix<Msg>(mut v: ui.View<Msg>, ix: u64, b: ui.Box, body: |mut ui.View<Msg>| -> ())
+ui.View.stack_ix	pkg/ui/view.blood	835	pub fn View.stack_ix<Msg>(mut v: ui.View<Msg>, ix: u64, b: ui.Box, body: |mut ui.View<Msg>| -> ())
+ui.View.row_at	pkg/ui/view.blood	843	pub fn View.row_at<Msg>(mut v: ui.View<Msg>, name: str, ix: u64, b: ui.Box, body: |mut ui.View<Msg>| -> ())
+ui.View.col_at	pkg/ui/view.blood	851	pub fn View.col_at<Msg>(mut v: ui.View<Msg>, name: str, ix: u64, b: ui.Box, body: |mut ui.View<Msg>| -> ())
+ui.View.stack_at	pkg/ui/view.blood	859	pub fn View.stack_at<Msg>(mut v: ui.View<Msg>, name: str, ix: u64, b: ui.Box, body: |mut ui.View<Msg>| -> ())
+ui.View.grid	pkg/ui/view.blood	867	pub fn View.grid<Msg>(mut v: ui.View<Msg>, key: str, b: ui.Box, cols: [ui.GridTrack], body: |mut ui.View<Msg>| -> ())
+ui.View.list	pkg/ui/view.blood	875	pub fn View.list<Msg>(mut v: ui.View<Msg>, key: str, b: ui.Box, at: ui.ListAt, body: |mut ui.View<Msg>| -> ())
+ui.View.vstack	pkg/ui/view.blood	883	pub fn View.vstack<Msg>(mut v: ui.View<Msg>, gap: f32, body: |mut ui.View<Msg>| -> ())
+ui.View.hstack	pkg/ui/view.blood	892	pub fn View.hstack<Msg>(mut v: ui.View<Msg>, gap: f32, body: |mut ui.View<Msg>| -> ())
+ui.View.zstack	pkg/ui/view.blood	901	pub fn View.zstack<Msg>(mut v: ui.View<Msg>, body: |mut ui.View<Msg>| -> ())
+ui.View.vstack_box	pkg/ui/view.blood	910	pub fn View.vstack_box<Msg>(mut v: ui.View<Msg>, b: ui.Box, body: |mut ui.View<Msg>| -> ())
+ui.View.hstack_box	pkg/ui/view.blood	919	pub fn View.hstack_box<Msg>(mut v: ui.View<Msg>, b: ui.Box, body: |mut ui.View<Msg>| -> ())
+ui.View.zstack_box	pkg/ui/view.blood	928	pub fn View.zstack_box<Msg>(mut v: ui.View<Msg>, b: ui.Box, body: |mut ui.View<Msg>| -> ())
+ui.View.col_ctx	pkg/ui/view.blood	937	pub fn View.col_ctx<Msg, C>(mut v: ui.View<Msg>, key: str, b: ui.Box, ctx: C, body: |mut ui.View<Msg>, C| -> ())
+ui.View.row_ctx	pkg/ui/view.blood	945	pub fn View.row_ctx<Msg, C>(mut v: ui.View<Msg>, key: str, b: ui.Box, ctx: C, body: |mut ui.View<Msg>, C| -> ())
+ui.View.stack_ctx	pkg/ui/view.blood	953	pub fn View.stack_ctx<Msg, C>(mut v: ui.View<Msg>, key: str, b: ui.Box, ctx: C, body: |mut ui.View<Msg>, C| -> ())
+ui.View.scroll_ctx	pkg/ui/view.blood	961	pub fn View.scroll_ctx<Msg, C>(mut v: ui.View<Msg>, key: str, b: ui.Box, ctx: C, body: |mut ui.View<Msg>, C| -> ())
+ui.View.grid_ctx	pkg/ui/view.blood	969	pub fn View.grid_ctx<Msg, C>(mut v: ui.View<Msg>, key: str, b: ui.Box, cols: [ui.GridTrack], ctx: C, body: |mut ui.View<Msg>, C| -> ())
+ui.View.col_ix_ctx	pkg/ui/view.blood	977	pub fn View.col_ix_ctx<Msg, C>(mut v: ui.View<Msg>, ix: u64, b: ui.Box, ctx: C, body: |mut ui.View<Msg>, C| -> ())
+ui.View.row_ix_ctx	pkg/ui/view.blood	985	pub fn View.row_ix_ctx<Msg, C>(mut v: ui.View<Msg>, ix: u64, b: ui.Box, ctx: C, body: |mut ui.View<Msg>, C| -> ())
+ui.View.stack_ix_ctx	pkg/ui/view.blood	993	pub fn View.stack_ix_ctx<Msg, C>(mut v: ui.View<Msg>, ix: u64, b: ui.Box, ctx: C, body: |mut ui.View<Msg>, C| -> ())
+ui.View.col_rev	pkg/ui/view.blood	1002	pub fn View.col_rev<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, rev: u64, b: ui.Box, body: |mut ui.View<Msg>| -> ())
+ui.View.row_rev	pkg/ui/view.blood	1018	pub fn View.row_rev<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, rev: u64, b: ui.Box, body: |mut ui.View<Msg>| -> ())
+ui.View.scope	pkg/ui/view.blood	1343	pub fn View.scope<Msg, Child>( mut v: ui.View<Msg>, key: str, wrap: |move Child| -> Msg, body: |mut ui.View<Child>| -> (), )
+ui.View.try_end	pkg/ui/view.blood	1443	pub fn View.try_end<Msg>(mut v: ui.View<Msg>, move g: ui.Group) -> Option<ui.Group>
+ui.View.end	pkg/ui/view.blood	1462	pub fn View.end<Msg>(mut v: ui.View<Msg>, move g: ui.Group)
+ui.View.text	pkg/ui/view.blood	1477	pub fn View.text<Msg>(mut v: ui.View<Msg>, key: str, text: str, style: ui.StyleId)
+ui.View.label	pkg/ui/view.blood	1482	pub fn View.label<Msg>(mut v: ui.View<Msg>, text: str)
+ui.View.label_styled	pkg/ui/view.blood	1487	pub fn View.label_styled<Msg>(mut v: ui.View<Msg>, text: str, style: ui.StyleId)
+ui.View.text_box	pkg/ui/view.blood	1496	pub fn View.text_box<Msg>(mut v: ui.View<Msg>, key: str, text: str, w: ui.Sizing, h: ui.Sizing, style: ui.StyleId)
+ui.View.item	pkg/ui/view.blood	1501	pub fn View.item<Msg>(mut v: ui.View<Msg>, ix: u64, text: str, font: ui.Font)
+ui.View.item_styled	pkg/ui/view.blood	1507	pub fn View.item_styled<Msg>(mut v: ui.View<Msg>, ix: u64, text: str, style: ui.StyleId)
+ui.View.button	pkg/ui/view.blood	1515	pub fn View.button<Msg>(mut v: ui.View<Msg>, key: str, label: str, move msg: Msg)
+ui.View.button_styled	pkg/ui/view.blood	1520	pub fn View.button_styled<Msg>(mut v: ui.View<Msg>, key: str, label: str, style: ui.StyleId, move msg: Msg)
+ui.View.action	pkg/ui/view.blood	1525	pub fn View.action<Msg>(mut v: ui.View<Msg>, label: str, move msg: Msg)
+ui.View.action_styled	pkg/ui/view.blood	1530	pub fn View.action_styled<Msg>(mut v: ui.View<Msg>, label: str, style: ui.StyleId, move msg: Msg)
+ui.View.button_box	pkg/ui/view.blood	1541	pub fn View.button_box<Msg>(mut v: ui.View<Msg>, key: str, label: str, w: ui.Sizing, h: ui.Sizing, style: ui.StyleId, move msg: Msg)
+ui.View.on_click	pkg/ui/view.blood	1578	pub fn View.on_click<Msg>(mut v: ui.View<Msg>, move msg: Msg)
+ui.DragKind	pkg/ui/view.blood	1599	pub enum DragKind {\nStart\nMove\nEnd\nCancel\n}
+ui.DragEvent	pkg/ui/view.blood	1614	pub struct DragEvent {\npub kind: ui.DragKind\npub x: f32\npub y: f32\npub start_x: f32\npub start_y: f32\npub dx: f32\npub dy: f32\npub rect: ui.Rect\n}
+ui.DragEvent.ratio_x	pkg/ui/view.blood	1627	pub fn DragEvent.ratio_x(ev: ui.DragEvent) -> f32
+ui.DragEvent.ratio_y	pkg/ui/view.blood	1637	pub fn DragEvent.ratio_y(ev: ui.DragEvent) -> f32
+ui.View.on_drag	pkg/ui/view.blood	1660	pub fn View.on_drag<Msg>(mut v: ui.View<Msg>, send: |ui.DragEvent| -> Option<Msg>)
+ui.Button	pkg/ui/view.blood	1671	pub enum Button {\nLeft\nRight\nMiddle\n}
+ui.Reply	pkg/ui/view.blood	1679	pub enum Reply<Msg> {\nSend(Msg)\nTake\nPass\n}
+ui.InputKind	pkg/ui/view.blood	1691	pub enum InputKind {\nDown { button: ui.Button, clicks: u32 }\nMove\nUp { button: ui.Button }\nCancel\nLeave\nWheel { dx: f32, dy: f32, precise: bool }\nKey { key: ui.KeyIn, repeat: bool }\nKeyUp { key: ui.KeyIn }\nMods\nText { text: str }\nComposing { text: str, caret: u64 }\nFocus\nBlur\n}
+ui.InputEvent	pkg/ui/view.blood	1726	pub struct InputEvent {\npub kind: ui.InputKind\npub x: f32\npub y: f32\npub rect: ui.Rect\npub mods: ui.Mods\npub time_ns: u64\n}
+ui.View.on_input	pkg/ui/view.blood	1761	pub fn View.on_input<Msg>(mut v: ui.View<Msg>, send: |move ui.InputEvent| -> ui.Reply<Msg>)
+ui.View.toggle	pkg/ui/view.blood	1778	pub fn View.toggle<Msg>(mut v: ui.View<Msg>, key: str, label: str, checked: bool, on_toggle: fn(bool) -> Msg)
+ui.View.toggle_styled	pkg/ui/view.blood	1783	pub fn View.toggle_styled<Msg>(mut v: ui.View<Msg>, key: str, label: str, checked: bool, style: ui.StyleId, on_toggle: fn(bool) -> Msg)
+ui.View.toggle_on	pkg/ui/view.blood	1790	pub fn View.toggle_on<Msg>(mut v: ui.View<Msg>, key: str, label: str, checked: bool, on_toggle: |bool| -> Msg)
+ui.View.toggle_on_styled	pkg/ui/view.blood	1797	pub fn View.toggle_on_styled<Msg>(mut v: ui.View<Msg>, key: str, label: str, checked: bool, style: ui.StyleId, on_toggle: |bool| -> Msg)
+ui.View.take_simple_fields	pkg/ui/view.blood	2292	pub fn View.take_simple_fields<Msg>(mut v: View<Msg>, mut other: View<Msg>)
+ui.View.prune_simple_fields	pkg/ui/view.blood	2316	pub fn View.prune_simple_fields<Msg>(mut v: View<Msg>)
+ui.View.disarm_simple_fields	pkg/ui/view.blood	2322	pub fn View.disarm_simple_fields<Msg>(mut v: View<Msg>)
+ui.FieldSpec	pkg/ui/view.blood	2429	pub struct FieldSpec {\nblank_hint: bool = false\nw: ui.Sizing = ui.Sizing.Fill\nh: ui.Sizing = ui.Sizing.Fixed { pt: 34.0 }\nfont: Option<ui.Font> = Option.None\nstyle: ui.StyleId = ui.StyleId.none()\npub top_inset: f32 = 0.0\npub scroll_y: f32 = 0.0\npub swipe_dismiss: bool = false\npub follow_caret: bool = false\npub smooth_ime_step: bool = false\n}
+ui.View.platform_field	pkg/ui/view.blood	2460	pub fn View.platform_field<Msg>(mut v: View<Msg>, key: str, label: str, value: str, selection: ui.FieldSelection, rev: u64, multiline: bool, spec: ui.FieldSpec)
+ui.View.platform_field_with_hint	pkg/ui/view.blood	2466	pub fn View.platform_field_with_hint<Msg>(mut v: View<Msg>, key: str, label: str, hint: str, value: str, selection: ui.FieldSelection, rev: u64, multiline: bool, spec: ui.FieldSpec)
+ui.View.text_field	pkg/ui/view.blood	2509	pub fn View.text_field<Msg>(mut v: View<Msg>, key: str, label: str, f: ui.TextField, spec: ui.FieldSpec, send: |move ui.FieldChange| -> Msg)
+ui.View.field	pkg/ui/view.blood	2606	pub fn View.field<Msg>(mut v: View<Msg>, key: str, label: str, value: str, spec: ui.FieldSpec, send: |move str| -> Msg)
+ui.View.last_id	pkg/ui/view.blood	2616	pub fn View.last_id<Msg>(v: ui.View<Msg>) -> ui.Id
+ui.View.shared	pkg/ui/view.blood	2623	pub fn View.shared<Msg>(mut v: ui.View<Msg>, tag: str)
+ui.View.style	pkg/ui/view.blood	2657	pub fn View.style<Msg>(mut v: ui.View<Msg>, s: ui.Style) -> ui.StyleId
+ui.View.lookup_style	pkg/ui/view.blood	2680	pub fn View.lookup_style<Msg>(v: ui.View<Msg>, id: ui.StyleId) -> ui.Style
+ui.View.spring	pkg/ui/view.blood	2699	pub fn View.spring<Msg>(mut v: ui.View<Msg>, name: str, target: f32, token: motion.Token) -> f32
+ui.View.spring_size	pkg/ui/view.blood	2710	pub fn View.spring_size<Msg>(mut v: View<Msg>)
+ui.View.spacer	pkg/ui/view.blood	2738	pub fn View.spacer<Msg>(mut v: ui.View<Msg>, key: str, w: ui.Sizing, h: ui.Sizing)
+ui.View.spacer_styled	pkg/ui/view.blood	2743	pub fn View.spacer_styled<Msg>(mut v: ui.View<Msg>, key: str, w: ui.Sizing, h: ui.Sizing, style: ui.StyleId)
+ui.View.space	pkg/ui/view.blood	2748	pub fn View.space<Msg>(mut v: ui.View<Msg>)
+ui.View.rect	pkg/ui/view.blood	2756	pub fn View.rect<Msg>(mut v: ui.View<Msg>, key: str, b: ui.Box)
+ui.canvas_begin	pkg/ui/view.blood	2762	pub fn canvas_begin<Msg>(mut v: ui.View<Msg>, key: str, size: ui.Size) -> (u32, u32)
+ui.canvas_begin_styled	pkg/ui/view.blood	2767	pub fn canvas_begin_styled<Msg>(mut v: ui.View<Msg>, key: str, size: ui.Size, style: ui.StyleId) -> (u32, u32)
+ui.canvas_finish	pkg/ui/view.blood	2777	pub fn canvas_finish(mut d: ui.engine.Decl, node: u32, from: u32, c: ui.canvas.Ctx)
+ui.View.canvas	pkg/ui/view.blood	2867	pub fn View.canvas<Msg>( mut v: ui.View<Msg>, key: str, size: ui.Size, paint: |mut ui.canvas.Ctx, ui.Time| -> (), )
+ui.View.canvas_styled	pkg/ui/view.blood	2881	pub fn View.canvas_styled<Msg>( mut v: ui.View<Msg>, key: str, size: ui.Size, style: ui.StyleId, paint: |mut ui.canvas.Ctx, ui.Time| -> (), )
+ui.View.canvas_static	pkg/ui/view.blood	2901	pub fn View.canvas_static<Msg>( mut v: ui.View<Msg>, key: str, size: ui.Size, paint: |mut ui.canvas.Ctx| -> (), )
+ui.View.canvas_static_styled	pkg/ui/view.blood	2917	pub fn View.canvas_static_styled<Msg>( mut v: ui.View<Msg>, key: str, size: ui.Size, style: ui.StyleId, paint: |mut ui.canvas.Ctx| -> (), )
+ui.View.image	pkg/ui/view.blood	2934	pub fn View.image<Msg>(mut v: ui.View<Msg>, key: str, size: ui.Size, image: ui.ImageId)
+ui.View.image_styled	pkg/ui/view.blood	2939	pub fn View.image_styled<Msg>(mut v: ui.View<Msg>, key: str, size: ui.Size, image: ui.ImageId, style: ui.StyleId)
+ui.View.surface	pkg/ui/view.blood	2947	pub fn View.surface<Msg>(mut v: ui.View<Msg>, key: str, slot_id: u32, w: ui.Sizing, h: ui.Sizing)
+ui.View.surface_styled	pkg/ui/view.blood	2952	pub fn View.surface_styled<Msg>(mut v: ui.View<Msg>, key: str, slot_id: u32, w: ui.Sizing, h: ui.Sizing, style: ui.StyleId)
+ui.View.icon	pkg/ui/view.blood	2960	pub fn View.icon<Msg>(mut v: ui.View<Msg>, key: str, symbol_or_path: str, size: ui.Size, spec: ui.IconSpec)
+ui.View.icon_styled	pkg/ui/view.blood	2965	pub fn View.icon_styled<Msg>(mut v: ui.View<Msg>, key: str, symbol_or_path: str, size: ui.Size, spec: ui.IconSpec, style: ui.StyleId)
+ui.View.system_symbol	pkg/ui/view.blood	2971	pub fn View.system_symbol<Msg>(mut v: ui.View<Msg>, key: str, symbol: str, box_pt: f32, pt_size: f32, weight: u8, tint: ui.IconTint)
+ui.View.system_symbol_styled	pkg/ui/view.blood	2976	pub fn View.system_symbol_styled<Msg>(mut v: ui.View<Msg>, key: str, symbol: str, box_pt: f32, pt_size: f32, weight: u8, tint: ui.IconTint, style: ui.StyleId)
+ui.View.key	pkg/ui/view.blood	2996	pub fn View.key<Msg>(mut v: ui.View<Msg>, key: ui.KeyIn, mods: ui.Mods, move msg: Msg)
+ui.View.on_key	pkg/ui/view.blood	3019	pub fn View.on_key<Msg>(mut v: ui.View<Msg>, key: ui.KeyIn, mods: ui.Mods, move msg: Msg)
+ui.View.decorative	pkg/ui/view.blood	3073	pub fn View.decorative<Msg>(mut v: ui.View<Msg>)
+ui.View.describe_heading	pkg/ui/view.blood	3082	pub fn View.describe_heading<Msg>(mut v: ui.View<Msg>)
+ui.View.describe_switch	pkg/ui/view.blood	3092	pub fn View.describe_switch<Msg>(mut v: ui.View<Msg>, checked: bool)
+ui.View.describe_radio	pkg/ui/view.blood	3103	pub fn View.describe_radio<Msg>(mut v: ui.View<Msg>, checked: bool)
+ui.View.describe_image	pkg/ui/view.blood	3113	pub fn View.describe_image<Msg>(mut v: ui.View<Msg>, label: str)
+ui.View.describe_live_polite	pkg/ui/view.blood	3124	pub fn View.describe_live_polite<Msg>(mut v: ui.View<Msg>)
+ui.View.describe_click_label	pkg/ui/view.blood	3133	pub fn View.describe_click_label<Msg>(mut v: ui.View<Msg>, label: str)
+ui.View.describe_range	pkg/ui/view.blood	3146	pub fn View.describe_range<Msg>(mut v: ui.View<Msg>, current: f32, min: f32, max: f32, adjustable: bool = false, slider: bool = false)
+ui.View.describe_traversal	pkg/ui/view.blood	3157	pub fn View.describe_traversal<Msg>(mut v: ui.View<Msg>, index: i32)
+ui.View.request_a11y_focus	pkg/ui/view.blood	3169	pub fn View.request_a11y_focus<Msg>(mut v: ui.View<Msg>, seq: u64)
+ui.View.describe_pane_title	pkg/ui/view.blood	3180	pub fn View.describe_pane_title<Msg>(mut v: ui.View<Msg>, title: str)
+ui.View.describe_locale	pkg/ui/view.blood	3192	pub fn View.describe_locale<Msg>(mut v: ui.View<Msg>, bcp47: str)
+ui.View.describe	pkg/ui/view.blood	3211	pub fn View.describe<Msg>(mut v: ui.View<Msg>, flags: u8, value: str)
+ui.View.describe_bytes	pkg/ui/view.blood	3219	pub fn View.describe_bytes<Msg>(mut v: ui.View<Msg>, flags: u8, value: [u8])
+ui.View.describe_u64	pkg/ui/view.blood	3228	pub fn View.describe_u64<Msg>(mut v: ui.View<Msg>, flags: u8, value: u64)
+ui.Theme	pkg/ui/view.blood	3241	pub struct Theme {\npub bg: ui.Color\npub surface: ui.Color\npub border: ui.Color\npub text: ui.Color\npub muted: ui.Color\npub subtle: ui.Color\npub accent: ui.Color\n}
+ui.Theme.dark	pkg/ui/view.blood	3280	pub fn Theme.dark() -> ui.Theme
+ui.Theme.light	pkg/ui/view.blood	3294	pub fn Theme.light() -> ui.Theme
+ui.CapState	pkg/ui/window/caps.blood	12	pub enum CapState {\nActive\nReserved\n}
+ui.HostCap	pkg/ui/window/caps.blood	42	pub enum HostCap {\nTris\nIcons\nGlass\nHaptics\nHotkeys\nExternalTex\nShaderReload\nUiScale\nPanelOrigin\nLayerOverlay\nScreenSharePriv\nDockIcon\nHideToApp\nA11y\nIme\nExternalPump\nReduceMotion\nFileDrop\n}
+ui.HostCap.bit	pkg/ui/window/caps.blood	87	pub fn HostCap.bit(cap: ui.HostCap) -> u8
+ui.HostCap.mask	pkg/ui/window/caps.blood	112	pub fn HostCap.mask(cap: ui.HostCap) -> u64
+ui.HostCap.name	pkg/ui/window/caps.blood	118	pub fn HostCap.name(cap: ui.HostCap) -> str
+ui.HostCap.c_macro	pkg/ui/window/caps.blood	143	pub fn HostCap.c_macro(cap: ui.HostCap) -> str
+ui.HostCap.state	pkg/ui/window/caps.blood	168	pub fn HostCap.state(cap: ui.HostCap) -> ui.CapState
+ui.HostCap.is_active	pkg/ui/window/caps.blood	174	pub fn HostCap.is_active(cap: ui.HostCap) -> bool
+ui.HostCap.from_bit	pkg/ui/window/caps.blood	180	pub fn HostCap.from_bit(bit: u8) -> Option<ui.HostCap>
+ui.HostCap.from_mask	pkg/ui/window/caps.blood	188	pub fn HostCap.from_mask(mask: u64) -> Option<ui.HostCap>
+ui.HostCap.from_name	pkg/ui/window/caps.blood	196	pub fn HostCap.from_name(name: str) -> Option<ui.HostCap>
+ui.cap_bit_mask	pkg/ui/window/caps.blood	205	pub fn cap_bit_mask(bit: u8) -> Option<u64>
+ui.cap_find_collision	pkg/ui/window/caps.blood	213	pub fn cap_find_collision(masks: [u64]) -> Option<u64>
+ui.cap_masks_disjoint	pkg/ui/window/caps.blood	227	pub fn cap_masks_disjoint(masks: [u64]) -> bool
+ui.Capabilities.has_cap	pkg/ui/window/caps.blood	233	pub fn Capabilities.has_cap(c: ui.Capabilities, cap: ui.HostCap) -> bool
+ui.Capabilities.with_cap	pkg/ui/window/caps.blood	239	pub fn Capabilities.with_cap(c: ui.Capabilities, cap: ui.HostCap) -> ui.Capabilities
+ui.Capabilities.without_cap	pkg/ui/window/caps.blood	245	pub fn Capabilities.without_cap(c: ui.Capabilities, cap: ui.HostCap) -> ui.Capabilities
+ui.Capabilities.union	pkg/ui/window/caps.blood	251	pub fn Capabilities.union(a: ui.Capabilities, b: ui.Capabilities) -> ui.Capabilities
+ui.Capabilities.intersect	pkg/ui/window/caps.blood	257	pub fn Capabilities.intersect(a: ui.Capabilities, b: ui.Capabilities) -> ui.Capabilities
+ui.Capabilities.unknown_bits	pkg/ui/window/caps.blood	263	pub fn Capabilities.unknown_bits(c: ui.Capabilities) -> u64
+ui.Capabilities.reserved_bits	pkg/ui/window/caps.blood	269	pub fn Capabilities.reserved_bits(c: ui.Capabilities) -> u64
+ui.Capabilities.active_only	pkg/ui/window/caps.blood	275	pub fn Capabilities.active_only(c: ui.Capabilities) -> ui.Capabilities
+ui.Capabilities.count	pkg/ui/window/caps.blood	281	pub fn Capabilities.count(c: ui.Capabilities) -> u64
+ui.Window.has_pending_submit	pkg/ui/window/core.blood	314	pub fn Window.has_pending_submit(sh: ui.Window) -> bool
+ui.Window.has_pending_offscreen	pkg/ui/window/core.blood	318	pub fn Window.has_pending_offscreen(sh: ui.Window) -> bool
+ui.WindowInfo	pkg/ui/window/core.blood	548	pub struct WindowInfo {\npub w: f32 = 0.0\npub h: f32 = 0.0\npub scale: f32 = 1.0\npub focused: bool = false\n}
+ui.Window.event_input	pkg/ui/window/core.blood	557	pub fn Window.event_input(sh: ui.Window, ev: ui.engine.HostEvent, pointer_x: f32, pointer_y: f32) -> Option<ui.Input> needs { ui.WindowHost }
+ui.Window.clipboard_read	pkg/ui/window/core.blood	569	pub fn Window.clipboard_read(sh: ui.Window) -> Option<str> needs { ui.WindowHost }
+ui.Window.clipboard_write	pkg/ui/window/core.blood	574	pub fn Window.clipboard_write(sh: ui.Window, text: str) -> bool needs { ui.WindowHost }
+ui.Window.route_event_with	pkg/ui/window/core.blood	1094	pub fn Window.route_event_with<A, Msg: std.Clone + std.Storable>( sh: ui.Window, ev: ui.engine.HostEvent, mut w: ui.Scene<Msg>, mut app: A, draw: |A, mut ui.View<Msg>| -> () from { draw }, on: |mut A, move Msg, move ui.Cmds<Msg>| -> ui.Cmds<Msg> from { w, on }, ) -> bool needs { ui.WindowHost }
+ui.Window.route_event	pkg/ui/window/core.blood	1126	pub fn Window.route_event<A: ui.App<Msg>, Msg: std.Clone>( sh: ui.Window, ev: ui.engine.HostEvent, mut w: ui.Scene<Msg>, mut app: A, ) -> bool needs { ui.WindowHost }
+ui.Window.poll_inputs_with	pkg/ui/window/core.blood	1219	pub fn Window.poll_inputs_with<A, Msg: std.Clone + std.Storable>( mut sh: ui.Window, wait_ms: u64, mut ev: [ui.engine.HostEvent], mut w: ui.Scene<Msg>, mut app: A, text: ui.OutlineText, draw: |A, mut ui.View<Msg>| -> () from { draw }, on: |mut A, move Msg, move ui.Cmds<Msg>| -> ui.Cmds<Msg> from { w, on }, ) -> bool needs { ui.WindowHost }
+ui.Window.poll_inputs	pkg/ui/window/core.blood	1260	pub fn Window.poll_inputs<A: ui.App<Msg>, Msg: std.Clone>( mut sh: ui.Window, wait_ms: u64, mut ev: [ui.engine.HostEvent], mut w: ui.Scene<Msg>, mut app: A, text: ui.OutlineText, ) -> bool needs { ui.WindowHost }
+ui.Window.evict_icon_bytes	pkg/ui/window/core.blood	1375	pub fn Window.evict_icon_bytes(mut sh: ui.Window, key: [u8]) -> bool needs { ui.WindowHost }
+ui.Window.evict_icon	pkg/ui/window/core.blood	1380	pub fn Window.evict_icon(mut sh: ui.Window, key: str) -> bool needs { ui.WindowHost }
+ui.Window.haptic	pkg/ui/window/core.blood	1388	pub fn Window.haptic(sh: ui.Window, kind: u32) -> bool needs { ui.WindowHost }
+ui.Window.set_screen_share_private	pkg/ui/window/core.blood	1394	pub fn Window.set_screen_share_private(mut sh: ui.Window, hidden: bool) -> bool needs { ui.WindowHost }
+ui.Window.set_dock_icon_visible	pkg/ui/window/core.blood	1401	pub fn Window.set_dock_icon_visible(mut sh: ui.Window, visible: bool) -> bool needs { ui.WindowHost }
+ui.Window.panel_has_key_focus	pkg/ui/window/core.blood	1408	pub fn Window.panel_has_key_focus(sh: ui.Window) -> bool needs { ui.WindowHost }
+ui.Window.panel_origin	pkg/ui/window/core.blood	1414	pub fn Window.panel_origin(sh: ui.Window) -> Option<(f32, f32)> needs { ui.WindowHost }
+ui.Window.set_panel_origin	pkg/ui/window/core.blood	1425	pub fn Window.set_panel_origin(mut sh: ui.Window, x: f32, y: f32) -> bool needs { ui.WindowHost }
+ui.Window.hide_to_app	pkg/ui/window/core.blood	1431	pub fn Window.hide_to_app(mut sh: ui.Window, target_pid: i32) -> bool needs { ui.WindowHost }
+ui.Window.launch_prev_pid	pkg/ui/window/core.blood	1437	pub fn Window.launch_prev_pid(sh: ui.Window) -> i32 needs { ui.WindowHost }
+ui.Window.reload_shaders	pkg/ui/window/core.blood	1445	pub fn Window.reload_shaders(mut sh: ui.Window, msl: [u8]) -> bool needs { ui.WindowHost }
+ui.Window.shader_reload_status	pkg/ui/window/core.blood	1452	pub fn Window.shader_reload_status(sh: ui.Window, mut msg_out: [u8]) -> ui.ShaderReloadStatus needs { ui.WindowHost }
+ui.DisplayMetrics	pkg/ui/window/display.blood	15	pub struct DisplayMetrics {\nframe: simd<f32, 4>\nvisible: simd<f32, 4>\nsafe_insets: simd<f32, 4>\naux_top_left_w: f32\naux_top_right_w: f32\nscale: f32\nflags: u32\n}
+ui.DisplayMetrics.zero	pkg/ui/window/display.blood	33	pub fn DisplayMetrics.zero() -> ui.DisplayMetrics
+ui.DisplayMetrics.has_notch	pkg/ui/window/display.blood	46	pub fn DisplayMetrics.has_notch(m: ui.DisplayMetrics) -> bool
+ui.DisplayMetrics.is_primary	pkg/ui/window/display.blood	48	pub fn DisplayMetrics.is_primary(m: ui.DisplayMetrics) -> bool
+ui.DisplayMetrics.top_left_origin	pkg/ui/window/display.blood	50	pub fn DisplayMetrics.top_left_origin(m: ui.DisplayMetrics) -> bool
+ui.DisplayMetrics.frame_rect	pkg/ui/window/display.blood	52	pub fn DisplayMetrics.frame_rect(m: ui.DisplayMetrics) -> ui.Rect
+ui.DisplayMetrics.visible_rect	pkg/ui/window/display.blood	57	pub fn DisplayMetrics.visible_rect(m: ui.DisplayMetrics) -> ui.Rect
+ui.View.live_box	pkg/ui/window/live_box.blood	25	pub fn View.live_box<Msg>(mut v: View<Msg>, slot: u32) -> bool
+ui.LiveBox	pkg/ui/window/live_box.blood	36	pub struct LiveBox {\nfill: Color\nrect: Option<Rect> = .None\n}
+ui.Scene.reserve	pkg/ui/window/reserve.blood	754	pub fn Scene.reserve<Msg>(mut w: ui.Scene<Msg>, new_cap: u64)
+ui.Scene.trim	pkg/ui/window/reserve.blood	795	pub fn Scene.trim<Msg>(mut w: ui.Scene<Msg>)
+ui.Scene.ensure_capacity	pkg/ui/window/reserve.blood	819	pub fn Scene.ensure_capacity<Msg>(mut w: ui.Scene<Msg>, need: u64)
+ui.Window.present	pkg/ui/window/run.blood	21	pub fn Window.present<Msg>( mut sh: ui.Window, mut w: ui.Scene<Msg>, kind: ui.engine.FrameKind, active: bool, ) -> u64 needs { ui.WindowHost }
+ui.Window.present_offscreen	pkg/ui/window/run.blood	33	pub fn Window.present_offscreen<Msg>( mut sh: ui.Window, mut w: ui.Scene<Msg>, kind: ui.engine.FrameKind, active: bool, ) -> u64 needs { ui.WindowHost }
+ui.Window.run_with	pkg/ui/window/run.blood	196	pub fn Window.run_with<S, Msg: std.Clone + std.Storable>( mut sh: ui.Window, mut w: ui.Scene<Msg>, mut state: S, wait_ms: u64, draw: |S, mut ui.View<Msg>| -> () from { draw }, on: |mut S, move Msg, move ui.Cmds<Msg>| -> ui.Cmds<Msg> from { w, on }, ) needs { ui.WindowHost }
+ui.Window.run_app	pkg/ui/window/run.blood	231	pub fn Window.run_app<A: ui.App<Msg>, Msg: std.Clone>( mut sh: ui.Window, mut w: ui.Scene<Msg>, mut app: A, wait_ms: u64, ) needs { ui.WindowHost }
+ui.run	pkg/ui/window/run.blood	264	pub fn run<S, Msg: std.Clone + std.Storable>( title: str, w: f32, h: f32, move state: S, draw: |S, mut ui.View<Msg>| -> () from { draw }, on: |mut S, move Msg, move ui.Cmds<Msg>| -> ui.Cmds<Msg> from { on }, ) -> u8 needs { ui.WindowHost }
+ui.Window	pkg/ui/window/shell.blood	22	pub struct Window {\ncore: ui.engine.ShellCore\nmode: ui.SurfaceMode\ncaps: ui.Capabilities\nlast_gpu_us: u64\nlast_tris: u64\nlast_icons: u64\nlast_strokes: u64\na11y_nodes: Vec<ui.engine.A11yNode>\na11y_removed: Vec<u64>\na11y_bytes: Vec<u8>\na11y_focus: u64\na11y_focus_changed: bool\na11y_dirty: bool\ncursor: ui.PointerCursor\nfontset_rev: u64\nlive_box: u64\noverlay_hits: Vec<ui.engine.ClipRect> = []\noverlay_hits_blocking: u64 = 0u64\noverlay_hits_dirty: bool = false\noverlay_hits_synced: bool = false\npriv defer_encode: bool = false\npriv last_onscreen_active: bool = false\n}
+ui.Window.headless	pkg/ui/window/shell.blood	85	pub fn Window.headless(theme: ui.tokens.Theme) -> ui.Window
+ui.Window.headless_with	pkg/ui/window/shell.blood	90	pub fn Window.headless_with(theme: ui.tokens.Theme, mode: ui.SurfaceMode, caps: ui.Capabilities) -> ui.Window
+ui.Window.open	pkg/ui/window/shell.blood	105	pub fn Window.open(w: f32, h: f32, title: str, theme: ui.tokens.Theme, mode: ui.SurfaceMode) -> ui.Window needs { ui.WindowHost }
+ui.Window.adopt	pkg/ui/window/shell.blood	131	pub fn Window.adopt(handle: u64, theme: ui.tokens.Theme, mode: ui.SurfaceMode) -> ui.Window needs { ui.WindowHost }
+ui.Window.detach	pkg/ui/window/shell.blood	159	pub fn Window.detach(move sh: ui.Window) -> u64
+ui.Window.is_open	pkg/ui/window/shell.blood	167	pub fn Window.is_open(sh: ui.Window) -> bool
+ui.Window.host_handle	pkg/ui/window/shell.blood	171	pub fn Window.host_handle(sh: ui.Window) -> u64
+ui.Window.has_cap	pkg/ui/window/shell.blood	175	pub fn Window.has_cap(sh: ui.Window, bit: u64) -> bool
+ui.Window.set_visible	pkg/ui/window/shell.blood	179	pub fn Window.set_visible(mut sh: ui.Window, visible: bool) needs { ui.WindowHost }
+ui.Window.set_title	pkg/ui/window/shell.blood	184	pub fn Window.set_title(sh: ui.Window, title: str) -> bool needs { ui.WindowHost }
+ui.Window.set_theme	pkg/ui/window/shell.blood	192	pub fn Window.set_theme(mut sh: ui.Window, theme: ui.tokens.Theme) -> bool needs { ui.WindowHost }
+ui.Window.set_window_level	pkg/ui/window/shell.blood	201	pub fn Window.set_window_level(mut sh: ui.Window, level: ui.WindowLevel) -> bool needs { ui.WindowHost }
+ui.Window.set_logical_size	pkg/ui/window/shell.blood	207	pub fn Window.set_logical_size(mut sh: ui.Window, w_pt: u32, h_pt: u32) needs { ui.WindowHost }
+ui.Window.set_min_size	pkg/ui/window/shell.blood	215	pub fn Window.set_min_size(mut sh: ui.Window, min_w_pt: f32, min_h_pt: f32) -> bool needs { ui.WindowHost }
+ui.Window.set_cursor	pkg/ui/window/shell.blood	224	pub fn Window.set_cursor(mut sh: ui.Window, cursor: ui.PointerCursor) -> bool needs { ui.WindowHost }
+ui.Window.post_event	pkg/ui/window/shell.blood	235	pub fn Window.post_event(sh: ui.Window, kind: u32, mods: u32, a: i32, b: i32) -> bool needs { ui.WindowHost }
+ui.FdWake	pkg/ui/window/shell.blood	241	pub struct FdWake { priv handle: u64 }
+ui.Window.watch_fd	pkg/ui/window/shell.blood	253	pub fn Window.watch_fd(sh: ui.Window, fd: i32, event_kind: u32 = 0u32) -> Option<ui.FdWake> needs { ui.WindowHost }
+ui.FdWake.rearm	pkg/ui/window/shell.blood	262	pub fn FdWake.rearm(w: ui.FdWake) -> bool needs { ui.WindowHost }
+ui.FdWake.close	pkg/ui/window/shell.blood	269	pub fn FdWake.close(mut w: ui.FdWake) needs { ui.WindowHost }
+ui.Window.poll	pkg/ui/window/shell.blood	278	pub fn Window.poll(sh: ui.Window, wait_ms: u64, mut ev: [ui.engine.HostEvent]) -> u64 needs { ui.WindowHost }
+ui.poll_live	pkg/ui/window/shell.blood	289	pub fn poll_live( host: u64, wait_ms: u64, mut ev: [ui.engine.HostEvent], on_live: std.ffi.CFn<ui.LiveEventCAbi>, ctx: u64, ) -> u64 needs { ui.WindowHost }
+ui.Window.poll_live	pkg/ui/window/shell.blood	307	pub fn Window.poll_live( sh: ui.Window, wait_ms: u64, mut ev: [ui.engine.HostEvent], on_live: std.ffi.CFn<ui.LiveEventCAbi>, ctx: u64, ) -> u64 needs { ui.WindowHost }
+ui.live_relayout_active	pkg/ui/window/shell.blood	347	pub fn live_relayout_active(animating: bool, has_later: bool, wake_timers: bool) -> bool
+ui.live_relayout_cb	pkg/ui/window/shell.blood	366	pub fn live_relayout_cb(target_host: u64, modal_ev: ui.engine.HostEvent, box_id: u64) -> u64 needs { ui.WindowHost }
+ui.live_relayout_dispatch	pkg/ui/window/shell.blood	373	pub fn live_relayout_dispatch(target_host: u64, modal_ev: ui.engine.HostEvent, box_id: u64) -> u64 needs { ui.WindowHost }
+ui.Window.poll_window	pkg/ui/window/shell.blood	485	pub fn Window.poll_window<Msg>( mut sh: ui.Window, wait_ms: u64, mut ev: [ui.engine.HostEvent], mut w: ui.Scene<Msg>, text: ui.OutlineText, wake_timers: bool = true, ) -> u64 needs { ui.WindowHost }
+ui.LiveRelayoutPool	pkg/ui/window/shell.blood	625	pub struct LiveRelayoutPool {\npriv box_id: u64 = 0u64\npriv spares: Vec<LiveRelayoutBox> = []\n}
+ui.LiveRelayoutPool.empty	pkg/ui/window/shell.blood	632	pub fn LiveRelayoutPool.empty() -> ui.LiveRelayoutPool
+ui.LiveRelayoutPool.box_id	pkg/ui/window/shell.blood	638	pub fn LiveRelayoutPool.box_id(p: ui.LiveRelayoutPool) -> u64
+ui.LiveRelayoutPool.close	pkg/ui/window/shell.blood	645	pub fn LiveRelayoutPool.close(mut p: ui.LiveRelayoutPool)
+ui.LiveRelayoutPool.park	pkg/ui/window/shell.blood	692	pub fn LiveRelayoutPool.park<Msg>( mut p: ui.LiveRelayoutPool, mut sh: ui.Window, mut w: ui.Scene<Msg>, wake_timers: bool, cap_hint: u64 = 2u64, ) -> bool needs { ui.WindowHost }
+ui.LiveRelayoutPool.unpark_last	pkg/ui/window/shell.blood	811	pub fn LiveRelayoutPool.unpark_last<Msg>(mut p: ui.LiveRelayoutPool, mut sh: ui.Window, mut w: ui.Scene<Msg>)
+ui.Window.font	pkg/ui/window/shell.blood	897	pub fn Window.font(mut sh: ui.Window, face: u8, spec: str, weight: u8) -> bool needs { ui.WindowHost }
+ui.Window.font_features	pkg/ui/window/shell.blood	911	pub fn Window.font_features(mut sh: ui.Window, face: u8, features: str) -> bool needs { ui.WindowHost }
+ui.Window.measure_bytes	pkg/ui/window/shell.blood	921	pub fn Window.measure_bytes(sh: ui.Window, text: [u8], size_pt: f32, weight: u8, family: [u8]) -> f32 needs { ui.WindowHost }
+ui.Window.measure_text	pkg/ui/window/shell.blood	928	pub fn Window.measure_text(sh: ui.Window, text: str, size_pt: f32, weight: u8, family: str) -> f32 needs { ui.WindowHost }
+ui.Window.upload_image	pkg/ui/window/shell.blood	936	pub fn Window.upload_image(mut sh: ui.Window, rgba: [u8], w: u64, h: u64) -> ui.ImageId needs { ui.WindowHost }
+ui.Window.replace_image	pkg/ui/window/shell.blood	942	pub fn Window.replace_image(mut sh: ui.Window, id: ui.ImageId, rgba: [u8], w: u64, h: u64) -> ui.ImageId needs { ui.WindowHost }
+ui.Window.release_image	pkg/ui/window/shell.blood	950	pub fn Window.release_image(mut sh: ui.Window, id: ui.ImageId) needs { ui.WindowHost }
+ui.Window.screenshot	pkg/ui/window/shell.blood	957	pub fn Window.screenshot(sh: ui.Window, path: str) -> bool needs { ui.WindowHost }
+ui.Window.pixel_size	pkg/ui/window/shell.blood	966	pub fn Window.pixel_size(sh: ui.Window) -> ui.PixelSize needs { ui.WindowHost }
+ui.Window.read_pixels	pkg/ui/window/shell.blood	976	pub fn Window.read_pixels(sh: ui.Window, mut dst: [u8]) -> u64 needs { ui.WindowHost }
+ui.Window.display_at_pointer	pkg/ui/window/shell.blood	984	pub fn Window.display_at_pointer(sh: ui.Window) -> Option<ui.DisplayMetrics> needs { ui.WindowHost }
+ui.Window.window_display	pkg/ui/window/shell.blood	996	pub fn Window.window_display(sh: ui.Window) -> Option<ui.DisplayMetrics> needs { ui.WindowHost }
+ui.Window.set_ui_scale	pkg/ui/window/shell.blood	1009	pub fn Window.set_ui_scale(mut sh: ui.Window, scale_milli: u64) -> bool needs { ui.WindowHost }
+ui.Window.ui_scale	pkg/ui/window/shell.blood	1018	pub fn Window.ui_scale(sh: ui.Window) -> f32 needs { ui.WindowHost }
+ui.Window.register_hotkey	pkg/ui/window/shell.blood	1026	pub fn Window.register_hotkey(mut sh: ui.Window, id: u32, key_code: u32, mods: ui.Mods) -> bool needs { ui.WindowHost }
+ui.Window.unregister_hotkey	pkg/ui/window/shell.blood	1033	pub fn Window.unregister_hotkey(mut sh: ui.Window, id: u32) -> bool needs { ui.WindowHost }
+ui.Window.set_glass	pkg/ui/window/shell.blood	1040	pub fn Window.set_glass(mut sh: ui.Window, knobs: ui.GlassKnobs) -> bool needs { ui.WindowHost }
+ui.Window.upload_external	pkg/ui/window/shell.blood	1048	pub fn Window.upload_external(mut sh: ui.Window, slot: ui.ExternalSlot, pixels: [u8], w: u64, h: u64, order: ui.PixelOrder) -> bool needs { ui.WindowHost }
+ui.Window.bind_external	pkg/ui/window/shell.blood	1058	pub fn Window.bind_external(mut sh: ui.Window, slot: ui.ExternalSlot, source: ui.ExternalSource, object: u64, premultiplied: bool) -> bool needs { ui.WindowHost, ui.MacUnsafeHost }
+ui.Window.clear_external	pkg/ui/window/shell.blood	1071	pub fn Window.clear_external(mut sh: ui.Window, slot: ui.ExternalSlot) needs { ui.WindowHost }
+ui.Window.flush_a11y	pkg/ui/window/shell.blood	1102	pub fn Window.flush_a11y(mut sh: ui.Window) -> bool needs { ui.WindowHost }
+ui.Window.push_a11y	pkg/ui/window/shell.blood	1121	pub fn Window.push_a11y(mut sh: ui.Window, a: ui.engine.Access) -> bool needs { ui.WindowHost }
+ui.Window.a11y_announce_bytes	pkg/ui/window/shell.blood	1131	pub fn Window.a11y_announce_bytes(sh: ui.Window, text: [u8], polite: bool) -> bool needs { ui.WindowHost }
+ui.Window.a11y_announce	pkg/ui/window/shell.blood	1138	pub fn Window.a11y_announce(sh: ui.Window, text: str, polite: bool) -> bool needs { ui.WindowHost }
+ui.Window.set_ime_cursor	pkg/ui/window/shell.blood	1146	pub fn Window.set_ime_cursor(mut sh: ui.Window, cursor: ui.ImeCursor) -> bool needs { ui.WindowHost }
+ui.Window.ime_preedit	pkg/ui/window/shell.blood	1154	pub fn Window.ime_preedit(sh: ui.Window, mut out: [u8]) -> u64 needs { ui.WindowHost }
+ui.Window.ime_commit	pkg/ui/window/shell.blood	1162	pub fn Window.ime_commit(sh: ui.Window, mut out: [u8]) -> u64 needs { ui.WindowHost }
+ui.Window.flush	pkg/ui/window/shell.blood	1339	pub fn Window.flush(mut sh: ui.Window, text_bytes: [u8], kind: ui.engine.FrameKind, active: bool) -> u64 needs { ui.WindowHost }
+ui.Window.flush_offscreen	pkg/ui/window/shell.blood	1344	pub fn Window.flush_offscreen(mut sh: ui.Window, text_bytes: [u8], kind: ui.engine.FrameKind, active: bool) -> u64 needs { ui.WindowHost }
+ui.Window.flush_sync	pkg/ui/window/shell.blood	1351	pub fn Window.flush_sync(mut sh: ui.Window, text_bytes: [u8], kind: ui.engine.FrameKind, active: bool) -> u64 needs { ui.WindowHost }
+ui.Window.encode	pkg/ui/window/shell.blood	1358	pub fn Window.encode<Msg>(mut sh: ui.Window, w: ui.Scene<Msg>, kind: ui.engine.FrameKind)
+ui.Window.close	pkg/ui/window/shell.blood	1384	pub fn Window.close(mut sh: ui.Window) needs { ui.WindowHost }
+ui.Scene.surface	pkg/ui/window/surface.blood	114	pub fn Scene.surface<Msg>(w: ui.Scene<Msg>, slot_id: u32) -> Option<ui.engine.SurfacePlacement>
+ui.Scene.surfaces	pkg/ui/window/surface.blood	122	pub fn Scene.surfaces<Msg>(w: ui.Scene<Msg>) -> [ui.engine.SurfacePlacement]
+ui.Scene.surfaces_changed	pkg/ui/window/surface.blood	128	pub fn Scene.surfaces_changed<Msg>(w: ui.Scene<Msg>) -> bool
+ui.View.tri	pkg/ui/window/surface.blood	334	pub fn View.tri<Msg>(mut v: ui.View<Msg>, tri: ui.engine.TriInst)
+ui.View.tris	pkg/ui/window/surface.blood	344	pub fn View.tris<Msg>(mut v: ui.View<Msg>, tris: [ui.engine.TriInst])
+ui.View.describe_dialog	pkg/ui/window/surface.blood	354	pub fn View.describe_dialog<Msg>(mut v: ui.View<Msg>)
+ui.WaylandLayer	pkg/ui/window/wayland.blood	6	pub enum WaylandLayer { Background, Bottom, Top, Overlay }
+ui.WaylandKeyboard	pkg/ui/window/wayland.blood	11	pub enum WaylandKeyboard { None, OnDemand, Exclusive }
+ui.WaylandOptions	pkg/ui/window/wayland.blood	19	pub struct WaylandOptions {\npub layer: Option<ui.WaylandLayer> = .None\npub top: Option<i32> = .None\npub right: Option<i32> = .None\npub bottom: Option<i32> = .None\npub left: Option<i32> = .None\npub exclusive_zone: i32 = 0\npub keyboard: ui.WaylandKeyboard = .OnDemand\npub output: Option<u32> = .None\n}
+ui.Window.open_layer	pkg/ui/window/wayland.blood	82	pub fn Window.open_layer(w: f32, h: f32, title: str, theme: ui.tokens.Theme, mode: ui.SurfaceMode, options: ui.WaylandOptions) -> ui.Window needs { ui.WindowHost, ui.WaylandHost }
+ui.Window.uses_layer_shell	pkg/ui/window/wayland.blood	92	pub fn Window.uses_layer_shell(sh: ui.Window) -> bool needs { ui.WaylandHost }

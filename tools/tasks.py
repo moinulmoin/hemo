@@ -43,6 +43,11 @@ def run(cmd, cwd=ROOT):
                 generated = "main.blood" if original.name == "test.blood" else original.name
                 log = re.sub(rf'(?<![\w.])(?:[^\s:`"(]+/)?{re.escape(generated)}(?=[:\s"`)]|$)',
                              lambda _: str(original), log)
+        if "rejected " in log:
+            sys.path.insert(0, str(ROOT / "docs"))
+            from hints import suggestion
+            if hint := suggestion(log):
+                log += "\n" + hint
         raise Failure(log.strip() or f"{cmd[0]} exited {result.returncode}")
 
 

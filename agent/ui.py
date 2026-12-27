@@ -81,7 +81,15 @@ class Host(Transport):
         self.starting = True
         if self.target == "linux":
             title = re.escape(os.environ.get("APP_NAME", "Notes"))
-            self.window = xdo("search", "--sync", "--onlyvisible", "--all", "--pid", self.proc.pid, "--name", f"^{title}$")
+            deadline = time.monotonic() + 5
+            while True:
+                try:
+                    self.window = xdo("search", "--onlyvisible", "--all", "--pid", self.proc.pid, "--name", f"^{title}$")
+                    break
+                except sp.CalledProcessError as exc:
+                    if exc.returncode != 1 or self.proc.poll() is not None or time.monotonic() >= deadline:
+                        raise
+                    time.sleep(.025)
             xdo("windowactivate", "--sync", self.window)
 
     def send(self, timeout=None):

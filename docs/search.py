@@ -6,15 +6,17 @@ from pathlib import Path
 import re
 import sys
 
+from recipes import DRAW, ON, NOTES
+
 ROOT = Path(__file__).resolve().parents[1]
+SLUG = (ROOT / "tools/name").read_text().strip()
 
 
 def reference():
-    sources = {path: "init draw on can_back save load"
-               for path in sorted((ROOT / "examples/notes").glob("*.blood"))}
-    sources[ROOT / "hosts/linux/editor.blood"] = "editor editor_text editor_selection show_editor apply_edit"
+    sources = {ROOT / "tools/blank/app.blood": "init draw on can_back save load"}
+    sources[ROOT / "hosts/linux/editor.blood"] = "editor editor_text editor_revision editor_selection show_editor apply_edit"
     runtime = "Launch Env Platform SizeClass Event Ticket Failure Outcome Request DeviceAction DeviceCall Memory MemoryItem replace_editor"
-    for path in sorted((ROOT / "pkg" / (ROOT / "tools/name").read_text().strip()).glob("*.blood")):
+    for path in sorted((ROOT / "pkg" / SLUG).glob("*.blood")):
         sources[path] = runtime
     for path in sorted((ROOT / "kit").glob("*.blood")):
         sources[path] = None
@@ -34,6 +36,44 @@ def reference():
             yield dict(title=name, path=str(path.relative_to(ROOT)),
                        line=source.count("\n", 0, m.start()) + 1,
                        text=source[m.start():end].strip())
+            if name in ("DeviceAction", "Request"):
+                for variant in re.finditer(r"(?:^|[,\n])\s*([A-Z]\w+)(\([^)]*\)| \{[^}]*\})?",
+                                           source[source.index("{", m.end()) + 1:end]):
+                    yield dict(title=name + "." + variant[1], path=str(path.relative_to(ROOT)),
+                               line=source.count("\n", 0, m.start()) + 1,
+                               text=name + "." + variant[1] + (variant[2] or ""))
+    for row in Path(__file__).with_name("ui.tsv").read_text(encoding="utf-8").splitlines():
+        title, path, line, text = row.split("\t")
+        yield dict(title=title, path=path, line=int(line), text=text.replace("\\n", "\n"))
+
+
+def call(item):
+    signature = item["text"]
+    if not re.match(r"(?:pub )?fn ", signature):
+        return ""
+    params = signature.split("(", 1)[1]
+    args = re.findall(r"(?:^|,)\s*((?:(?:move|mut) )?\w+)\s*:", params)
+    name = item["title"]
+    if name.startswith(("ui.View.", "ui.Cmds.")) and args and args[0] in ("v", "mut v", "c", "mut c"):
+        receiver = "v" if name.startswith("ui.View.") else "cmds"
+        name = receiver + "." + name.split(".")[-1]
+        args.pop(0)
+    return name + "(" + ", ".join(args) + ")"
+
+
+def describe(item):
+    name = item["title"]
+    recipe = DRAW.get(name) or ON.get(name)
+    if recipe:
+        item["example"] = recipe[1]
+        item["note"] = NOTES.get(name, "In draw:" if name in DRAW else "In on:")
+        if name.startswith("DeviceAction.") or name == "Request":
+            item["note"] = ("In on, allocate a fresh Ticket { session: s.session, id } each time. "
+                            "Use launch.session and increasing IDs starting at 1; match .Host(.Result(ticket, outcome)). "
+                            f"See {SLUG} docs requests.")
+    elif example := call(item):
+        item.update(example=example, note="With the parameters above in scope:")
+    return item
 
 
 def guides():
@@ -46,8 +86,13 @@ def guides():
                        text=text[m.end():].strip())
 
 
+def words(text):
+    text = re.sub(r"([a-z])([A-Z])", r"\1 \2", text)
+    return re.findall(r"[a-z0-9]+", text.casefold().replace("colour", "color"))
+
+
 def search(query):
-    key = query.casefold()
+    key = query.strip().casefold()
     if key == "api":
         return list(reference())
     aliases = {"trace": "testing", "traces": "testing", "linux": "dev", "macos": "dev",
@@ -58,20 +103,31 @@ def search(query):
         if Path(page["path"]).stem == topic:
             return [page]
     declarations = list(reference())
-    exact = [item for item in declarations if item["title"].casefold() == key]
+    redirects = {"env.width": "ui.View.width", "v.shortcut": "ui.View.key",
+                 "ui.box.height": "ui.Box", "ui.box.width": "ui.Box", "cmds.timer": "ui.Cmds.after"}
+    key = key.removesuffix("()")
+    key = redirects.get(key, key).casefold()
+    key = re.sub(r"^v\.", "ui.view.", key)
+    key = re.sub(r"^(view|cmds)\.", r"ui.\1.", key)
+    exact = [describe(item) for item in declarations if item["title"].casefold() == key]
     if exact:
         return exact
-    terms = set(re.findall(r"\w+", key))
+    terms = set(words(query)) - {"the", "a", "of", "how", "to", "in"}
     hits = []
-    for item in [*pages, *declarations]:
+    for item in declarations:
         title = item["title"].casefold()
-        body = title + " " + item["text"].casefold()
-        if terms and all(word in body for word in terms):
-            score = (title.startswith(key),
-                     sum(word in title for word in terms),
-                     sum(body.count(word) for word in terms))
+        recipe = DRAW.get(item["title"]) or ON.get(item["title"])
+        tokens = set(words(item["title"])) | set(title.split("."))
+        if recipe:
+            tokens.update(recipe[0].split())
+        short = title.split(".")[-1] == key
+        if short or (terms and terms <= tokens):
+            score = (bool(recipe), short, title.startswith("ui.view."), -len(title))
             hits.append((score, item))
-    return [item for _, item in sorted(hits, key=lambda pair: pair[0], reverse=True)[:5]]
+    if hits:
+        return [describe(item) for _, item in sorted(hits, key=lambda pair: pair[0], reverse=True)[:4]]
+    return [describe(item) for item in [*pages, *declarations]
+            if terms and all(word in item["text"].casefold() for word in terms)][:4]
 
 
 if __name__ == "__main__":
@@ -88,7 +144,10 @@ if __name__ == "__main__":
             print("No matches. Try a single task or symbol, e.g. state or Ticket.")
         else:
             for r in results:
-                print("{title} ({path}:{line})\n{text}\n".format(**r))
+                print("{title} ({path}:{line})\n{text}".format(**r))
+                if "example" in r:
+                    print(r["note"], r["example"], sep="\n")
+                print()
         sys.stdout.flush()
     except BrokenPipeError:
         sys.stdout = None

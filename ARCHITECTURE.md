@@ -40,6 +40,13 @@ workspace under `.<slug>/TARGET/MODE`. The slug comes from `tools/name`.
 
 ## App and effects
 
+`docs/search.py` reads the Hemo declarations from source. To make offline lookup
+work even before a first build, `docs/ui.tsv` holds signatures and locations
+in Blood's `pkg/ui` (`ui`, `ui.kit`, `ui.canvas`). Regenerate after a pin
+change with `python3 docs/index_ui.py .hemo/headless/dev/pkg --write` after
+`tools/build headless dev` on Linux. `docs/check` compares the snapshot
+and runs the examples from `docs/recipes.py` in the Blood guide app.
+
 [Notes](examples/notes/app.blood) and the [counter](tools/blank/app.blood)
 implement six functions: `init`, `draw`, `on`, `can_back`, `save`, `load`.
 Messages are owned and cloneable. Reserve `Msg.Host(Event)` for lifecycle,

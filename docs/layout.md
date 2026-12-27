@@ -6,6 +6,9 @@ Use `gap` between siblings and `pad` in a style for edge space. Add styles
 with `v.style` during draw; do not store StyleId across frames. Use
 `ui.StyleId.none()` for default text. After a title call `v.describe_heading()`.
 
+In `draw`, `v.width()` and `v.height()` read the viewport in logical pixels
+and request a redraw on resize. There is no `env.width`. For a fixed
+dimension use `ui.Box { w: .Fixed(84.0), h: .Fixed(36.0) }`.
 The host handles safe areas. At `env.size` Compact (under 600 logical pixels)
 prefer one pane; at Regular show a sidebar and detail. Keep the editor in
 the same keyed ancestors in both layouts so the manifest path still resolves.

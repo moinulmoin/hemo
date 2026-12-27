@@ -10,6 +10,7 @@ if [[ ! -d $pkg ]]; then
 fi
 dest=$(mktemp -d)
 trap 'rm -rf "$dest"' EXIT
+python3 docs/index_ui.py "$pkg"
 count=$(python3 docs/examples.py "$dest/source")
 cp -R "$pkg" "$dest/pkg"
 python3 tools/generate.py "$dest/source" "$dest" headless release > "$dest/app.env"
