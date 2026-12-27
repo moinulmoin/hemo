@@ -1,5 +1,9 @@
-import json, shutil, sys, tempfile, time
+import json
+import sys
+import tempfile
+import time
 from pathlib import Path
+
 sys.path.insert(0, "/tmp/wf-frozen/bench/workflow")
 from verify import App, shell, x
 
