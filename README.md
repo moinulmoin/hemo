@@ -96,7 +96,7 @@ must be removed first; uninstalling deletes its local data.
 
 ## Start on Linux x86-64
 
-Use Ubuntu 24.04 with Git, Bash, Python 3.10+ and a graphical session.
+Use Ubuntu 24.04 with Git, Bash, Python 3.10+, `xz-utils` and a graphical session.
 Start in a fresh directory. Skip the clone if already in the SDK checkout.
 
 ```sh
