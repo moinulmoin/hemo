@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+source tools/env
+out=.$(<tools/name)
+pkg="$out/linux/release/pkg/ui"
+if [[ ! -f $pkg/linux/wgpu_linux.c || ! -f $pkg/linux/ui_fallback.h ]]; then
+    echo "tests/renderer: build linux first (tools/build linux release)" >&2
+    exit 1
+fi
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+clang-19 -std=c23 -O1 -I"$pkg/linux" -I"$pkg" -I"$WGPU_PREFIX/include" \
+    tests/renderer.c "$pkg/linux/text_linux.c" "$pkg/linux/wgpu_linux.c" \
+    $(pkg-config --cflags --libs freetype2 harfbuzz fontconfig) \
+    -L"$WGPU_PREFIX/lib" -lwgpu_native -Wl,-rpath,"$WGPU_PREFIX/lib" -lm -lpthread \
+    -Wl,--wrap=FT_Load_Glyph -Wl,--wrap=hb_shape -o "$tmp/renderer"
+"$tmp/renderer"
