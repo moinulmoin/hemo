@@ -62,8 +62,11 @@ def main():
                 out.write(script)
         old = launcher.with_name("hemo.cmd")
         if old.exists():
-            text = old.read_text(encoding="utf-8", errors="replace") if old.is_file() else ""
-            if f'"{script}" --run' in text:
+            try:
+                text = old.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                text = ""
+            if str(ROOT).lower() in text.lower():
                 print(f"Kept existing {old}; it calls this checkout's CLI and keeps working. Remove it if you no longer want the old name.")
             else:
                 print(f"Left existing {old} in place. Remove it if you no longer want the old name.")
