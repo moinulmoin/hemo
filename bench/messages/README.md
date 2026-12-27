@@ -177,10 +177,12 @@ python3 bench/messages/run.py --platform macos --input-backend cua-driver   --ap
   validation against the native launch path; native no-input leaves the window
   at its default position without activating it.
 - `--cua-driver-bin PATH` and `--cua-driver-socket PATH` override the binary or
-  daemon socket. cua-driver is macOS-only here. On GitHub's hosted macOS runner
-  cua-driver installs and `launch_app`/`agent_display` work; no-input mode does
-  not require Accessibility or Screen Recording permissions, so it can be
-  validated there against the native path.
+  daemon socket. By default the runner proxies through the installed
+  `CuaDriver.app` daemon, which uses its own Accessibility and Screen Recording
+  grants. `--cua-driver-direct` runs `mcp --direct` in-process instead and
+  attributes TCC to the calling host; use it where the host already holds those
+  grants (such as GitHub's hosted macOS runner), where the auto-launched daemon
+  refuses with `permissions_pending`. cua-driver is macOS-only here.
 
 ### Windows
 
@@ -300,6 +302,7 @@ CLI options:
 | `--no-input` | macOS only. Measure only launch to first frame, launch memory, idle CPU and package sizes; send no clicks, typing or scrolling. Implied by `--input-backend cua-driver`; with `native` it is for validation. |
 | `--cua-driver-bin PATH` | cua-driver executable (default `cua-driver` on PATH). |
 | `--cua-driver-socket PATH` | Optional explicit daemon socket passed to `mcp --socket`. |
+| `--cua-driver-direct` | Run `mcp --direct` in-process and attribute TCC to the calling host instead of proxying through the installed `CuaDriver.app` daemon; for hosts that already hold Accessibility and Screen Recording grants (hosted CI validation). |
 
 The runner exits non-zero if any requested app has no usable run (neither
 `ok` nor `partial`) or if no runtime metric is publishable; partial runs count

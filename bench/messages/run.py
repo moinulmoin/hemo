@@ -263,6 +263,7 @@ class CuaDriverClient:
         session: str,
         socket_path: Optional[str] = None,
         log_path: Optional[Path] = None,
+        direct: bool = False,
     ):
         resolved = shutil.which(bin_path)
         if not resolved:
@@ -290,7 +291,9 @@ class CuaDriverClient:
             self._log_fd = open(log_path, "a")
             stderr_target = self._log_fd
         cmd = [self.bin, "mcp", "--legacy-mcp"]
-        if socket_path:
+        if direct:
+            cmd.append("--direct")
+        elif socket_path:
             cmd += ["--socket", socket_path]
         self._next_id = 0
         self.proc = subprocess.Popen(
@@ -1354,6 +1357,7 @@ class PlatformBackend:
         input_backend: str = "native",
         cua_driver_bin: str = "cua-driver",
         cua_driver_socket: Optional[str] = None,
+        cua_driver_direct: bool = False,
         debug_dir: Optional[Path] = None,
         no_input: bool = False,
     ):
@@ -1363,6 +1367,7 @@ class PlatformBackend:
         self.no_input = bool(no_input or input_backend == "cua-driver")
         self.cua_driver_bin = cua_driver_bin
         self.cua_driver_socket = cua_driver_socket
+        self.cua_driver_direct = bool(cua_driver_direct)
         self._cua_debug_dir = debug_dir
         if platform == "windows":
             self._init_windows_dpi()
@@ -1579,7 +1584,11 @@ class PlatformBackend:
         self.cua_session = session
         log_path = (self._cua_debug_dir / "cua-driver.log") if self._cua_debug_dir else None
         client = CuaDriverClient(
-            self.cua_driver_bin, session, self.cua_driver_socket, log_path
+            self.cua_driver_bin,
+            session,
+            None if self.cua_driver_direct else self.cua_driver_socket,
+            log_path,
+            direct=self.cua_driver_direct,
         )
         try:
             if not self.no_input:
@@ -4937,8 +4946,13 @@ def collect_metadata(
             {
                 "version": backend.cua_version,
                 "binary": backend.cua.bin if backend.cua is not None else backend.cua_driver_bin,
-                "socket": backend.cua_driver_socket,
-                "transport": "stdio MCP --legacy-mcp (persistent)",
+                "socket": None if backend.cua_driver_direct else backend.cua_driver_socket,
+                "direct": backend.cua_driver_direct,
+                "transport": (
+                    "stdio MCP --legacy-mcp --direct (persistent, host TCC)"
+                    if backend.cua_driver_direct
+                    else "stdio MCP --legacy-mcp (persistent)"
+                ),
                 "session": backend.cua_session,
                 "permissions": backend.cua_permissions,
                 "agent_display": backend.cua_display,
@@ -5448,6 +5462,15 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
         default=None,
         help="optional explicit cua-driver daemon socket passed to mcp --socket",
     )
+    p.add_argument(
+        "--cua-driver-direct",
+        action="store_true",
+        help=(
+            "run cua-driver in-process (mcp --direct) and attribute TCC to this host; "
+            "for hosts that already hold Accessibility and Screen Recording grants "
+            "(default: proxy through the installed CuaDriver.app daemon)"
+        ),
+    )
     args = p.parse_args(argv)
 
     apps: list[str] = []
@@ -5624,6 +5647,7 @@ def main(argv: Optional[list[str]] = None) -> int:
             input_backend=args.input_backend,
             cua_driver_bin=args.cua_driver_bin,
             cua_driver_socket=args.cua_driver_socket,
+            cua_driver_direct=args.cua_driver_direct,
             debug_dir=args.debug_dir,
             no_input=args.no_input,
         )
