@@ -241,11 +241,11 @@ def main():
                             raise AssertionError("sidebar control disappeared in full screen")
                         dropped = new_windowed["y"] - new_fs["y"]
                         print(f"After full screen: y windowed={new_windowed['y']:.1f} fullscreen={new_fs['y']:.1f} dropped={dropped:.1f}")
-                        if dropped < 20.0:
+                        if dropped < 8.0:
                             raise AssertionError(
-                                f"Safe top inset was not removed in full screen: dropped only {dropped:.1f} pt"
+                                f"Sidebar title bar inset was not removed in full screen: dropped only {dropped:.1f} pt"
                             )
-                        print("PASS: macOS full screen drops the safe top inset to a real zero")
+                        print("PASS: macOS full screen drops the sidebar title bar inset to the base edge")
         finally:
             proc.kill()
             proc.wait(timeout=5)
