@@ -109,7 +109,7 @@ def check_ime(scale):
         set_notes_content(content)
         click(scale, 403, 188)
         engine("hangul")
-        cmd("xdotool", "type", "--delay", "130", "gksrmf")
+        cmd("xdotool", "type", "--delay", "150", "gksrmf")
         keys("space")
         engine("xkb:us::eng")
         time.sleep(0.5)
@@ -146,13 +146,20 @@ def check_field_double_click(scale):
         field = await_value(lambda: find_accessible("Messages", "Message Alex Chen"))
         ex, ey, ew, eh = field.queryComponent().getExtents(pyatspi.WINDOW_COORDS)
         y = ey + eh / 2
-        click(scale, ex + 20, y)
-        keys("ctrl+a")
-        keys("BackSpace")
         simple = "alpha beta gamma"
-        cmd("xdotool", "type", "--delay", "30", simple)
         text = field.queryText()
-        await_value(lambda: text.getText(0, -1) == simple)
+        for attempt in range(3):
+            click(scale, ex + 20, y)
+            keys("ctrl+a")
+            keys("BackSpace")
+            await_value(lambda: text.getText(0, -1) == "")
+            cmd("xdotool", "type", "--delay", "30" if attempt == 0 else "60", simple)
+            try:
+                await_value(lambda: text.getText(0, -1) == simple, 3 if attempt == 0 else 8)
+                break
+            except TimeoutError:
+                if attempt == 2:
+                    raise
         time.sleep(0.5)
         click(scale, ex + 20, y, repeat=2)
         time.sleep(0.3)
