@@ -6,6 +6,7 @@ generates sibling sources and a private Blood workspace per target; it does not
 rewrite your app, embed a browser, or fork the renderer. Start with the counter
 or [Notes](examples/notes/app.blood). [Architecture](ARCHITECTURE.md) describes
 the generator and host contract. Platform coverage is **not** uniform.
+See the [0.1 release notes](docs/release-0.1.md) for tested targets and limits.
 
 ## Start on an Apple Silicon Mac
 
@@ -31,6 +32,8 @@ cd ../counter
 ```
 
 Edit `app.blood` while the app is running. Stop the watcher with Ctrl+C.
+From the app directory, run `open "$("$app" build --target macos)"` to
+mount the release disk image, then open the app inside it.
 On Linux and macOS, `dev` swaps the compiled app inside the running window.
 Compatible edits keep live state, scroll and focus. Changing the state layout
 or descriptor restarts from the app's draft instead. A compiler error leaves
@@ -45,6 +48,9 @@ open -a Simulator
 ```
 
 If several simulators are running, set `APP_SIMULATOR` to a booted UDID.
+After stopping `dev`, `"$app" build --target ios` produces a device
+archive and an adjacent simulator `.app`. Drag the `.app` into Simulator
+and tap its icon. The device archive is not an installable IPA.
 If no simulator exists, list installed runtimes and substitute an available
 runtime ID for the example below:
 
@@ -59,10 +65,11 @@ xcrun simctl bootstatus "$APP_SIMULATOR"
 
 Install JDK 17 or 21 (`brew install --cask temurin@21` on Mac or
 `sudo apt-get install openjdk-21-jdk` on Ubuntu). Use an existing Android
-SDK or install its command-line tools from the framework checkout. Review
-Google's licenses yourself when `sdkmanager` asks. The build needs no device;
-live reload needs an unlocked arm64-capable Vulkan device or emulator with
-USB debugging authorized. Set `ANDROID_SERIAL` if several are connected.
+SDK or install its command-line tools from the framework checkout. On Linux,
+install the Ubuntu dependencies below first. Review Google's licenses yourself
+when `sdkmanager` asks. The build needs no device; `dev` reinstalls the app
+on an unlocked arm64-capable Vulkan device or emulator with USB debugging
+authorized. Set `ANDROID_SERIAL` if several are connected.
 
 ```sh
 export ANDROID_HOME="${ANDROID_HOME:-$HOME/android-sdk}"
@@ -72,17 +79,30 @@ app=$(<tools/name)
 "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" \
   'platform-tools' 'platforms;android-35' 'build-tools;35.0.0' 'ndk;29.0.14206865'
 "$app" doctor --target android
+"$app" new ../mobile --template notes
+cd ../mobile
+"$app" check
+"$app" test
 "$app" build --target android --dev
 adb devices
 "$app" dev --target android
 ```
 
+Omit `--template notes` for the counter. For a release, set the signing
+variables under [Targets and limits](#targets-and-limits), then run
+`apk=$("$app" build --target android)` and `adb install "$apk"`.
+Open the app from the launcher. A debug build with a different signing key
+must be removed first; uninstalling deletes its local data.
+
 ## Start on Linux x86-64
 
-Use Ubuntu 24.04, Bash, Python 3.10+, curl and tar. Install the native build
-and end-to-end test dependencies separately if your machine lacks them:
+Use Ubuntu 24.04 with Git, Bash, Python 3.10+ and a graphical session.
+Start in a fresh directory. Skip the clone if already in the SDK checkout.
 
 ```sh
+git clone https://github.com/moinulmoin/hemo.git
+cd hemo
+sudo apt-get update
 sudo apt-get install clang-19 lld-19 patchelf squashfs-tools pkg-config libcurl4-openssl-dev libwayland-dev wayland-protocols libxcb1-dev 'libxcb-*-dev' libxkbcommon-dev libxkbcommon-x11-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev mesa-vulkan-drivers xvfb xauth openbox dbus-x11 ibus ibus-hangul libibus-1.0-dev libatk-bridge2.0-dev python3-pyatspi at-spi2-core xdotool xclip fonts-noto-cjk imagemagick unzip zip patch curl
 bash install
 export PATH="$HOME/.local/bin:$PATH"
@@ -91,8 +111,31 @@ app=$(<tools/name)
 "$app" new ../journal --template notes
 cd ../journal
 "$app" check
+"$app" test
 "$app" dev --target linux
 ```
+
+After Ctrl+C, run `image=$("$app" build --target linux --package)` and
+`"$image"` to open the release. Without FUSE, use
+`APPIMAGE_EXTRACT_AND_RUN=1 "$image"`. For the counter instead, omit
+`--template notes` when creating a new directory.
+
+## Build on Windows x64
+
+Use Python 3.10+, Visual Studio C++ tools with the Windows SDK, LLVM,
+Git for Windows and ImageMagick 7. For the installer, also install NSIS 3.
+From the SDK checkout in PowerShell:
+
+```powershell
+python -X utf8 hosts/windows/native.py dev --app tools/blank
+python -X utf8 hosts/windows/native.py release --app tools/blank --installer
+```
+
+Open the printed executable or the adjacent `Hello-Setup.exe`. For Notes,
+replace `tools/blank` with `examples/notes` and use `Notes-Setup.exe`.
+Both are unsigned. Windows uses the native build script, not `bash install`;
+`new`, `check`, `test` and the `dev` watcher require a Mac or Linux host.
+The script's `dev` mode builds an agent-enabled executable, not a watcher.
 
 ## What the installer changes
 
