@@ -47,5 +47,9 @@ fn inspect_android(w: ui.Scene<Msg>, r: Runtime, diag: str) -> AndroidFrame {
             fx: full.x + full.w / 2.0, fy: full.y + full.h / 2.0, fw: full.w, fh: full.h,
             focused: w.focused().bits == n.id })
     }
-    AndroidFrame { nodes: move items, text: app_text(r.state), status: app_status(r.state), pending: pending_count(r), diag }
+    let s = r.state
+    let vl = s.chats[s.current].vlist
+    let last = if vl.len() > 0u64 { ui.engine.points(vl.rows.height(vl.len() - 1u64)) } else { 0.0 }
+    let extra = " cur=${s.current} view_h=${s.view_h} wrap=${s.wrap_w} len=${vl.len()} off=${ui.engine.points(vl.offset())} view=${ui.engine.points(vl.view)} total=${ui.engine.points(vl.rows.total())} last=${last}"
+    AndroidFrame { nodes: move items, text: app_text(r.state), status: app_status(r.state), pending: pending_count(r), diag: "${diag}${extra}" }
 }
