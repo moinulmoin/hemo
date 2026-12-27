@@ -25,15 +25,11 @@ are. If your own app matches the `Window` event, add the window height:
 
 Before:
 
-```blood
-.Host(.Window(w, focused)) => ...
-```
+    .Host(.Window(w, focused)) => ...
 
 After:
 
-```blood
-.Host(.Window(w, h, focused)) => ...
-```
+    .Host(.Window(w, h, focused)) => ...
 
 ## Known limits
 
