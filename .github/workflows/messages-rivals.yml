@@ -1,0 +1,284 @@
+name: Messages rivals benchmark
+
+on:
+  workflow_dispatch:
+    inputs:
+      platforms:
+        description: "Comma-separated platforms to run (linux,macos)"
+        required: false
+        default: "linux,macos"
+        type: string
+      rounds:
+        description: "Rounds per app (runner default is 5; CI defaults to 1 for time)"
+        required: false
+        default: "1"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: Messages benchmark (Linux)
+    if: contains(inputs.platforms, 'linux')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            bench/messages/tauri -> target
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            clang clang-19 lld-19 patchelf pkg-config curl unzip zip tar xz-utils patch \
+            libcurl4-openssl-dev libwayland-dev libwayland-bin wayland-protocols \
+            libxcb1-dev 'libxcb-*-dev' libxkbcommon-dev libxkbcommon-x11-dev \
+            libx11-dev libxext-dev libxrender-dev libxi-dev libxcursor-dev \
+            libxinerama-dev libxrandr-dev libxss-dev libxtst-dev \
+            libfreetype-dev libharfbuzz-dev libfontconfig-dev \
+            libibus-1.0-dev libatk-bridge2.0-dev libgtk-3-dev \
+            xdotool xvfb openbox dbus-x11 x11-utils imagemagick \
+            mesa-vulkan-drivers vulkan-tools mesa-utils libvulkan1 \
+            fonts-dejavu-core fonts-noto-cjk \
+            libwebkit2gtk-4.1-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev \
+            libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev \
+            libnss3 libgbm1 libasound2t64 libxdamage1 libxcomposite1 libxrandr2 \
+            libcairo2 libpango-1.0-0 libcups2 libdrm2 \
+            cmake ninja-build liblzma-dev libstdc++-12-dev libarchive-tools
+
+      - name: Install Python dependencies
+        run: python3 -m pip install psutil mss
+
+      - name: Install Flutter 3.50.4
+        run: |
+          curl -fsSL \
+            https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_3.50.4-stable.tar.xz \
+            -o /tmp/flutter.tar.xz
+          tar -xJf /tmp/flutter.tar.xz -C "$HOME"
+          echo "$HOME/flutter/bin" >> "$GITHUB_PATH"
+          "$HOME/flutter/bin/flutter" config --enable-linux-desktop
+          "$HOME/flutter/bin/flutter" precache --linux
+
+      - name: Install Hemo toolchain
+        run: bash install
+
+      - name: Build hemo
+        continue-on-error: true
+        run: bash tools/build linux release examples/messages
+
+      - name: Build electron
+        continue-on-error: true
+        run: cd bench/messages/electron && npm ci && npm run build
+
+      - name: Build tauri
+        continue-on-error: true
+        run: cd bench/messages/tauri && cargo build --release --locked
+
+      - name: Build flutter
+        continue-on-error: true
+        run: |
+          cd bench/messages/flutter
+          python3 prepare.py
+          cd generated
+          flutter build linux --release
+
+      - name: Select built apps
+        id: apps
+        run: |
+          apps=""
+          check() { if [ -x "$2" ]; then apps="$apps${apps:+,}$1"; fi; }
+          check hemo .hemo/linux/release/messages/Messages
+          check electron bench/messages/electron/dist/Messages-linux-x64/Messages
+          check tauri bench/messages/tauri/target/release/messages
+          check flutter bench/messages/flutter/generated/build/linux/x64/release/bundle/messages
+          echo "apps=$apps" >> "$GITHUB_OUTPUT"
+          if [ -z "$apps" ]; then
+            echo "No apps were built" >&2
+            exit 1
+          fi
+          echo "Built apps: $apps"
+
+      - name: Run benchmark headless
+        env:
+          ROUNDS: ${{ inputs.rounds }}
+          APPS: ${{ steps.apps.outputs.apps }}
+          MACHINE: github-ubuntu-24.04-${{ runner.arch }}
+        run: |
+          xvfb-run -a -s '-screen 0 1280x800x24' dbus-run-session -- bash -c '
+            openbox >/dev/null 2>&1 &
+            sleep 0.6
+            python3 bench/messages/run.py --platform linux --apps "$APPS" --prebuilt \
+              --rounds "$ROUNDS" --idle-seconds 5 \
+              --out results-linux.json --markdown report-linux.md --machine "$MACHINE"
+          '
+
+      - name: Package prebuilt apps
+        if: always()
+        run: |
+          paths=()
+          for p in \
+            .hemo/linux/release/messages \
+            bench/messages/electron/dist \
+            bench/messages/tauri/target/release/messages \
+            bench/messages/flutter/generated/build/linux/x64/release/bundle; do
+            if [ -e "$p" ]; then paths+=("$p"); fi
+          done
+          if [ ${#paths[@]} -gt 0 ]; then
+            tar -cf messages-linux-prebuilt.tar "${paths[@]}"
+          fi
+
+      - name: Upload prebuilt apps (Linux)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: messages-linux-prebuilt
+          path: messages-linux-prebuilt.tar
+          if-no-files-found: warn
+
+      - name: Upload results (Linux)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: messages-linux-results
+          path: |
+            results-linux.json
+            report-linux.md
+          if-no-files-found: warn
+
+  macos:
+    name: Messages benchmark (macOS)
+    if: contains(inputs.platforms, 'macos')
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            bench/messages/tauri -> target
+
+      - name: Install Python dependencies
+        run: python3 -m pip install psutil mss pyobjc-framework-Quartz
+
+      - name: Install Flutter 3.50.4
+        run: |
+          curl -fsSL \
+            https://storage.googleapis.com/flutter_infra_release/releases/stable/macos/flutter_macos_3.50.4-stable.zip \
+            -o /tmp/flutter.zip
+          unzip -q /tmp/flutter.zip -d "$HOME"
+          echo "$HOME/flutter/bin" >> "$GITHUB_PATH"
+          "$HOME/flutter/bin/flutter" config --enable-macos-desktop
+          "$HOME/flutter/bin/flutter" precache --macos
+
+      - name: Install Hemo toolchain
+        run: bash install
+
+      - name: Build hemo
+        continue-on-error: true
+        run: bash tools/build macos release examples/messages
+
+      - name: Build electron
+        continue-on-error: true
+        run: cd bench/messages/electron && npm ci && npm run build
+
+      - name: Build tauri
+        continue-on-error: true
+        run: cd bench/messages/tauri && cargo build --release --locked
+
+      - name: Build flutter
+        continue-on-error: true
+        run: |
+          cd bench/messages/flutter
+          python3 prepare.py
+          cd generated
+          flutter build macos --release
+
+      - name: Select built apps
+        id: apps
+        run: |
+          apps=""
+          add() { if [ -x "$2" ]; then apps="$apps${apps:+,}$1"; fi; }
+          add hemo ".hemo/macos/release/messages/Messages.app/Contents/MacOS/Messages"
+          for d in bench/messages/electron/dist/Messages-darwin-arm64 bench/messages/electron/dist/Messages-darwin-x64; do
+            if [ -x "$d/Messages.app/Contents/MacOS/Messages" ]; then
+              apps="$apps${apps:+,}electron"
+              break
+            fi
+          done
+          add tauri bench/messages/tauri/target/release/messages
+          add flutter bench/messages/flutter/generated/build/macos/Build/Products/Release/messages.app/Contents/MacOS/messages
+          echo "apps=$apps" >> "$GITHUB_OUTPUT"
+          if [ -z "$apps" ]; then
+            echo "No apps were built" >&2
+            exit 1
+          fi
+          echo "Built apps: $apps"
+
+      - name: Run benchmark
+        env:
+          ROUNDS: ${{ inputs.rounds }}
+          APPS: ${{ steps.apps.outputs.apps }}
+          MACHINE: github-macos-15-${{ runner.arch }}
+        run: |
+          python3 bench/messages/run.py --platform macos --apps "$APPS" --prebuilt \
+            --rounds "$ROUNDS" --idle-seconds 5 \
+            --out results-macos.json --markdown report-macos.md --machine "$MACHINE"
+
+      - name: Package prebuilt apps
+        if: always()
+        run: |
+          paths=()
+          for p in \
+            .hemo/macos/release/messages \
+            bench/messages/electron/dist \
+            bench/messages/tauri/target/release/messages \
+            bench/messages/flutter/generated/build/macos/Build/Products/Release/messages.app; do
+            if [ -e "$p" ]; then paths+=("$p"); fi
+          done
+          if [ ${#paths[@]} -gt 0 ]; then
+            tar -cf messages-macos-prebuilt.tar "${paths[@]}"
+          fi
+
+      - name: Upload prebuilt apps (macOS)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: messages-macos-prebuilt
+          path: messages-macos-prebuilt.tar
+          if-no-files-found: warn
+
+      - name: Upload results (macOS)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: messages-macos-results
+          path: |
+            results-macos.json
+            report-macos.md
+          if-no-files-found: warn
