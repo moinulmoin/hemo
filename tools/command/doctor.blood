@@ -28,7 +28,18 @@ fn doctor(o: Options) -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Process,
     let deps: Vec<str> = ["python3", "bash", "tar", "curl", "patch"]
     let missing: Vec<str> = []
     if host == "Windows" && (t == "windows" || t == "headless") {
-        deps = ["blood.exe", "git.exe", "curl.exe", "tar.exe", "clang.exe", "lld-link.exe", "llvm-rc.exe", "magick.exe"]
+        if t == "headless" && o.verb == "dev" {
+            return report(o, 4, "Unsupported", "No headless dev watcher on Windows", "Use ui run --build --on headless see or dev --target windows")
+        }
+        deps = ["blood.exe", "git.exe", "curl.exe", "tar.exe", "clang.exe", "lld-link.exe", "llvm-rc.exe"]
+        if !works([std.sys.Env.var("APP_PYTHON") ?? "python", "hosts/windows/native.py", "probe"]) {
+            missing.push("Install Visual Studio 2022 Build Tools with Desktop development with C++ and the Windows SDK")
+        }
+        if t == "windows" {
+            let programs = std.sys.Env.var("ProgramFiles") ?? ""
+            if !installed("$programs/Git/bin/bash.exe") { missing.push("Install Git for Windows with Git Bash in Program Files") }
+            if std.sys.which("magick.exe", .AllowScripts) is .None { missing.push("Install ImageMagick 7 and add magick.exe to PATH") }
+        }
         if t == "windows" && (o.package_app || (o.verb == "build" && !o.dev)) { deps.push("makensis.exe") }
     } else if host == "Linux" && (t == "linux" || t == "headless") {
         deps.push("clang-19")

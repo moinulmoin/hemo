@@ -226,7 +226,9 @@ def main():
             with subprocess.Popen([build("dev")], env=dict(os.environ, APP_FILES_DIR=str(data))) as app:
                 event("running", pid=app.pid)
                 try:
-                    sys.exit(app.wait())
+                    while app.poll() is None:
+                        time.sleep(.1)
+                    sys.exit(app.returncode)
                 finally:
                     if app.poll() is None:
                         app.terminate()

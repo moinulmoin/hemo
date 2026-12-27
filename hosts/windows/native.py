@@ -38,16 +38,23 @@ def search_path():
     os.environ["PATH"] = os.pathsep.join([str(SDK / "bin"), str(llvm), str(nsis), os.environ["PATH"]])
 
 
-def toolchain():
-    programs = Path(os.environ["ProgramFiles"])
-    x86 = Path(os.environ["ProgramFiles(x86)"])
-    vswhere = x86 / "Microsoft Visual Studio/Installer/vswhere.exe"
+def visual_studio():
+    fix = "Install Visual Studio 2022 Build Tools with Desktop development with C++ and the Windows SDK"
+    vswhere = Path(os.environ["ProgramFiles(x86)"]) / "Microsoft Visual Studio/Installer/vswhere.exe"
+    if not vswhere.is_file():
+        raise SystemExit(fix)
     location = subprocess.check_output(
         [vswhere, "-latest", "-products", "*", "-requires", "Microsoft.VisualStudio.Component.VC.Tools.x86.x64",
          "-property", "installationPath", "-utf8"], encoding="utf-8").strip()
-    if not location:
-        raise SystemExit("Install Visual Studio C++ tools and Windows SDK")
     setup = Path(location) / "Common7/Tools/VsDevCmd.bat"
+    if not location or not setup.is_file():
+        raise SystemExit(fix)
+    return setup
+
+
+def toolchain(window=False):
+    programs = Path(os.environ["ProgramFiles"])
+    setup = visual_studio()
     env = subprocess.check_output(f'cmd.exe /d /s /c "call "{setup}" -no_logo -arch=x64 -host_arch=x64 >nul && set"',
                                   encoding="mbcs")
     for line in env.splitlines():
@@ -55,11 +62,13 @@ def toolchain():
         if key and sep:
             os.environ[key] = value
     search_path()
-    for tool in ("clang.exe", "lld-link.exe", "llvm-rc.exe", "magick.exe", "git.exe"):
+    for tool in ("clang.exe", "lld-link.exe", "llvm-rc.exe", "git.exe"):
         if not shutil.which(tool):
             raise SystemExit(f"Missing dependency: {tool}")
     bash = programs / "Git/bin/bash.exe"
-    if not bash.is_file():
+    if window and not shutil.which("magick.exe"):
+        raise SystemExit("Install ImageMagick 7 and add magick.exe to PATH")
+    if window and not bash.is_file():
         raise SystemExit(f"Install Git for Windows with Git Bash at {bash}")
     return bash
 
@@ -89,20 +98,23 @@ def headless(app, env):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("release", "dev", "check"))
+    parser.add_argument("mode", choices=("release", "dev", "check", "probe"))
     parser.add_argument("--headless", action="store_true")
     parser.add_argument("--app", type=Path, default=ROOT / "examples/notes")
     parser.add_argument("--installer", action="store_true")
     args = parser.parse_args()
     if sys.platform != "win32":
         parser.error("On Linux and macOS use tools/build windows")
+    if args.mode == "probe":
+        visual_studio()
+        return
     if args.mode == "check" and not args.headless:
         parser.error("check requires --headless")
     if args.installer and (args.mode != "release" or args.headless):
         parser.error("--installer requires release mode")
     src = args.app.resolve()
     os.chdir(ROOT)
-    bash = toolchain()
+    bash = toolchain(window=not args.headless)
     pins = dict(re.findall(r"^(\w+)=(\S+)$", Path("tools/downloads").read_text(), re.M))
     rev = pins["rev"]
     if pins["version"] != "0.0.24":
@@ -150,4 +162,9 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except subprocess.CalledProcessError as exc:
+        sys.exit(exc.returncode)
+    except (OSError, ValueError) as exc:
+        sys.exit(str(exc))
