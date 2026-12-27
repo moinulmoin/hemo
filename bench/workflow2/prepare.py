@@ -7,9 +7,11 @@ import shlex
 import shutil
 import subprocess
 from pathlib import Path
+from urllib.parse import urljoin, urlsplit
 
 BENCH = Path(__file__).resolve().parents[1]
 SDK = BENCH.parent
+HEMO = "c791316a56850bbd05e6fdeedd69cd1de52bd02f"
 TASKS = json.loads(Path(__file__).with_name("tasks.json").read_text())
 
 
@@ -46,16 +48,57 @@ def seed(project, app):
         )
 
 
+def copy_sdk(source, dest):
+    subprocess.run(
+        ["cp", "-a", "--reflink=auto", Path(source).resolve(), dest], check=True
+    )
+
+
 def prepare(app, task, root):
     project = root / "project"
     root.mkdir(parents=True)
+    home = root / "home"
+    home.mkdir()
+    sdk = root / "sdk"
+    env = {
+        "HOME": str(home),
+        "PATH": f"{root}:{sdk}/bin:{home}/.blood/bin:/usr/local/bin:/usr/bin:/bin",
+    }
     launch = root / "start"
     shutil.copyfile(Path(__file__).with_name("tool.py"), root / "tool")
     (root / "tool").chmod(0o755)
     if app == "hemo":
-        subprocess.run(
-            [SDK / "tools/cli", "new", project, "--template", "notes"], check=True
+        sdk.mkdir()
+        archive = subprocess.check_output(
+            [
+                "git",
+                "archive",
+                HEMO,
+                "agent",
+                "docs",
+                "hosts",
+                "kit",
+                "patches",
+                "pkg",
+                "skills",
+                "tools",
+                "examples/notes",
+                "LICENSE",
+            ],
+            cwd=SDK,
         )
+        subprocess.run(["tar", "-xC", sdk], input=archive, check=True)
+        copy_sdk(Path.home() / ".blood", home / ".blood")
+        (sdk / ".hemo").mkdir()
+        for file in (SDK / ".hemo").glob("*.tar.gz"):
+            shutil.copyfile(file, sdk / ".hemo" / file.name)
+        subprocess.run(
+            [sdk / "tools/cli", "new", project, "--template", "notes"],
+            check=True,
+            env={**os.environ, **env},
+        )
+        shutil.rmtree(sdk / "examples")
+        (sdk / "docs/notes.md").unlink()
         for path in project.glob("*.blood"):
             path.unlink()
         shutil.copyfile(Path(__file__).with_name("app.blood"), project / "app.blood")
@@ -73,11 +116,20 @@ def prepare(app, task, root):
             )
             + "\n"
         )
-        (root / "hemo").symlink_to(SDK / "tools/cli")
+        (root / "hemo").symlink_to(sdk / "tools/cli")
         build = 'exe=$(hemo build --app .); cp -r "$(dirname "$exe")" "$RUN/bin"'
         command = '"$RUN/bin/Notes"'
         docs = "hemo docs"
     elif app == "flutter":
+        copy_sdk(Path(shutil.which("flutter")).resolve().parents[1], sdk)
+        shutil.rmtree(sdk / "examples", ignore_errors=True)
+        cache = home / ".pub-cache"
+        pub = Path(os.environ.get("PUB_CACHE", Path.home() / ".pub-cache"))
+        cache.mkdir()
+        for directory in ("hosted", "hosted-hashes"):
+            copy_sdk(pub / directory, cache / directory)
+        env["PUB_CACHE"] = str(cache)
+        env["FLUTTER_SUPPRESS_ANALYTICS"] = "true"
         subprocess.run(
             [
                 "flutter",
@@ -93,18 +145,44 @@ def prepare(app, task, root):
                 project,
             ],
             check=True,
+            env={**os.environ, **env},
         )
         for name in ("lib/main.dart", "pubspec.yaml", "pubspec.lock"):
             shutil.copyfile(BENCH / "flutter" / name, project / name)
+        file = project / "lib/main.dart"
+        replace(
+            file,
+            "jsonDecode(await file.readAsString())",
+            "jsonDecode(await file.readAsString())['bodies']",
+        )
+        replace(
+            file, "jsonEncode(widget.notes)", "jsonEncode({'bodies': widget.notes})"
+        )
         file = project / "linux/runner/my_application.cc"
         file.write_text(file.read_text().replace("1280, 720", "900, 600"))
-        subprocess.run(["flutter", "pub", "get", "--offline"], cwd=project, check=True)
+        subprocess.run(
+            ["flutter", "pub", "get", "--offline"],
+            cwd=project,
+            check=True,
+            env={**os.environ, **env},
+        )
         build = "flutter build linux --debug"
         command = "build/linux/x64/debug/bundle/notes"
-        docs = str(
-            Path(shutil.which("flutter")).resolve().parents[1] / "packages/flutter/lib"
+        config = project / ".dart_tool/package_config.json"
+        docs = ", ".join(
+            urlsplit(urljoin(config.as_uri(), p["rootUri"])).path.rstrip("/") + "/lib"
+            for p in json.loads(config.read_text())["packages"]
+            if p["name"] in {"flutter", "material_ui"}
         )
     elif app == "tauri":
+        sdk.mkdir()
+        cargo = Path(os.environ.get("CARGO_HOME", Path.home() / ".cargo"))
+        for directory in ("bin", "registry"):
+            copy_sdk(cargo / directory, sdk / directory)
+        copy_sdk(
+            os.environ.get("RUSTUP_HOME", Path.home() / ".rustup"), home / ".rustup"
+        )
+        env.update(CARGO_HOME=str(sdk), RUSTUP_HOME=str(home / ".rustup"))
         shutil.copytree(
             BENCH / "tauri",
             project / "src-tauri",
@@ -113,14 +191,10 @@ def prepare(app, task, root):
         shutil.copytree(BENCH / "web", project / "web")
         build = "cd src-tauri; cargo build --locked --offline"
         command = '"$CARGO_TARGET_DIR/debug/notes"'
-        docs = str(
-            next(
-                Path(os.environ.get("CARGO_HOME", Path.home() / ".cargo")).glob(
-                    "registry/src/*/tauri-2.13.1/src"
-                )
-            )
-        )
+        docs = str(next(sdk.glob("registry/src/*/tauri-2.13.1/src")))
     else:
+        (sdk / "bin").mkdir(parents=True)
+        shutil.copy2(shutil.which("node"), sdk / "bin/node")
         shutil.copytree(
             BENCH / "electron",
             project,
@@ -138,16 +212,25 @@ def prepare(app, task, root):
         build = ":"
         command = "node_modules/.bin/electron ."
         docs = "node_modules/electron/electron.d.ts"
+    if app in ("electron", "tauri"):
+        file = project / "web/notes.js"
+        replace(file, "JSON.parse(data);", "JSON.parse(data).bodies;")
+        file.write_text(
+            file.read_text().replace(
+                "JSON.stringify(notes)", "JSON.stringify({ bodies: notes })"
+            )
+        )
     if task == "selection":
         seed(project, app)
-    env = {
-        "RUN": str(root),
-        "PATH": f"{root}:{os.environ['PATH']}",
-        "CARGO_TARGET_DIR": str(root / "target"),
-        "CARGO_PROFILE_DEV_DEBUG": "0",
-        "APP_FILES_DIR": str(root / "profile"),
-        "NOTES_PORTABLE_DIR": str(root / "profile"),
-    }
+    env.update(
+        {
+            "RUN": str(root),
+            "CARGO_TARGET_DIR": str(root / "target"),
+            "CARGO_PROFILE_DEV_DEBUG": "0",
+            "APP_FILES_DIR": str(root / "profile"),
+            "NOTES_PORTABLE_DIR": str(root / "profile"),
+        }
+    )
     (root / "profile").mkdir()
     (root / "env").write_text(
         "".join(f"export {k}={shlex.quote(v)}\n" for k, v in env.items())
@@ -158,8 +241,6 @@ def prepare(app, task, root):
 set -eu
 source "$(dirname "$0")/env"
 if [[ $1 == build ]]; then
-  exec "$RUN/tool" --build
-elif [[ $1 == _build ]]; then
   rm -rf "$RUN/bin"
   {build}
 elif [[ $1 == run ]]; then

@@ -13,7 +13,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from PIL import Image, ImageOps, ImageStat
+from PIL import Image, ImageChops, ImageOps, ImageStat
 
 os.environ["OMP_THREAD_LIMIT"] = "1"
 
@@ -40,7 +40,7 @@ class App:
         self.search = (90, 36)
 
     @contextlib.contextmanager
-    def run(self, profile):
+    def run(self, profile, *, close=False):
         shutil.rmtree(self.root / "profile", ignore_errors=True)
         shutil.copytree(profile, self.root / "profile")
         child = subprocess.Popen(
@@ -66,6 +66,15 @@ class App:
             self.resize(900)
             time.sleep(2)
             yield self
+            if close:
+                x("key", "alt+F4")
+                x("keyup", "F4", "Alt_L")
+                with contextlib.suppress(subprocess.TimeoutExpired):
+                    child.wait(timeout=4)
+        except AssertionError:
+            if os.getenv("EVIDENCE"):
+                shell("import", "-window", self.window, os.environ["EVIDENCE"])
+            raise
         finally:
             with contextlib.suppress(ProcessLookupError):
                 os.killpg(child.pid, signal.SIGKILL)
@@ -84,7 +93,7 @@ class App:
         time.sleep(0.25)
 
     def row(self, index):
-        self.click(95, self.top + 24 + index * self.step)
+        self.click(95, self.top + self.step // 2 + index * self.step)
 
     def write(self, point, text):
         self.click(*point)
@@ -93,7 +102,7 @@ class App:
             if i:
                 x("key", "Return")
             if line:
-                x("type", "--delay", "45", line)
+                x("type", "--delay", "85", line)
         time.sleep(0.45)
 
     def save(self):
@@ -110,7 +119,7 @@ class App:
         text = shell("xclip", "-selection", "clipboard", "-out").decode().strip()
         require(text == expected, f"Expected {expected!r} in editor, got {text!r}")
 
-    def words(self, left, top, width, height, mode="7"):
+    def words(self, left, top, width, height, mode="7", color=False):
         x("mousemove", 1, 1)
         time.sleep(0.3)
         image = shell(
@@ -122,7 +131,11 @@ class App:
             "+repage",
             "png:-",
         )
-        crop = Image.open(io.BytesIO(image)).convert("L")
+        rgb = Image.open(io.BytesIO(image)).convert("RGB")
+        crop = rgb.convert("L")
+        if color:
+            r, g, b = rgb.split()
+            crop = ImageChops.darker(r, ImageChops.darker(g, b))
         if ImageStat.Stat(crop).median[0] < 128:
             crop = ImageOps.invert(crop)
         crop = ImageOps.autocontrast(crop.resize((width * 4, height * 4)))
@@ -133,11 +146,12 @@ class App:
         ).decode()
         return re.sub(r"[^a-z0-9]", "", text.lower())
 
-    def label(self, index=0, step=48):
-        return self.words(10, self.top + step * index + 3, 242, step - 6)
+    def label(self, index=0, step=None, color=False):
+        step = step or self.step
+        return self.words(10, self.top + step * index + 3, 242, step - 6, color=color)
 
-    def title(self):
-        return self.words(287, 14, 230, 44)
+    def title(self, color=False):
+        return self.words(287, 14, 230, 44, color=color)
 
 
 def baseline(app, home):
@@ -153,10 +167,11 @@ def baseline(app, home):
         app.write(app.editor, "Unsaved")
     with app.run(home):
         app.read("Cedar\nMountain")
-        app.resize(599)
+        width = 720 if app.step == 64 else 600
+        app.resize(width - 1)
         app.click(48, 36)
         app.row(1)
-        app.resize(600)
+        app.resize(width)
         app.read("Pine")
         for index, word in enumerate(("cedar", "pine")):
             text = app.label(index)
@@ -165,7 +180,7 @@ def baseline(app, home):
 
 def selection(app, home):
     with app.run(home):
-        for n, word in [(0, "Bronze"), (1, "Amber"), (2, "Azure")]:
+        for n, word in [(0, "Bronze"), (1, "Amber"), (2, "Amber\nAzure")]:
             app.row(n)
             app.write(app.editor, word)
             app.save()
@@ -174,7 +189,7 @@ def selection(app, home):
         app.row(0)
         app.read("Amber")
         app.row(1)
-        app.read("Azure")
+        app.read("Amber\nAzure")
         app.write(app.editor, "Aspen")
         app.save()
     with app.run(home):
@@ -185,12 +200,22 @@ def selection(app, home):
 
 
 def priority(app, home):
+    def marked(crop):
+        text = crop()
+        if "urgentcedar" not in text:
+            text = crop(color=True)
+        require("urgentcedar" in text, f"Missing urgent title: {text}")
+
     with app.run(home):
         app.write(app.editor, "!Cedar")
         for crop in (app.label, app.title):
-            text = crop()
-            require("urgentcedar" in text, f"Missing urgent title: {text}")
+            marked(crop)
         app.read("!Cedar")
+        app.row(1)
+        app.write(app.editor, "Pine")
+        marked(app.label)
+        require("urgent" not in app.label(1) + app.title(), "Plain note marked urgent")
+        app.row(0)
         app.write(app.editor, "Cedar")
         for crop in (app.label, app.title):
             text = crop()
@@ -238,7 +263,7 @@ def migration(app, home, baseline):
             baseline.row(n)
             baseline.write(baseline.editor, word)
             baseline.save()
-    with app.run(home):
+    with app.run(home, close=True):
         require(
             "lime" in app.label()
             and "rose" in app.label(1)
@@ -250,13 +275,24 @@ def migration(app, home, baseline):
         app.row(1)
         app.read("Rose")
         app.save()
-    with app.run(home):
+        time.sleep(2)
+    with app.run(home, close=True):
         text = app.label() + app.label(1)
         require(
             "reviewedrose" in text and "reviewedlime" not in text,
             f"Wrong review state: {text}",
         )
         app.row(0)
+        app.read("Lime")
+        app.save()
+        time.sleep(3)
+    with app.run(home):
+        text = app.label() + app.label(1)
+        require(
+            "reviewedlime" in text and "reviewedrose" in text,
+            f"Lost independent review: {text}",
+        )
+        require("reviewed" not in app.label(2), "Untouched note reviewed")
         app.read("Lime")
         app.row(1)
         app.read("Rose")
@@ -266,6 +302,11 @@ def shortcut(app, home):
     with app.run(home):
         app.write(app.editor, "Birch")
         app.save()
+        app.write(app.editor, "Oak")
+        app.read("Oak")
+        time.sleep(1)
+    with app.run(home):
+        app.read("Birch")
         app.write(app.editor, "Maple")
         app.read("Maple")
         x("key", "Right")
@@ -303,4 +344,9 @@ if __name__ == "__main__":
             migration(instance, home, App(args.app, args.baseline.resolve()))
         else:
             globals()[args.task](instance, home)
+        if args.task != "baseline":
+            if args.task == "layout":
+                instance.step = 64
+            with tempfile.TemporaryDirectory() as blank:
+                baseline(instance, Path(blank))
     print(json.dumps({"app": args.app, "task": args.task, "passed": True}))

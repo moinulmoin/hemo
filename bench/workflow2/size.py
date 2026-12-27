@@ -1,6 +1,7 @@
 """Run on the four staged pristine roots, not on the SDK or example tree."""
 
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -21,4 +22,30 @@ for app, files in FILES.items():
     for name in files:
         content = (root / name).read_bytes()
         sizes[name] = len(enc.encode_ordinary(content.decode()))
-    print(json.dumps({"app": app, "files": sizes, "total": sum(sizes.values())}))
+    kit = {}
+    if app == "hemo":
+        source = root.parent / "sdk/kit"
+        kit["theme"] = len(enc.encode_ordinary((source / "theme.blood").read_text()))
+        paper = (source / "paper.blood").read_text()
+        for name in (
+            "kit_button",
+            "kit_item",
+            "kit_search",
+            "notice",
+            "kit_navigation",
+        ):
+            body = re.search(
+                rf"^fn {name}<.*?^\}}\n", paper, re.MULTILINE | re.DOTALL
+            ).group()
+            kit[name] = len(enc.encode_ordinary(body))
+    print(
+        json.dumps(
+            {
+                "app": app,
+                "files": sizes,
+                "app_only": sum(sizes.values()),
+                "kit": kit,
+                "with_kit": sum(sizes.values()) + sum(kit.values()),
+            }
+        )
+    )

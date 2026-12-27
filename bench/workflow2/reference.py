@@ -46,20 +46,20 @@ store.load()""",
         )
         replace(
             path,
-            "const data = JSON.stringify(notes);",
+            "const data = JSON.stringify({ bodies: notes });",
             """reviewed[current] = true;
   list();
-  const data = JSON.stringify({notes, reviewed});""",
+  const data = JSON.stringify({bodies: notes, reviewed});""",
         )
         replace(
             path,
-            "data === JSON.stringify(notes)",
-            "data === JSON.stringify({notes, reviewed})",
+            "data === JSON.stringify({ bodies: notes })",
+            "data === JSON.stringify({bodies: notes, reviewed})",
         )
         replace(
             path,
             "if (!Array.isArray(notes)",
-            "if (!Array.isArray(notes)) ({notes, reviewed} = notes);\n  if (!Array.isArray(notes)",
+            "if (data !== null) reviewed = JSON.parse(data).reviewed ?? [];\n  if (!Array.isArray(notes)",
         )
 
 
@@ -94,10 +94,10 @@ def flutter(task, path):
     elif task == "migration":
         replace(
             path,
-            "final notes = await file.exists()\n        ? List<String>.from(jsonDecode(await file.readAsString()))\n        : List.filled(1000, '');",
-            """final data = await file.exists() ? jsonDecode(await file.readAsString()) : List.filled(1000, '');
-    final notes = List<String>.from(data is List ? data : data['notes']);
-    final reviewed = data is List ? <int>{} : Set<int>.from(data['reviewed']);""",
+            "final notes = await file.exists()\n        ? List<String>.from(jsonDecode(await file.readAsString())['bodies'])\n        : List.filled(1000, '');",
+            """final data = await file.exists() ? jsonDecode(await file.readAsString()) : {'bodies': List.filled(1000, '')};
+    final notes = List<String>.from(data['bodies']);
+    final reviewed = Set<int>.from(data['reviewed'] ?? []);""",
         )
         replace(path, "Notes(file:", "Notes(reviewed: reviewed, file:")
         replace(
@@ -112,8 +112,8 @@ def flutter(task, path):
         )
         replace(
             path,
-            "jsonEncode(widget.notes)",
-            "jsonEncode({'notes':widget.notes,'reviewed':widget.reviewed.toList()})",
+            "jsonEncode({'bodies': widget.notes})",
+            "jsonEncode({'bodies':widget.notes,'reviewed':widget.reviewed.toList()})",
         )
         replace(
             path,

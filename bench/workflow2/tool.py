@@ -17,17 +17,6 @@ def record(**row):
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["--build"]:
-        start = time.monotonic_ns()
-        code = subprocess.call([ROOT / "start", "_build"])
-        record(
-            kind="build",
-            call=os.getenv("NOTES_CALL"),
-            start_ns=start,
-            end_ns=time.monotonic_ns(),
-            exit=code,
-        )
-        sys.exit(code)
     category, command = sys.argv[1:]
     if category not in (
         "read",

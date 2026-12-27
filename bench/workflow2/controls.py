@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 
 from prepare import TASKS, prepare, seed
+from probes import probe
 from reference import solution
 
 EXPECTED = {
@@ -18,9 +19,16 @@ EXPECTED = {
     "migration": "Wrong review state: limerose",
     "shortcut": "Expected 'Maple' in editor, got 'Birch'",
 }
+WRONG = {
+    "selection": "Expected 'Amber\\nAzure' in editor, got 'Amber'",
+    "priority": "Missing urgent title: cedar",
+    "layout": "Narrow back navigation:",
+    "migration": "Lost independent review: reviewedlimerose",
+    "shortcut": "Expected 'Birch' in editor, got 'Oak'",
+}
 
 
-def check(app, task, root, original, positive):
+def check(app, task, root, original, side):
     cmd = [
         "xvfb-run",
         "-a",
@@ -43,7 +51,11 @@ def check(app, task, root, original, positive):
     proc = subprocess.run(
         cmd,
         check=False,
-        env=dict(os.environ, GRADE="1"),
+        env=dict(
+            os.environ,
+            GRADE="1",
+            EVIDENCE=str(root.parent / f"{app}-{task}-{side}.png"),
+        ),
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
@@ -57,11 +69,14 @@ def check(app, task, root, original, positive):
         ),
         "",
     )
-    ok = (
-        proc.returncode == 0
-        if positive
-        else proc.returncode == 1 and failure == EXPECTED[task]
-    )
+    if side in ("positive", "alternate"):
+        ok = proc.returncode == 0
+    else:
+        expected = WRONG[task] if side == "wrong" else EXPECTED[task]
+        ok = proc.returncode == 1 and (
+            failure == expected
+            or (side == "wrong" and task == "layout" and failure.startswith(expected))
+        )
     if not ok:
         print(proc.stdout[-900:], file=sys.stderr)
     print(
@@ -69,7 +84,7 @@ def check(app, task, root, original, positive):
             {
                 "app": app,
                 "task": task,
-                "control": "positive" if positive else "negative",
+                "control": side,
                 "exit": proc.returncode,
                 "assertion": failure,
                 "ok": ok,
@@ -96,8 +111,10 @@ def run(app, directory, tasks, sides):
             build(root)
     ok = True
     for task in tasks:
-        for positive in sides:
-            edited = (task == "selection") != positive
+        for side in sides:
+            edited = side in ("alternate", "wrong") or (task == "selection") != (
+                side == "positive"
+            )
             if edited:
                 project = variant / "project"
                 files = {"hemo": ["app.blood"], "flutter": ["lib/main.dart"]}.get(
@@ -105,12 +122,19 @@ def run(app, directory, tasks, sides):
                 )
                 for name in files:
                     shutil.copyfile(original / "project" / name, project / name)
-                if task == "selection":
+                if app == "hemo":
+                    shutil.copyfile(
+                        original / "sdk/kit/paper.blood",
+                        variant / "sdk/kit/paper.blood",
+                    )
+                if side in ("alternate", "wrong"):
+                    probe(app, task, project, side == "alternate")
+                elif task == "selection":
                     seed(project, app)
                 else:
                     solution(app, task, project)
                 build(variant)
-            ok &= check(app, task, variant if edited else original, original, positive)
+            ok &= check(app, task, variant if edited else original, original, side)
     return ok
 
 
@@ -119,7 +143,8 @@ if __name__ == "__main__":
     parser.add_argument("app")
     parser.add_argument("directory", type=Path)
     parser.add_argument("tasks", nargs="*")
-    parser.add_argument("--side", choices=["positive", "negative"])
+    kinds = ["positive", "negative", "alternate", "wrong"]
+    parser.add_argument("--side", choices=kinds)
     args = parser.parse_args()
-    sides = [args.side == "positive"] if args.side else [True, False]
+    sides = [args.side] if args.side else kinds
     sys.exit(not run(args.app, args.directory.resolve(), args.tasks or TASKS, sides))

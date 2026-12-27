@@ -1,4 +1,4 @@
-{"app": "hemo", "files": {"app.blood": 1531}, "total": 1531}
-{"app": "tauri", "files": {"web/index.html": 182, "web/notes.js": 523, "web/style.css": 423, "src-tauri/src/main.rs": 514, "src-tauri/build.rs": 12}, "total": 1654}
-{"app": "electron", "files": {"web/index.html": 182, "web/notes.js": 523, "web/style.css": 423, "main.js": 345, "preload.js": 49}, "total": 1522}
-{"app": "flutter", "files": {"lib/main.dart": 1193}, "total": 1193}
+{"app": "hemo", "files": {"app.blood": 1531}, "app_only": 1531, "kit": {"theme": 437, "kit_button": 225, "kit_item": 202, "kit_search": 178, "notice": 150, "kit_navigation": 71}, "with_kit": 2794}
+{"app": "tauri", "files": {"web/index.html": 182, "web/notes.js": 532, "web/style.css": 423, "src-tauri/src/main.rs": 514, "src-tauri/build.rs": 12}, "app_only": 1663, "kit": {}, "with_kit": 1663}
+{"app": "electron", "files": {"web/index.html": 182, "web/notes.js": 532, "web/style.css": 423, "main.js": 345, "preload.js": 49}, "app_only": 1531, "kit": {}, "with_kit": 1531}
+{"app": "flutter", "files": {"lib/main.dart": 1201}, "app_only": 1201, "kit": {}, "with_kit": 1201}
