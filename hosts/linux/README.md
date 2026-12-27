@@ -76,7 +76,7 @@ AT-SPI and Wayland bindings, not the X11-specific or editor fixes. Remove
 the remaining host changes once first-present mapping, CJK fallback, field
 drag routing and unmodified paste payloads are supported upstream. The
 `blood-cc` shim can go when the compiler no longer forces packed relative
-relocations (which require glibc 2.36). Its `clang-hemo` alias enables
+relocations (which require glibc 2.36). Its `clang-oneg` alias enables
 release LTO. The separate `linux-renderer.patch` requests only Vulkan,
 creates optional pipelines on first use, starts growable buffers smaller and
 uploads only dirty rows from the zero-initialized glyph atlas. Retire it when

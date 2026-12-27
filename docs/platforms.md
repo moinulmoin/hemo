@@ -29,9 +29,9 @@ not on a guessed device model. `docs SYMBOL` includes platform notes.
 - **Files:** use app keys on all five, never concatenate OS paths.
   `save` and `load` are drafts. Confirm a durable write via its ticket,
   then test a cold reopen. See `docs files` and `docs requests`.
-- **Build:** `hemo build --target all --dev` tries all five, not headless.
+- **Build:** `oneg build --target all --dev` tries all five, not headless.
   macOS builds Apple apps, Windows and Android with the right SDKs;
   Linux builds Linux, Windows and Android; Windows builds Windows.
   Use `docs packaging` before sharing a release.
-- **Live reload:** run `hemo dev` on Linux/macOS for in-window swaps.
+- **Live reload:** run `oneg dev` on Linux/macOS for in-window swaps.
   Phone targets reinstall; Windows launches once. See `docs live reload`.

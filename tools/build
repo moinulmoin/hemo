@@ -16,7 +16,7 @@ dest="$root/.$slug/$target/$mode"
 unset APP_HOT_HOST
 if [[ $mode == dev && -n ${APP_HOT_LIBRARY:-} ]]; then
     dest="$root/.$slug/$target/watch"
-    export APP_HOT_HOST="$dest/hemo_host"
+    export APP_HOT_HOST="$dest/oneg_host"
 fi
 mkdir -p "$dest"
 if [[ ! -f $archive ]]; then
@@ -76,7 +76,7 @@ fi
 bash "$root/tools/lock"
 flags=(--dev)
 if [[ $mode == release ]]; then
-    export BLOOD_CC="$root/hosts/linux/clang-hemo"
+    export BLOOD_CC="$root/hosts/linux/clang-oneg"
     flags=(--opt z --lto full)
 else
     export LIBRARY_PATH="$WGPU_PREFIX/lib${LIBRARY_PATH:+:$LIBRARY_PATH}"

@@ -13,12 +13,12 @@ def launcher_script():
     return (
         "@echo off\n"
         "setlocal DisableDelayedExpansion\n"
-        'for /f "tokens=2 delims=:" %%p in (\'chcp\') do set "hemo_cp=%%p"\n'
+        'for /f "tokens=2 delims=:" %%p in (\'chcp\') do set "oneg_cp=%%p"\n'
         "chcp 65001 >nul\n"
         f'"{python}" -X utf8 "{script}" --run %*\n'
-        'set "hemo_exit=%errorlevel%"\n'
-        "if defined hemo_cp chcp %hemo_cp% >nul\n"
-        "exit /b %hemo_exit%\n"
+        'set "oneg_exit=%errorlevel%"\n'
+        "if defined oneg_cp chcp %oneg_cp% >nul\n"
+        "exit /b %oneg_exit%\n"
     ).replace("\n", "\r\n").encode("utf-8")
 
 
@@ -31,7 +31,7 @@ def main():
     if install:
         if str(ROOT).encode("mbcs", "replace").decode("mbcs") != str(ROOT):
             sys.exit("Windows tar.exe cannot read this checkout path in the system code page. "
-                     "Move the checkout to an ASCII path such as C:\\hemo and run the installer again.")
+                     "Move the checkout to an ASCII path such as C:\\oneg and run the installer again.")
         launcher = Path.home() / ".local/bin" / (SLUG + ".cmd")
         script = launcher_script()
         if launcher.is_symlink() or (launcher.exists() and (not launcher.is_file() or launcher.read_bytes() != script)):
@@ -60,6 +60,13 @@ def main():
         if not launcher.exists():
             with launcher.open("xb") as out:
                 out.write(script)
+        old = launcher.with_name("hemo.cmd")
+        if old.exists():
+            text = old.read_text(encoding="utf-8", errors="replace") if old.is_file() else ""
+            if f'"{script}" --run' in text:
+                print(f"Kept existing {old}; it calls this checkout's CLI and keeps working. Remove it if you no longer want the old name.")
+            else:
+                print(f"Left existing {old} in place. Remove it if you no longer want the old name.")
         print(f"Installed {launcher}. Keep this checkout and add {launcher.parent} to PATH.")
         return 0
     return subprocess.call([command, *sys.argv[2:]])

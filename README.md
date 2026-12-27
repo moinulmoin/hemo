@@ -1,4 +1,8 @@
-# Native apps in Blood · 0.1.1 preview
+# ONeg
+
+ONeg. The universal donor for apps. One Blood codebase. Every OS.
+
+Native apps in Blood · 0.1.1 preview
 
 Start with `app.blood` and `app.json`. Put supporting code in sibling `.blood`
 files in the same namespace; reserve `test.blood` for headless tests. The framework
@@ -16,8 +20,8 @@ the App Store for iOS. The checkout is the SDK: keep it where you install it.
 Clone the SDK once, then run the installer from that checkout:
 
 ```sh
-git clone https://github.com/moinulmoin/hemo.git
-cd hemo
+git clone https://github.com/moinulmoin/hemo.git oneg
+cd oneg
 bash install
 export PATH="$HOME/.local/bin:$PATH"
 app=$(<tools/name)
@@ -100,8 +104,8 @@ Use Ubuntu 24.04 with Git, Bash, Python 3.10+, `xz-utils` and a graphical sessio
 Start in a fresh directory. Skip the clone if already in the SDK checkout.
 
 ```sh
-git clone https://github.com/moinulmoin/hemo.git
-cd hemo
+git clone https://github.com/moinulmoin/hemo.git oneg
+cd oneg
 sudo apt-get update
 sudo apt-get install clang-19 lld-19 patchelf squashfs-tools pkg-config libcurl4-openssl-dev libwayland-dev wayland-protocols libxcb1-dev 'libxcb-*-dev' libxkbcommon-dev libxkbcommon-x11-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev mesa-vulkan-drivers xvfb xauth openbox dbus-x11 ibus ibus-hangul libibus-1.0-dev libatk-bridge2.0-dev python3-pyatspi at-spi2-core xdotool xclip fonts-noto-cjk imagemagick unzip zip patch curl
 bash install
@@ -128,22 +132,22 @@ Windows GUI builds also need ImageMagick 7; release installers need NSIS 3.
 In PowerShell:
 
 ```powershell
-git clone https://github.com/moinulmoin/hemo.git
-cd hemo
+git clone https://github.com/moinulmoin/hemo.git oneg
+cd oneg
 python -X utf8 hosts/windows/cli.py
 $env:Path = "$HOME\.local\bin;$env:Path"
-hemo doctor
-hemo new ..\counter
+oneg doctor
+oneg new ..\counter
 cd ..\counter
-hemo check
-hemo test
-hemo ui run --build --on windows see
-hemo dev
+oneg check
+oneg test
+oneg ui run --build --on windows see
+oneg dev
 ```
 
 Keep the checkout. The PATH change lasts for this shell. Add `--template notes`
 to `new` for Notes. `dev` opens a window, without live reload. Close it and
-run `hemo build` to produce an unsigned installer and adjacent portable
+run `oneg build` to produce an unsigned installer and adjacent portable
 executable. See [Windows setup](hosts/windows/README.md) for details.
 
 ## What the installer changes
@@ -157,13 +161,16 @@ library locally, including the static archive used to shrink release builds.
 The [Linux guide](hosts/linux/README.md) explains how to build it from source
 instead. Toolchain URLs and hashes live in
 `tools/downloads`; the product slug lives in `tools/name`. Run the installer
-again after moving the checkout. The first build downloads and verifies Blood
+again after moving the checkout. An existing `hemo` or `hemo.cmd` launcher from
+an earlier install is left in place; it keeps pointing at this checkout and
+working after the new install. Remove it yourself if you no longer want the
+old name. The first build downloads and verifies Blood
 sources; subsequent builds reuse that archive.
 
 The default app is the current directory if it contains `app.json`, otherwise
 the bundled Notes. Pass `--app DIR` to override it. Relative paths use the
 caller's cwd. Without a PATH entry, use the absolute path to `tools/cli` on
-Mac or Linux, or `& "$HOME\.local\bin\hemo.cmd"` in PowerShell.
+Mac or Linux, or `& "$HOME\.local\bin\oneg.cmd"` in PowerShell.
 
 ## Commands
 

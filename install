@@ -81,6 +81,14 @@ if [[ ${1:-} == --android-tools ]]; then
 fi
 tools/cli --help >/dev/null
 ln -sfn "$PWD/tools/cli" "$launcher"
+old_launcher="$HOME/.local/bin/hemo"
+if [[ -e $old_launcher || -L $old_launcher ]]; then
+    if [[ -L $old_launcher && $(readlink "$old_launcher") == "$PWD/tools/cli" ]]; then
+        echo "Kept existing $old_launcher; it points to this checkout and now runs $slug. Remove it if you no longer want the old name."
+    else
+        echo "Left existing $old_launcher in place; it does not point to this checkout. Remove it if no longer needed."
+    fi
+fi
 case ":$PATH:" in
     *":$HOME/.local/bin:"*) ;;
     *)

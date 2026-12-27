@@ -1,19 +1,19 @@
 namespace notes
 
 @derive(std.Json)
-struct HemoPreview { index: u64 = 0, text: str = "", number: u64 = 0 }
+struct OnegPreview { index: u64 = 0, text: str = "", number: u64 = 0 }
 
 extern service Reload {
     fn check(path: [u8], state: u64) -> i32 = "reload_check";
 }
 
-@export("hemo_probe")
-pub fn hemo_probe(state: u64) -> i32 needs { Reload } {
+@export("oneg_probe")
+pub fn oneg_probe(state: u64) -> i32 needs { Reload } {
     std.hot.try_with_box<Runtime, i32>(state, |_r: Runtime| -> i32 { 1 }) ?? 0
 }
 
-@export("hemo_run")
-pub fn hemo_run(mut carry: [u64]) -> i32 needs { ui.WindowHost, Storage, PLATFORM_SERVICES, Reload } {
+@export("oneg_run")
+pub fn oneg_run(mut carry: [u64]) -> i32 needs { ui.WindowHost, Storage, PLATFORM_SERVICES, Reload } {
     let rt = ui.app.Runner.open<ui.app.Main, Msg>()
     defer rt.close()
     hot_setup(mut rt)
@@ -38,13 +38,13 @@ pub fn hemo_run(mut carry: [u64]) -> i32 needs { ui.WindowHost, Storage, PLATFOR
         let .Some(path) = hot_turn(mut rt, mut r, mut buf, mut active) else { break }
         if path.len == 0 { continue }
         if std.text.starts_with(path, "{") {
-            r.env.hemo_preview = (try std.json.decode<HemoPreview>(path)).ok() ?? HemoPreview {}
+            r.env.oneg_preview = (try std.json.decode<OnegPreview>(path)).ok() ?? OnegPreview {}
             rt.invalidate_all()
             rt.wake_now()
             adopted = true
             continue
         }
-        r.env.hemo_preview = HemoPreview {}
+        r.env.oneg_preview = OnegPreview {}
         let .Some(ix) = rt.find_slot(ui.app.MAIN) else { hot_reply(-1); continue }
         let .Some(slot) = rt.take_slot(ix) else { hot_reply(-1); continue }
         let state = std.hot.box_new<Runtime>(move r)
@@ -67,6 +67,6 @@ pub fn hemo_run(mut carry: [u64]) -> i32 needs { ui.WindowHost, Storage, PLATFOR
 
 pub fn hot_entry() needs { ui.WindowHost, Storage, PLATFORM_SERVICES, Reload } {
     let carry: Vec<u64> = []
-    let _ = hemo_probe(0)
-    let _ = hemo_run(mut carry)
+    let _ = oneg_probe(0)
+    let _ = oneg_run(mut carry)
 }

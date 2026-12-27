@@ -1,6 +1,6 @@
 # Packaging a native app
 
-From the app directory, `hemo build --target all --dev` builds for each
+From the app directory, `oneg build --target all --dev` builds for each
 OS supported by this host and its installed SDKs. No device is required.
 Drop `--dev` for releases; Android then requires `ANDROID_KEYSTORE`,
 `ANDROID_KEY_ALIAS` and `ANDROID_STORE_PASSWORD`. Keep signing keys private.

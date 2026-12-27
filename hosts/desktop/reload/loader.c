@@ -15,8 +15,8 @@ static Module next;
 static int load(Module *module, const char *path) {
     module->handle = dlopen(path, RTLD_NOW | RTLD_LOCAL);
     if (module->handle) {
-        module->run = dlsym(module->handle, "hemo_run");
-        module->probe = dlsym(module->handle, "hemo_probe");
+        module->run = dlsym(module->handle, "oneg_run");
+        module->probe = dlsym(module->handle, "oneg_probe");
         if (module->run && module->probe) return 1;
     }
     fprintf(stderr, "reload: %s\n", dlerror());
