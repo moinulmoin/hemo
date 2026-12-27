@@ -161,11 +161,13 @@ float apple_safe_top(void) {
     return 0.0f;
 #else
     NSWindow *w = window();
+    // No window yet: report the standard title bar height. Once a window exists,
+    // trust the real inset, including a true 0 (for example in full screen).
     if (!w) return 28.0f;
     NSRect content = w.contentView.bounds;
     NSRect layout = w.contentLayoutRect;
     float inset = (float)(NSMaxY(content) - NSMaxY(layout));
-    return inset > 0.0f ? inset : 28.0f;
+    return inset > 0.0f ? inset : 0.0f;
 #endif
 }
 uint64_t apple_draft(uint8_t *out, uint64_t cap) {

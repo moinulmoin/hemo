@@ -27,3 +27,9 @@ The app.json fields `session`, `status` and `focus` name State fields
 (u64, str and bool respectively), not initial values. Bind `status` to
 make results visible to a test. Omit unused bindings, including `editors`
 for an app with no text field.
+
+`underTitlebar` is a macOS-only boolean in app.json (default `false`). When
+false, the runtime pads the root declaration by `env.safe_top` so content
+starts below the title bar; when true, the app draws edge to edge and applies
+the inset itself. See the layout guide for `env.safe_top`, including full
+screen and the 0.1.0 upgrade note.

@@ -58,3 +58,27 @@ Upgrade note: the kit shares the namespace of every app, even those that
 don't use Paper. Rename local declarations that collide with the new
 reserved names `kit_page`, `kit_sidebar`, `kit_detail`, `kit_heading`
 or `HeadingKind`.
+
+## macOS title bar and `safe_top`
+
+`env.safe_top` is the height of the macOS title bar area measured from
+`NSWindow.contentLayoutRect`. In full screen it is a real `0` (it is `0` on
+the other targets). Apps that opt out of drawing under the title bar get a
+top padding of `env.safe_top` added to the root declaration by the runtime,
+so content starts below the traffic-light buttons. An app that wants the
+old edge-to-edge layout sets `underTitlebar` in app.json and applies the
+inset itself where needed, as `kit_sidebar` does for its rail:
+
+```blood
+let top = if env.platform is .MacOS { env.safe_top } else { 16.0 }
+```
+
+Do not substitute a fallback for a measured `0` — full screen has no title
+bar, so padding there leaves a visible gap. The initial value before the
+first window exists may be the standard title bar height; it corrects itself
+once the real window reports its layout.
+
+Upgrade note for apps made with 0.1.0: without `underTitlebar`, root content
+now starts below the title bar on macOS instead of at the top edge, and in
+full screen it uses the full height. Add `"underTitlebar": true` to app.json
+to keep the 0.1.0 edge-to-edge layout.

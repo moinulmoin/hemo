@@ -96,6 +96,29 @@ guard let val = AXValueCreate(.cgSize, &size),
     return res.returncode == 0, res.stderr.strip()
 
 
+def fullscreen_window(pid):
+    swift = """
+import ApplicationServices
+import Foundation
+let args = CommandLine.arguments
+guard args.count >= 2, let pid = Int32(args[1]) else { exit(2) }
+let app = AXUIElementCreateApplication(pid)
+var windowsRef: CFTypeRef?
+let err = AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &windowsRef)
+guard err == .success, let windows = windowsRef as? [AXUIElement], let win = windows.first else {
+    fputs("AX windows error: \\(err.rawValue)\\n", stderr)
+    exit(1)
+}
+guard AXUIElementSetAttributeValue(win, "AXFullScreen" as CFString, kCFBooleanTrue) == .success else {
+    fputs("AX set fullscreen failed\\n", stderr)
+    exit(1)
+}
+"""
+    res = subprocess.run(["swift", "-", str(pid)],
+                         input=swift, text=True, capture_output=True)
+    return res.returncode == 0, res.stderr.strip()
+
+
 def main():
     root = Path(__file__).resolve().parents[1]
     slug = (root / "tools/name").read_text().strip()
@@ -195,6 +218,29 @@ def main():
                         f"Stale NSTextView overlapped compact view after resize: left={left_rgb} right={right_rgb}"
                     )
                 print("PASS: macOS compact resize stays in sync without extra wake")
+
+            # 4. Full screen must drop the safe top inset to a real 0 (no 28 pt gap)
+            windowed = send({"op": "see"})
+            new_windowed = next((n for n in windowed["nodes"] if n["id"] == "new"), None)
+            if new_windowed is None:
+                print("SKIP: full screen check unavailable (sidebar control not visible)")
+            else:
+                ok, err = fullscreen_window(proc.pid)
+                if not ok:
+                    print(f"SKIP: full screen check unavailable ({err})")
+                else:
+                    time.sleep(2.5)
+                    fs = send({"op": "see"})
+                    new_fs = next((n for n in fs["nodes"] if n["id"] == "new"), None)
+                    if new_fs is None:
+                        raise AssertionError("sidebar control disappeared in full screen")
+                    dropped = new_windowed["y"] - new_fs["y"]
+                    print(f"After full screen: y windowed={new_windowed['y']:.1f} fullscreen={new_fs['y']:.1f} dropped={dropped:.1f}")
+                    if dropped < 20.0:
+                        raise AssertionError(
+                            f"Safe top inset was not removed in full screen: dropped only {dropped:.1f} pt"
+                        )
+                    print("PASS: macOS full screen drops the safe top inset to a real zero")
         finally:
             proc.kill()
             proc.wait(timeout=5)
