@@ -798,6 +798,7 @@ class WindowInfo:
     outer_w: float = 0.0
     outer_h: float = 0.0
     method: str = ""
+    titlebar_h: float = 0.0
 
 
 class LinuxX11:
@@ -1416,7 +1417,9 @@ class PlatformBackend:
             pass
         return None
 
-    def _macos_find_window(self, pid: int, tree_pids: list[int]) -> Optional[WindowInfo]:
+    def _macos_find_window(
+        self, pid: int, tree_pids: list[int], titlebar: Optional[float] = None
+    ) -> Optional[WindowInfo]:
         bounds = self._macos_window_bounds_quartz(tree_pids)
         method = "Quartz CGWindowList"
         if bounds is None:
@@ -1438,14 +1441,17 @@ class PlatformBackend:
             bounds = (bx, by, float(tw), float(th))
             method = "psutil fd heuristic + default centered bounds"
         bx, by, bw, bh = bounds
-        # CGWindowList/System Events bounds include the titlebar. Content is
-        # bottom-anchored, so with the contract's content size the
-        # content origin is below any titlebar area.
+        # CGWindowList/System Events bounds are the window frame, titlebar included.
+        # Apps launch at their default content height, so the difference is the
+        # titlebar height for this window; the content width equals the frame width.
         tw, th = content_size("macos")
-        cx = bx + max(0.0, (bw - tw) / 2.0)
-        cy = by + max(0.0, bh - th)
-        cw = min(bw, float(tw))
-        ch = min(bh, float(th))
+        if titlebar is None:
+            titlebar = max(0.0, bh - float(th))
+        titlebar = max(0.0, min(titlebar, max(0.0, bh - 1.0)))
+        cx = bx
+        cy = by + titlebar
+        cw = bw
+        ch = bh - titlebar
         return WindowInfo(
             handle=None,
             client_x=cx,
@@ -1457,6 +1463,7 @@ class PlatformBackend:
             outer_w=bw,
             outer_h=bh,
             method=method,
+            titlebar_h=titlebar,
         )
 
     def _windows_enum_windows(self, pids: list[int]) -> list[tuple[int, str, int, int, int, int]]:
@@ -1871,10 +1878,11 @@ class PlatformBackend:
                 self.resize_error = f"client is {int(placed.client_w)}x{int(placed.client_h)} after resize"
                 return None
             return placed
+        outer_h = int(round(h + win.titlebar_h))
         script = (
             'tell application "System Events"\n'
             f'  tell (first process whose unix id is {pid})\n'
-            f'    set size of window 1 to {{{w}, {h}}}\n'
+            f'    set size of window 1 to {{{w}, {outer_h}}}\n'
             '  end tell\n'
             'end tell'
         )
@@ -1889,13 +1897,12 @@ class PlatformBackend:
             detail = (res.stderr or res.stdout or "").strip().replace("\n", " ")[:160]
             self.resize_error = f"System Events refused (exit {res.returncode}): {detail}"
             return None
-        time.sleep(0.25)
-        new_win = self._macos_find_window(pid, [pid])
+        time.sleep(0.3)
+        new_win = self._macos_find_window(pid, [pid], titlebar=win.titlebar_h)
         if new_win is None:
             self.resize_error = "window disappeared after resize"
             return None
-        # The script sets the outer size; accept when the client is close to the target.
-        if abs(new_win.client_w - w) > 40 or abs(new_win.client_h - h) > 40:
+        if abs(new_win.client_w - w) > 4 or abs(new_win.client_h - h) > 4:
             self.resize_error = (
                 f"outer resize gave client {int(new_win.client_w)}x{int(new_win.client_h)}, wanted {w}x{h}"
             )
