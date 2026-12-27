@@ -17,8 +17,9 @@ python3 bench/messages/gen_assets.py    # dataset.json -> web/dataset.js + flutt
 ```
 
 `dataset.json` is checked in; `gen_assets.py` regenerates the two assets the
-Electron/Tauri web UI and the Flutter app embed, and the CI workflow runs it
-before building so a stale asset fails the build.
+Electron/Tauri web UI and the Flutter app embed. The CI workflow runs it before
+building to regenerate those assets; it does not diff them against the
+checked-in copies.
 
 The four apps are:
 
@@ -297,9 +298,11 @@ CLI options:
 | `--cua-driver-bin PATH` | cua-driver executable (default `cua-driver` on PATH). |
 | `--cua-driver-socket PATH` | Optional explicit daemon socket passed to `mcp --socket`. |
 
-The runner exits non-zero only if **no** app produced any successful run.
-Per-app failures are recorded in `rows[].errors` (and `status: "failed"` or
-`"partial"`) and the remaining apps continue. `--prebuilt`/CLI errors exit 2.
+The runner exits non-zero if any requested app has no usable run (neither
+`ok` nor `partial`) or if no runtime metric is publishable; partial runs count
+as usable. Per-app failures are recorded in `rows[].errors` (and `status:
+"failed"` or `"partial"`) and the remaining apps continue. `--prebuilt`/CLI
+errors exit 2.
 
 ### Output JSON
 

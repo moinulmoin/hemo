@@ -4190,6 +4190,10 @@ def measure_scroll(
             "cua-driver client concurrently"
         )
     notches_sent = result.get("notches_sent") or 0
+    if not cua_mode and (not result.get("completed") or notches_sent < steps):
+        raise MetricError(
+            f"scroll input schedule incomplete: {notches_sent}/{steps} notches delivered"
+        )
     elapsed = (last_ts - first_ts) if (first_ts is not None and last_ts is not None and last_ts > first_ts) else 0.0
     capture_hz = ((frames - 1) / elapsed) if (frames > 1 and elapsed > 0) else 0.0
     notch_hz = (notches_sent / duration) if duration > 0 else 0.0
@@ -5284,6 +5288,11 @@ def build_markdown(
         for r in app_rows:
             for e in r.get("errors") or []:
                 errs.append(f"round {r['round']}: {e}")
+            if r.get("first_attempt_errors"):
+                errs.append(
+                    f"round {r['round']} first attempt: "
+                    + "; ".join(r["first_attempt_errors"])
+                )
             if r.get("retry_errors"):
                 errs.append(f"round {r['round']} retry: " + "; ".join(r["retry_errors"]))
         if errs:

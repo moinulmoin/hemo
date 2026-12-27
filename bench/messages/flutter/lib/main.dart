@@ -386,22 +386,35 @@ class _MessagesHomeState extends State<MessagesHome> {
     final oldOffset = _scroll.hasClients ? _scroll.offset : 0.0;
     final atTail = oldOffset <= 0.5;
     int? anchorIndex;
-    if (widthChanged && _list.isAttached) {
+    double anchorDisplacement = 0.0;
+    if (!atTail && widthChanged && _list.isAttached) {
       final range = _list.visibleRange;
-      if (range != null) anchorIndex = range.$2;
+      if (range != null) {
+        anchorIndex = range.$2;
+        final reveal = _list.getOffsetToReveal(anchorIndex, 1.0);
+        if (reveal.isFinite) anchorDisplacement = _scroll.offset - reveal;
+      }
     }
     _viewH = viewH;
     _threadW = threadW;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_scroll.hasClients) return;
-      if (widthChanged && anchorIndex != null && _list.isAttached) {
-        _list.jumpToItem(
-          index: anchorIndex,
-          scrollController: _scroll,
-          alignment: 1.0,
-        );
-      } else if (atTail) {
+      if (atTail) {
         _scroll.jumpTo(0);
+      } else if (widthChanged && anchorIndex != null && _list.isAttached) {
+        final reveal = _list.getOffsetToReveal(anchorIndex, 1.0);
+        if (reveal.isFinite) {
+          final target = (reveal + anchorDisplacement)
+              .clamp(0.0, _scroll.position.maxScrollExtent)
+              .toDouble();
+          _scroll.jumpTo(target);
+        } else {
+          _list.jumpToItem(
+            index: anchorIndex,
+            scrollController: _scroll,
+            alignment: 1.0,
+          );
+        }
       } else if (heightChanged) {
         final target = (oldOffset + oldViewH - _viewH)
             .clamp(0.0, _scroll.position.maxScrollExtent)

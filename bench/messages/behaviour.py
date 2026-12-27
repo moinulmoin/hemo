@@ -212,6 +212,7 @@ class Session:
         self.shots_dir = shots_dir
         self.log_dir = log_dir
         self.proc: Optional[subprocess.Popen] = None
+        self.launch_time = 0.0
         self.win: Optional[R.WindowInfo] = None
         self.log_fd = None
         self.log_path: Optional[Path] = None
@@ -242,9 +243,10 @@ class Session:
             # Chromium's SUID sandbox helper is not setuid in a packaged build on CI.
             argv.append("--no-sandbox")
         t0 = time.perf_counter()
+        self.launch_time = time.time()
         self.proc = subprocess.Popen(argv, **kwargs)
         self.win, _, _, _ = R.wait_for_first_frame(
-            self.backend, self.proc, t0, baseline, time.time(), self.log_path
+            self.backend, self.proc, t0, baseline, self.launch_time, self.log_path
         )
         self.win = self.backend.place_window(self.win, self.proc.pid)
         time.sleep(0.8)
@@ -252,7 +254,9 @@ class Session:
     def close(self) -> None:
         if self.proc is not None:
             try:
-                self.backend.terminate_tree(self.proc, time.time(), self.app_paths.bundle_path)
+                self.backend.terminate_tree(
+                    self.proc, self.launch_time or time.time(), self.app_paths.bundle_path
+                )
             except Exception:
                 pass
         if self.log_fd is not None:
@@ -824,6 +828,8 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
     parser.add_argument("--machine", default=None)
     args = parser.parse_args(argv)
     apps = [a.strip() for a in args.apps.split(",") if a.strip()]
+    if not apps:
+        parser.error("--apps must name at least one app")
     for app in apps:
         if app not in ALL_APPS:
             parser.error(f"unknown app {app}; choose from {', '.join(ALL_APPS)}")

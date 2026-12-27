@@ -70,7 +70,7 @@
 
   function timelineH(winH, wide) {
     const h = winH - headerH(wide) - 60 - 2;
-    return h < 120 ? 120 : h;
+    return h < 1 ? 1 : h;
   }
 
   function pad2(n) { return n < 10 ? '0' + n : '' + n; }
@@ -307,6 +307,7 @@
       const row = document.createElement('div');
       row.className = 'chat-row' + (i === state.current && state.wide ? ' selected' : '');
       row.setAttribute('role', 'listitem');
+      row.tabIndex = 0;
       row.dataset.id = String(c.id);
       const av = document.createElement('div');
       av.className = 'avatar';
@@ -338,6 +339,12 @@
       meta.append(top, bottom);
       row.append(av, meta);
       row.addEventListener('click', () => openChat(i));
+      row.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          openChat(i);
+        }
+      });
       chatList.append(row);
     }
     if (state.matchCount === 0) {
