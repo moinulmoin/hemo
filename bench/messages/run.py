@@ -4311,6 +4311,7 @@ def measure_run(
         "peak_memory_method": None,
         "idle_focus": None,
         "idle_focus_verified": None,
+        "idle_focus_checked_after_sample": None,
         "input_backend": backend.input_backend,
         "peak_memory_sampling_start": None,
         "idle_focus_baseline_ok": None,
@@ -4796,26 +4797,10 @@ def measure_run(
         # and not for ONeg), 3 s settle, then sum process-tree CPU over
         # --idle-seconds.
         hx, hy = client_point(win, 150.0, 32.0)
-        if backend.input_backend == "cua-driver":
-            row["idle_focus_baseline_ok"] = backend.cua_idle_focus_baseline(proc.pid, win)
         backend.click(hx, hy)
         row["idle_focus"] = "none (clicked sidebar header)"
         if backend.input_backend == "cua-driver":
             row["idle_click_driver_delay_ms"] = backend._cua_last_driver_delay_ms
-            focus_ok, focus_detail = backend.cua_idle_focus_check(proc.pid, win)
-            row["idle_focus_verified"] = focus_ok
-            row["idle_focus_check"] = focus_detail
-            if focus_ok is True:
-                row["idle_focus"] = "none (clicked sidebar header)"
-            else:
-                row["idle_focus"] = "unverified"
-            if focus_ok is not True:
-                reason = (
-                    "sidebar header focus click could not be verified in background: "
-                    + focus_detail
-                )
-                mark_unpublishable(["idle_cpu_pct"], reason)
-                notes.append(f"idle CPU not publishable: {reason}")
         if platform == "macos":
             # Move off the titlebar so a hover menu cannot open during the
             # idle window; on Linux/Windows moving the pointer away can make
@@ -4838,6 +4823,20 @@ def measure_run(
             row["idle_cpu_pct"] = max(0.0, pct)
             row["idle_cpu_window_s"] = wall
             row["idle_cpu_process_count"] = count1
+        if backend.input_backend == "cua-driver":
+            # Focus verification reads the accessibility tree, so it runs only
+            # after the idle CPU sample; cua may switch Chromium into full
+            # accessibility mode and that cost is uneven across apps.
+            row["idle_focus_baseline_ok"] = backend.cua_idle_focus_baseline(proc.pid, win)
+            focus_ok, focus_detail = backend.cua_idle_focus_check(proc.pid, win)
+            row["idle_focus_checked_after_sample"] = True
+            row["idle_focus_verified"] = focus_ok
+            row["idle_focus_check"] = focus_detail
+            if focus_ok is True:
+                row["idle_focus"] = "none (clicked sidebar header)"
+            else:
+                row["idle_focus"] = "unverified"
+                notes.append("idle focus not verified after the idle sample: " + focus_detail)
 
         numeric_metrics = [
             row[k]
@@ -4896,6 +4895,39 @@ def measure_run(
         row["input_events"] = list(backend.cua_events)
         if backend.cua_window_read_error:
             row["cua_window_read_error"] = backend.cua_window_read_error
+        cua_reasons = {
+            "launch_to_first_frame_ms": (
+                "cua-driver background path timings are not publishable pending the "
+                "BLOO-33 fairness dry run (driver delay and input route differ by app)"
+            ),
+            "open_10k_chat_ms": (
+                "cua-driver background path timings are not publishable pending the "
+                "BLOO-33 fairness dry run (driver delay and input route differ by app)"
+            ),
+            "launch_memory_mb": (
+                "cua-driver background path numbers are not publishable pending the "
+                "BLOO-33 fairness dry run"
+            ),
+            "peak_memory_mb": (
+                "cua-driver background peak memory is not publishable pending the "
+                "BLOO-33 fairness dry run (measured across a driver-dependent timing window)"
+            ),
+            "idle_cpu_pct": (
+                "cua-driver background idle CPU is not publishable pending the "
+                "BLOO-33 fairness dry run"
+            ),
+            "scroll_fps": (
+                "cua-driver background scroll is not publishable pending the "
+                "BLOO-33 fairness dry run"
+            ),
+            "scroll_blank_pct": (
+                "cua-driver background scroll is not publishable pending the "
+                "BLOO-33 fairness dry run"
+            ),
+        }
+        for metric in RUN_METRICS:
+            reason = cua_reasons.get(metric, cua_reasons["launch_memory_mb"])
+            unpublishable.setdefault(metric, reason)
     return row
 
 
@@ -4969,6 +5001,15 @@ def collect_metadata(
                 "agent_display": backend.cua_display,
                 "window_read_count": backend._cua_window_read_count,
                 "window_read_error": backend.cua_window_read_error,
+                "publishable": False,
+                "unpublishable_reason": (
+                    "cua-driver background path runtime metrics are not publishable "
+                    "pending the BLOO-33 fairness dry run"
+                ),
+                "launch_display": (
+                    "main display until set_window_frame moves the window to agent_display; "
+                    "cua-driver 0.86.0 launch_app has no display/position option"
+                ),
             }
             if backend.input_backend == "cua-driver"
             else None
@@ -5254,6 +5295,21 @@ def build_markdown(
             "at the same 120 steps / 2 s cadence; where background scroll is refused (Electron), "
             "does not calibrate, or runs slower than 45 notches/s, scroll FPS/blank are marked ‡ "
             "instead of publishing an unfair value."
+        )
+        lines.append(
+            "- **Not publishable for now:** every cua-driver runtime metric (launch, launch "
+            "memory, open 10k chat, peak memory, idle CPU and scroll) is marked ‡ pending the "
+            "BLOO-33 fairness dry run, because driver delay and input routes differ by app and "
+            "the background path is not yet cleared for public numbers. Raw values stay in JSON."
+        )
+        lines.append(
+            "- Idle CPU is sampled before any accessibility-tree read; focus verification runs "
+            "after the idle sample so the AX cost cannot affect idle CPU."
+        )
+        lines.append(
+            "- cua-driver 0.86.0 launch_app has no display/position argument, so each app window "
+            "appears on the main display briefly before set_window_frame moves it onto the "
+            "agent_display virtual display."
         )
     if linux_soft:
         lines.append(

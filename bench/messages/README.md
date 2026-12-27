@@ -153,6 +153,13 @@ python3 bench/messages/run.py --platform macos --input-backend cua-driver \
   sends click, pixel-targeted `type_text`, `press_key` and scroll through the
   driver's background tools. The runner never moves the user's pointer or takes
   focus/clipboard; it ends only its own cua-driver session when done.
+- **Not publishable for now:** every cua-driver runtime metric (launch, launch
+  memory, open 10k chat, peak memory, idle CPU and scroll) is marked `‡` pending
+  the BLOO-33 fairness dry run, because driver delay and input routes differ by
+  app; raw values stay in JSON. Idle CPU is sampled before any accessibility
+  tree read (focus verification runs after the idle sample). cua-driver 0.86.0
+  `launch_app` has no display/position argument, so each window appears on the
+  main display briefly before `set_window_frame` moves it to `agent_display`.
 - Click, type, enter and scroll latency timers start at the driver's delivery
   acknowledgement, not when the command was issued; the command-to-delivery
   time is recorded as `*_driver_delay_ms` and in `input_events`. Launch-to-first-
