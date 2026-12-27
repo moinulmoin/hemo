@@ -24,6 +24,8 @@ for _ in {1..180}; do
         done
         adb shell wm dismiss-keyguard
         hosts/android/check
+        mkdir -p "$RUNNER_TEMP/field-shots"
+        APP_DIR=examples/notes APP_NAMESPACE=notes APP_NAME=Notes python3 tests/field_verify.py --target android --app notes --shots "$RUNNER_TEMP/field-shots"
         python3 agent/ui.py ui examples/notes/library-compact.json --on android --json > "$RUNNER_TEMP/library-android.jsonl"
         tools/cli replay "$RUNNER_TEMP/notes.json" --on android --json
         hosts/android/check-watch

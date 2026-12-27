@@ -656,17 +656,17 @@ ui.Scene.is_dragging	pkg/ui/step.blood	949	pub fn Scene.is_dragging<Msg>(w: Scen
 ui.Scene.drag_id	pkg/ui/step.blood	978	pub fn Scene.drag_id<Msg>(w: Scene<Msg>) -> ui.Id
 ui.Scene.step_with	pkg/ui/step.blood	1114	pub fn Scene.step_with<A, Msg: std.Storable, S: ui.engine.Backend, T: ui.engine.TextSystem>( mut w: ui.Scene<Msg>, app: A, mut shell: S, text: T, draw: |A, mut ui.View<Msg>| -> () from { draw }, ) -> ui.engine.FrameKind
 ui.Scene.step	pkg/ui/step.blood	1136	pub fn Scene.step<A: ui.App<Msg>, Msg, S: ui.engine.Backend, T: ui.engine.TextSystem>(mut w: ui.Scene<Msg>, app: A, mut shell: S, text: T) -> ui.engine.FrameKind
-ui.dispatch_with	pkg/ui/step.blood	3579	pub fn dispatch_with<A, Msg: std.Clone + std.Storable>( mut w: ui.Scene<Msg>, mut app: A, move msg: Msg, draw: |A, mut ui.View<Msg>| -> () from { draw }, on: |mut A, move Msg, move ui.Cmds<Msg>| -> ui.Cmds<Msg> from { w, msg, on }, )
-ui.dispatch	pkg/ui/step.blood	3609	pub fn dispatch<A: ui.App<Msg>, Msg: std.Clone>(mut w: ui.Scene<Msg>, mut app: A, msg: Msg)
-ui.Scene.dispatch_pick_with	pkg/ui/step.blood	3647	pub fn Scene.dispatch_pick_with<A, Msg: std.Clone + std.Storable>( mut w: Scene<Msg>, mut app: A, p: ui.authority.Pick, draw: |A, mut ui.View<Msg>| -> () from { draw }, on: |mut A, move Msg, move ui.Cmds<Msg>| -> ui.Cmds<Msg> from { w, on }, )
-ui.Scene.dispatch_pick	pkg/ui/step.blood	3677	pub fn Scene.dispatch_pick<A: App<Msg>, Msg: std.Clone>(mut w: Scene<Msg>, mut app: A, p: ui.authority.Pick)
-ui.Scene.edit_field_with	pkg/ui/step.blood	3735	pub fn Scene.edit_field_with<A, Msg: std.Clone + std.Storable>( mut w: Scene<Msg>, mut app: A, id: ui.Id, change: ui.FieldChange, draw: |A, mut ui.View<Msg>| -> () from { draw }, on: |mut A, move Msg, move ui.Cmds<Msg>| -> ui.Cmds<Msg> from { w, on }, ) -> bool
-ui.Scene.edit_field	pkg/ui/step.blood	3768	pub fn Scene.edit_field<A: App<Msg>, Msg: std.Clone>(mut w: Scene<Msg>, mut app: A, id: ui.Id, change: ui.FieldChange) -> bool
-ui.Scene.rebase_clock	pkg/ui/step.blood	4093	pub fn Scene.rebase_clock<Msg>(mut w: ui.Scene<Msg>, now_ns: u64)
-ui.Scene.input_with	pkg/ui/step.blood	4515	pub fn Scene.input_with<A, Msg: std.Clone + std.Storable>( mut w: ui.Scene<Msg>, mut app: A, ev: ui.Input, draw: |A, mut ui.View<Msg>| -> () from { draw }, on: |mut A, move Msg, move ui.Cmds<Msg>| -> ui.Cmds<Msg> from { w, on }, )
-ui.Scene.input	pkg/ui/step.blood	4546	pub fn Scene.input<A: ui.App<Msg>, Msg: std.Clone>(mut w: ui.Scene<Msg>, mut app: A, ev: ui.Input)
-ui.Scene.input_serial	pkg/ui/step.blood	4552	pub fn Scene.input_serial<A: App<Msg>, Msg: std.Clone>(mut w: Scene<Msg>, mut app: A, ev: Input, serial: u64)
-ui.Scene.input_serial_with	pkg/ui/step.blood	4561	pub fn Scene.input_serial_with<A, Msg: std.Clone + std.Storable>( mut w: Scene<Msg>, mut app: A, ev: Input, serial: u64, draw: |A, mut ui.View<Msg>| -> () from { draw }, on: |mut A, move Msg, move ui.Cmds<Msg>| -> ui.Cmds<Msg> from { w, on }, )
+ui.dispatch_with	pkg/ui/step.blood	3633	pub fn dispatch_with<A, Msg: std.Clone + std.Storable>( mut w: ui.Scene<Msg>, mut app: A, move msg: Msg, draw: |A, mut ui.View<Msg>| -> () from { draw }, on: |mut A, move Msg, move ui.Cmds<Msg>| -> ui.Cmds<Msg> from { w, msg, on }, )
+ui.dispatch	pkg/ui/step.blood	3663	pub fn dispatch<A: ui.App<Msg>, Msg: std.Clone>(mut w: ui.Scene<Msg>, mut app: A, msg: Msg)
+ui.Scene.dispatch_pick_with	pkg/ui/step.blood	3701	pub fn Scene.dispatch_pick_with<A, Msg: std.Clone + std.Storable>( mut w: Scene<Msg>, mut app: A, p: ui.authority.Pick, draw: |A, mut ui.View<Msg>| -> () from { draw }, on: |mut A, move Msg, move ui.Cmds<Msg>| -> ui.Cmds<Msg> from { w, on }, )
+ui.Scene.dispatch_pick	pkg/ui/step.blood	3731	pub fn Scene.dispatch_pick<A: App<Msg>, Msg: std.Clone>(mut w: Scene<Msg>, mut app: A, p: ui.authority.Pick)
+ui.Scene.edit_field_with	pkg/ui/step.blood	3789	pub fn Scene.edit_field_with<A, Msg: std.Clone + std.Storable>( mut w: Scene<Msg>, mut app: A, id: ui.Id, change: ui.FieldChange, draw: |A, mut ui.View<Msg>| -> () from { draw }, on: |mut A, move Msg, move ui.Cmds<Msg>| -> ui.Cmds<Msg> from { w, on }, ) -> bool
+ui.Scene.edit_field	pkg/ui/step.blood	3822	pub fn Scene.edit_field<A: App<Msg>, Msg: std.Clone>(mut w: Scene<Msg>, mut app: A, id: ui.Id, change: ui.FieldChange) -> bool
+ui.Scene.rebase_clock	pkg/ui/step.blood	4147	pub fn Scene.rebase_clock<Msg>(mut w: ui.Scene<Msg>, now_ns: u64)
+ui.Scene.input_with	pkg/ui/step.blood	4569	pub fn Scene.input_with<A, Msg: std.Clone + std.Storable>( mut w: ui.Scene<Msg>, mut app: A, ev: ui.Input, draw: |A, mut ui.View<Msg>| -> () from { draw }, on: |mut A, move Msg, move ui.Cmds<Msg>| -> ui.Cmds<Msg> from { w, on }, )
+ui.Scene.input	pkg/ui/step.blood	4600	pub fn Scene.input<A: ui.App<Msg>, Msg: std.Clone>(mut w: ui.Scene<Msg>, mut app: A, ev: ui.Input)
+ui.Scene.input_serial	pkg/ui/step.blood	4606	pub fn Scene.input_serial<A: App<Msg>, Msg: std.Clone>(mut w: Scene<Msg>, mut app: A, ev: Input, serial: u64)
+ui.Scene.input_serial_with	pkg/ui/step.blood	4615	pub fn Scene.input_serial_with<A, Msg: std.Clone + std.Storable>( mut w: Scene<Msg>, mut app: A, ev: Input, serial: u64, draw: |A, mut ui.View<Msg>| -> () from { draw }, on: |mut A, move Msg, move ui.Cmds<Msg>| -> ui.Cmds<Msg> from { w, on }, )
 ui.CaretUnit	pkg/ui/text/edit_core.blood	11	pub enum CaretUnit { Grapheme, Word, Line }
 ui.EditKey	pkg/ui/text/edit_core.blood	15	pub enum EditKey {\nPass\nMove { unit: ui.CaretUnit, right: bool, extend: bool }\nDelete { unit: ui.CaretUnit, right: bool }\nSelectAll\nCopy\nCut\nPaste\nUndo\nRedo\n}
 ui.edit_key	pkg/ui/text/edit_core.blood	31	pub fn edit_key(key: ui.KeyIn, mods: ui.Mods) -> ui.EditKey

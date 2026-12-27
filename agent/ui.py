@@ -147,6 +147,9 @@ class Host(Transport):
             self.activate(node)
         elif op == "type":
             xdo("type", "--delay", "45", "--", text)
+        elif op == "select":
+            count = int(text or 0)
+            xdo("key", "--delay", "15", "Home", *(["shift+Right"] * count))
         else:
             xdo("key", {"left": "Left", "end": "End", "enter": "Return", "back": "Escape"}[op])
         time.sleep(.075)

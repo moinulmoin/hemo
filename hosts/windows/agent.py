@@ -26,6 +26,8 @@ def windows_api():
     api.PostMessageW.argtypes = [w.HWND, w.UINT, w.WPARAM, w.LPARAM]
     api.MapWindowPoints.argtypes = [w.HWND, w.HWND, c.POINTER(w.POINT), w.UINT]
     api.GetDpiForWindow.argtypes = [w.HWND]
+    api.SetForegroundWindow.argtypes = [w.HWND]
+    api.keybd_event.argtypes = [w.BYTE, w.BYTE, w.DWORD, c.c_void_p]
 
 
 def window(proc):
@@ -51,9 +53,11 @@ def frame(proc, hwnd):
     return json.loads(line)
 
 
-def target(hwnd, node):
+def target(hwnd, node, action):
     scale = api.GetDpiForWindow(hwnd) / 96
-    point = w.POINT(round(node["x"] * scale), round(node["y"] * scale))
+    x = action.get("x", node["x"])
+    y = action.get("y", node["y"])
+    point = w.POINT(round(x * scale), round(y * scale))
     child = api.ChildWindowFromPointEx(hwnd, point, 7)
     if not child:
         raise ValueError("target outside client area")
@@ -88,10 +92,25 @@ def request(proc, hwnd, action):
         node = next((n for n in state["nodes"] if n["uid"] == action["uid"]), None)
         if not node:
             raise ValueError("stale target")
-        child, xy = target(hwnd, node)
+        child, xy = target(hwnd, node, action)
         if op == "tap":
             api.SendMessageW(child, 513, 1, xy)
             api.SendMessageW(child, 514, 0, xy)
+        elif op == "select":
+            if not node["focused"] or node["role"] != 8:
+                raise ValueError("expected focused editor")
+            count = int(action.get("text") or 0)
+            api.SetForegroundWindow(hwnd)
+            time.sleep(.05)
+            api.keybd_event(0x10, 0, 0, None)
+            time.sleep(.05)
+            api.SendMessageW(child, 256, 36, 1)
+            api.SendMessageW(child, 257, 36, 1)
+            for _ in range(count):
+                api.SendMessageW(child, 256, 39, 1)
+                api.SendMessageW(child, 257, 39, 1)
+            time.sleep(.05)
+            api.keybd_event(0x10, 0, 2, None)
         elif not node["focused"] or node["role"] != 8:
             raise ValueError("expected focused editor")
         elif op in ("type", "enter"):

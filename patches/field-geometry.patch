@@ -1,0 +1,202 @@
+diff --git a/pkg/ui/android/host/native_activity.c b/pkg/ui/android/host/native_activity.c
+index 59b30cc..86f4e4f 100644
+--- a/pkg/ui/android/host/native_activity.c
++++ b/pkg/ui/android/host/native_activity.c
+@@ -1288,6 +1288,21 @@ BLOOD_ANDROID_EXPORT float blood_ui_measure_text(
+     return width;
+ }
+ 
++BLOOD_ANDROID_EXPORT uint64_t blood_ui_field_offsets(
++    uint64_t host,
++    const uint8_t *text_ptr,
++    uint64_t text_len,
++    float size_pt,
++    uint64_t face,
++    const uint64_t *bytes_ptr,
++    uint64_t bytes_len,
++    float *out_ptr,
++    uint64_t out_len) {
++    (void)host; (void)text_ptr; (void)text_len; (void)size_pt; (void)face;
++    (void)bytes_ptr; (void)bytes_len; (void)out_ptr; (void)out_len;
++    return 0;
++}
++
+ BLOOD_ANDROID_EXPORT uint64_t blood_ui_image(uint64_t host, uint64_t id,
+     const uint8_t *rgba, uint64_t len, uint64_t w, uint64_t h) {
+     BloodAndroidHost *s = blood_android_borrow_lookup_pinned(host);
+diff --git a/pkg/ui/field_geometry_tests.blood b/pkg/ui/field_geometry_tests.blood
+new file mode 100644
+index 0000000..04fa747
+--- /dev/null
++++ b/pkg/ui/field_geometry_tests.blood
+@@ -0,0 +1,81 @@
++/// Regression tests for automatic shaped stops on single-line Scene fields that never call
++/// `TextField.layout` (search fields, composers, and other `View.field` / `View.text_field` sites).
++namespace ui.field_geometry_tests
++
++priv struct App {
++    text: str
++}
++
++priv enum Msg { Noop }
++
++priv fn set_value(move _value: str) -> Msg { .Noop }
++
++priv fn set_change(move _change: ui.FieldChange) -> Msg { .Noop }
++
++priv fn draw_app(s: App, mut v: ui.View<Msg>) {
++    v.col("root", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(12.0) }, |mut v| {
++        let spec = ui.FieldSpec { font: .Some(ui.Font.sized(15.0, ui.FACE_REGULAR)) }
++        v.field("simple", "Simple", s.text, spec, set_value)
++        let caller = ui.TextField {}
++        caller.set(s.text)
++        v.text_field("caller", "Caller", caller, spec, set_change)
++    })
++}
++
++priv fn field_at(w: ui.Scene<Msg>, id: ui.Id) -> Option<ui.engine.FieldBinding> {
++    for f in w.slab.v.fields {
++        if f.id == id { return .Some(f) }
++    }
++    .None
++}
++
++priv fn check_text(mut sh: ui.Window, text: str) needs { ui.WindowHost } {
++    let w = ui.Scene.open<Msg>(64u64, 360.0, 140.0)
++    w.prefer(.Instant)
++    let _ = w.step_host_with(App { text: text.clone() }, mut sh, draw_app)
++    let simple_id = ui.key("root").child("simple")
++    let caller_id = ui.key("root").child("caller")
++    let .Some(simple) = field_at(w, simple_id) else { assert false; return }
++    let .Some(caller) = field_at(w, caller_id) else { assert false; return }
++
++    let graphemes: u64 = 0u64
++    let at: u64 = 0u64
++    while at < text.len {
++        at = text.next_grapheme(at)
++        graphemes += 1u64
++    }
++    assert simple.stop_count == (graphemes + 1u64).to_u32()
++    assert caller.stop_count == simple.stop_count
++    assert simple.first_stop + simple.stop_count <= w.slab.v.field_stops.len().to_u32()
++    assert caller.first_stop + caller.stop_count <= w.slab.v.field_stops.len().to_u32()
++
++    let first = simple.first_stop.to_u64()
++    let stops = w.slab.v.field_stops.view_of()
++    assert stops[first].byte == 0u64 && stops[first].x == 0.0
++    assert stops[first + graphemes].byte == text.len
++    for k in 0..graphemes {
++        assert stops[first + k + 1u64].byte > stops[first + k].byte
++        assert stops[first + k + 1u64].x > stops[first + k].x
++    }
++    let narrow = stops[first + 2u64].x - stops[first + 1u64].x
++    let wide = stops[first + 9u64].x - stops[first + 8u64].x
++    assert narrow > 0.0 && wide > narrow * 1.5
++
++    let probe_x = stops[first + 3u64].x + 0.1
++    let hit = ui.engine.field_hit_stops(w.slab.v.field_stops.view_of(), simple.first_stop, simple.stop_count, probe_x)
++    assert hit == stops[first + 3u64].byte.to_u32()
++    assert ui.engine.field_stops_width(w.slab.v.field_stops.view_of(), simple.first_stop, simple.stop_count) > 0.0
++    let caller_first = caller.first_stop.to_u64()
++    assert stops[caller_first + 9u64].x - stops[caller_first + 8u64].x > narrow * 1.5
++}
++
++test "single-line Scene fields auto-shape caret, selection, and click stops without TextField.layout" {
++    provide { ui.WindowHost } {
++        if ui.host_capabilities().is_empty() { return }
++        let sh = ui.Window.open(360.0, 140.0, "field-geometry", .Dark, .Headless {})
++        defer sh.close()
++        assert sh.is_open()
++        check_text(mut sh, "illicit WWW")
++        check_text(mut sh, "illicit 日本 😀 WWW")
++    }
++}
+diff --git a/pkg/ui/ios/BloodViewController.m b/pkg/ui/ios/BloodViewController.m
+index af48ea2..55260b4 100644
+--- a/pkg/ui/ios/BloodViewController.m
++++ b/pkg/ui/ios/BloodViewController.m
+@@ -80,6 +80,13 @@ float blood_ui_measure_text(uint64_t h, const uint8_t *p, uint64_t n, float pt,
+     return ui_metal_measure_text(surface(h).renderer, p, n, pt, (uint32_t)weight, family, len);
+ }
+ 
++uint64_t blood_ui_field_offsets(uint64_t h, const uint8_t *text, uint64_t len, float pt,
++                                uint64_t face, const uint64_t *bytes, uint64_t count,
++                                float *out, uint64_t out_len) {
++    (void)h; (void)text; (void)len; (void)pt; (void)face; (void)bytes; (void)count; (void)out; (void)out_len;
++    return 0;
++}
++
+ uint64_t blood_ui_font_metrics(uint64_t h, float size_pt, uint64_t face, float *out, uint64_t out_cap) {
+     BloodSurface *s = surface(h);
+     if (!s || !s.renderer || !out || out_cap < 4u || face > UINT32_MAX) return 0;
+diff --git a/pkg/ui/step.blood b/pkg/ui/step.blood
+index 9a033f3..2104a0a 100644
+--- a/pkg/ui/step.blood
++++ b/pkg/ui/step.blood
+@@ -1145,12 +1145,66 @@ pub fn Scene.step<A: ui.App<Msg>, Msg, S: ui.engine.Backend, T: ui.engine.TextSy
+ 
+ namespace ui.engine
+ 
++/// Fills shaped `GlyphStop`s for declared single-line Scene fields that arrived without a
++/// `TextField.layout` call, so caret, selection, and pointer geometry use real glyph advances.
++fn auto_shape_field_stops<Msg>(mut w: ui.Scene<Msg>, text: HostText) needs { ui.WindowHost } {
++    if text.handle == 0u64 { return }
++    let d = w.slab.v.decl
++    let count = w.slab.v.fields.len()
++    for i in 0..count {
++        let f = w.slab.v.fields[i]
++        if f.stop_count != 0u32 || f.value_len == 0u32 { continue }
++        if !(f.kind is .SingleLine) || !(f.input_owner is .Scene) { continue }
++        let node = f.node.to_u64()
++        if node >= d.len() || node >= d.font.len() || node >= d.text_at.len() { continue }
++        let at = d.text_at[node].to_u64()
++        let len = f.value_len.to_u64()
++        if at > d.bytes.len() || len > d.bytes.len() - at { continue }
++        let scrolled = false
++        let pnode = d.parent[node]
++        while pnode != ui.NO_NODE {
++            let px = pnode.to_u64()
++            if px >= d.kind.len() { break }
++            if d.kind[px] is .Scroll || d.kind[px] is .List { at: _ } {
++                scrolled = true
++                break
++            }
++            pnode = d.parent[px]
++        }
++        if scrolled { continue }
++        let all: [u8] = d.bytes.view_of()
++        let buf: Vec<u8> = Vec.with_capacity<u8>(len)
++        buf.push_bytes(all[at..at + len])
++        let stops: Vec<u64> = Vec.with_capacity<u64>(len + 1u64)
++        stops.push(0u64)
++        let p: u64 = 0u64
++        while p < len {
++            let next = ui.next_utf8_cluster(buf.view_of(), p, len)
++            p = if next > p { next } else { p + 1u64 }
++            stops.push(p)
++        }
++        let xs: Vec<f32> = Vec.with_capacity<f32>(stops.len())
++        let font = d.font[node]
++        let got = ui.host_field_offsets(
++            text.handle, buf, font.effective_pt(), font.measure_key().to_u64(), stops, mut xs,
++        )
++        if got != stops.len() { continue }
++        let first = w.slab.v.field_stops.len().to_u32()
++        for k in 0..stops.len() {
++            w.slab.v.field_stops.push(ui.authority.GlyphStop { byte: stops[k], x: xs[k] })
++        }
++        w.slab.v.fields[i].first_stop = first
++        w.slab.v.fields[i].stop_count = got.to_u32()
++    }
++}
++
+ fn step_finish_host<Msg, S: ui.engine.Backend>(
+     mut w: ui.Scene<Msg>,
+     mut shell: S,
+     text: HostText,
+     ctx: ui.StepCtx,
+ ) -> FrameKind needs { ui.WindowHost } {
++    auto_shape_field_stops(mut w, text)
+     provide { LiveHostText(text) } { w.step_finish_ops(mut shell, NoText {}, ctx) }
+ }
+ 
