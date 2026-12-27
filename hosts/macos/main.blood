@@ -6,7 +6,7 @@ fn shell(r: Runtime, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
     spec.motion = if r.env.reduced_motion { .Reduced } else { .Full }
     sh.window_with(ui.app.MAIN, app_title(), spec)
     if pending_count(r) > 0 { sh.every("services", std.time.millis(16), .Host(.ServiceTick)) }
-    sh.on_change(|info| .Host(.Window(info.w, info.focused)))
+    sh.on_change(|info| .Host(.Window(info.w, info.h, info.focused)))
 }
 fn update(mut r: Runtime, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     ui.App.on(mut r, msg, mut cmds)

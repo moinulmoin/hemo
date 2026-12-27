@@ -43,13 +43,14 @@ All four apps generate the exact same deterministic dataset locally at startup (
     10. `Hemo Core` (80 messages, avatar `HC`, unread 0, last timestamp `Dec 21`)
     11. `Family` (40 messages, avatar `FM`, unread 0, last timestamp `Dec 19`)
 
-- **Message template corpus** (16 deterministic varied-length templates cycling with `i % 16`, containing ASCII, short/medium/long prose, emoji, CJK, Arabic, Hangul, Cyrillic, and accented Latin):
-  - Index `i` (`0..9999` for Engineering):
-    - `sender`: `i % 3 == 0` is outgoing (`me`), else incoming (`them`).
-    - `author`: if incoming, cycles `["Alex", "Maya", "Yuki", "Omar", "Sara"]` by `(i / 2) % 5`.
-    - `time`: `HH:MM` computed deterministically from `i` (e.g. `((i / 4) % 24)` and `((i * 7) % 60)`).
-    - `body`: template `TEMPLATES[i % 16]` with `" (#${i + 1})"` appended so every message is unique and searchable by number.
-  - Same 16 templates verbatim in Hemo, Electron, Tauri, and Flutter.
+- **Message corpus** (realistic per-chat conversations, deterministic):
+  - **No visible `(#N)` suffixes** in message text, **no duplicate previews** across the 12 sidebar chats, **no benchmark/meta self-references**, and **chronological timestamps** ending at each chat's latest sidebar timestamp.
+  - Each chat has a hidden message index (`id`, `1..count`) exposed in the UI node/accessibility key (`msg-${m.id}`) and searchable with `#N` in the sidebar search box for automated tests.
+  - `Engineering` (index `1`, 10,000 messages) cycles 16 realistic varied-length templates (`i % 16`) containing ASCII, short/medium/long prose, emoji (`👍`, `🚀`, `🎉🔥✨`, `✅`), Japanese, Arabic, Korean, Cyrillic, and accented Latin.
+  - The other 11 chats each have their own distinct 6-line conversation script and unique sidebar preview.
+  - `sender`: `i % 3 == 0` is outgoing (`me`), else incoming (`them`).
+  - `author`: for direct chats uses the contact's first name; for group chats cycles `["Alex", "Maya", "Yuki", "Omar", "Sara"]` by `(i / 2) % 5`.
+  - Same templates and per-chat scripts verbatim in Hemo, Electron, Tauri, and Flutter.
 
 ## 3. Required Features (Same Across All 4 Frameworks)
 

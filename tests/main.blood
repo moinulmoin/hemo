@@ -79,7 +79,7 @@ pub fn main() -> u8 {
         let rt = ui.app.Runner.open_headless<ui.app.Main, Msg>()
         defer rt.close()
         assert rt.next(mut r, shell, desktop_draw, update)
-        assert rt.send(mut r, ui.app.MAIN, .Host(.Window(720.0, true)), update)
+        assert rt.send(mut r, ui.app.MAIN, .Host(.Window(720.0, 480.0, true)), update)
         assert r.active && r.env.size is .Regular
         assert rt.send(mut r, ui.app.MAIN, .Host(.Paused), update)
         assert !r.active

@@ -7,7 +7,8 @@ struct State {
     browsing: bool = false
     query: ui.TextField = ui.TextField {}
     composer: ui.TextField = ui.TextField {}
-    view_h: f32 = 580.0
+    view_h: f32 = DEFAULT_VIEW_H
+    wrap_w: f32 = BUBBLE_INNER_MAX
     next_msg_id: u64 = 20000u64
     send_count: u64 = 0u64
 }
@@ -53,9 +54,39 @@ fn palette() -> Palette {
     }
 }
 
+// Thread chrome: the timeline fills what the header, its rule, the composer rule, and the composer leave.
+const HEADER_PAD_WIDE: f32 = 12.0
+const HEADER_PAD_COMPACT: f32 = 30.0
+const HEADER_INNER_H: f32 = 40.0
+const HEADER_PAD_BOTTOM: f32 = 12.0
+const COMPOSER_H: f32 = 60.0
+const RULES_H: f32 = 2.0
+const DEFAULT_VIEW_H: f32 = 474.0
+
+fn header_h(wide: bool) -> f32 {
+    (if wide { HEADER_PAD_WIDE } else { HEADER_PAD_COMPACT }) + HEADER_INNER_H + HEADER_PAD_BOTTOM
+}
+
+fn timeline_h(win_h: f32, wide: bool) -> f32 {
+    let h = win_h - header_h(wide) - COMPOSER_H - RULES_H
+    if h < 120.0 { 120.0 } else { h }
+}
+
+// Fonts pin their line pitch so message rows measure the same on every platform.
+fn font_with_line(pt: f32, face: u8, line_h: f32) -> ui.Font {
+    ui.Font {
+        size_pt: pt
+        scale: pt / 13.0
+        face
+        explicit_face: true
+        line_height: line_h
+        trim_line_height: false
+    }
+}
+
 fn init(launch: Launch) -> State {
     let chats = seed_chats()
-    ensure_chat_loaded(mut chats[0u64], 580.0)
+    ensure_chat_loaded(mut chats[0u64], DEFAULT_VIEW_H, BUBBLE_INNER_MAX)
     State {
         session: launch.session
         chats: move chats
@@ -73,7 +104,7 @@ fn open_chat(mut s: State, idx: u64) {
     if idx >= s.chats.len() { return }
     s.current = idx
     s.chats[idx].unread = 0u64
-    ensure_chat_loaded(mut s.chats[idx], s.view_h)
+    ensure_chat_loaded(mut s.chats[idx], s.view_h, s.wrap_w)
     s.browsing = false
 }
 
@@ -82,12 +113,12 @@ fn send_message(mut s: State) {
     if text.len == 0u64 { return }
     let idx = s.current
     if idx >= s.chats.len() { return }
-    ensure_chat_loaded(mut s.chats[idx], s.view_h)
+    ensure_chat_loaded(mut s.chats[idx], s.view_h, s.wrap_w)
     s.next_msg_id += 1u64
     s.send_count += 1u64
     let m = (s.send_count * 3u64) % 60u64
     let time = "09:${pad2((42u64 + m / 10u64) % 60u64)}"
-    let est_h = estimate_row_h(text, true)
+    let est_h = estimate_row_h(text, s.wrap_w)
     let id = s.next_msg_id
     s.chats[idx].messages.push(MsgItem {
         id
@@ -113,6 +144,22 @@ fn send_message(mut s: State) {
     }
 }
 
+fn resize_window(mut s: State, w: f32, h: f32) {
+    let wide = w >= 600.0
+    let view_h = timeline_h(h, wide)
+    let wrap_w = wrap_width(w, wide)
+    let height_changed = view_h != s.view_h
+    let width_changed = wrap_w != s.wrap_w
+    if !height_changed && !width_changed { return }
+    s.view_h = view_h
+    s.wrap_w = wrap_w
+    for i in 0..s.chats.len() {
+        if !s.chats[i].loaded { continue }
+        if width_changed { reflow_chat(mut s.chats[i], view_h, wrap_w) }
+        else if height_changed { retune_vlist(mut s.chats[i].vlist, view_h) }
+    }
+}
+
 fn on(mut s: State, msg: Msg, mut _cmds: ui.Cmds<Msg>, mut _out: Vec<Request>) {
     match msg {
         .SelectChat(idx) => open_chat(mut s, idx)
@@ -123,6 +170,7 @@ fn on(mut s: State, msg: Msg, mut _cmds: ui.Cmds<Msg>, mut _out: Vec<Request>) {
         .Scroll(dy) => { let _ = s.chats[s.current].vlist.scroll_by(dy) }
         .ScrollTop => { let _ = s.chats[s.current].vlist.scroll_to(0) }
         .ScrollBottom => { let _ = s.chats[s.current].vlist.scroll_to(s.chats[s.current].vlist.rows.total()) }
+        .Host(.Window(w, h, _)) => resize_window(mut s, w, h)
         .Host(.Back) => {
             if !s.browsing { s.browsing = true }
             else if s.query.value.len > 0u64 { s.query.set("") }
@@ -145,7 +193,7 @@ fn draw(s: State, env: Env, mut v: ui.View<Msg>) {
             v.decorative()
         }
         if wide || !s.browsing {
-            draw_thread(s, mut v, p, wide, env.platform is .MacOS)
+            draw_thread(s, mut v, p, wide)
         }
     }
 }
@@ -240,22 +288,24 @@ fn draw_chat_row(mut v: ui.View<Msg>, c: Chat, idx: u64, selected: bool, p: Pale
     }
 }
 
-fn draw_thread(s: State, mut v: ui.View<Msg>, p: Palette, wide: bool, is_mac: bool) {
+fn draw_thread(s: State, mut v: ui.View<Msg>, p: Palette, wide: bool) {
     let c = s.chats[s.current]
-    let top_pad = if is_mac && !wide { 30.0 } else { 12.0 }
+    let top_pad = if wide { HEADER_PAD_WIDE } else { HEADER_PAD_COMPACT }
     v.col("thread", ui.Box { h: .Fill }) { mut v =>
         // Header
         let hdr_st = v.style(ui.Style {
             bg: .Some(p.rail)
-            pad: ui.Insets { top: top_pad, left: 16.0, right: 16.0, bottom: 12.0 }
+            pad: ui.Insets { top: top_pad, left: 16.0, right: 16.0, bottom: HEADER_PAD_BOTTOM }
         })
-        v.row("header", ui.Box { align: .Center, gap: 10.0, style: hdr_st }) { mut v =>
+        v.row("header", ui.Box { h: .Fixed(header_h(wide)), align: .Center, gap: 10.0, style: hdr_st }) { mut v =>
             if !wide {
                 let back_st = v.style(ui.Style {
+                    bg: .Some(ui.Color.clear())
                     color: .Some(p.accent)
                     radius: 8.0
                     pad: ui.Insets.xy(8.0, 6.0)
                     hover_bg: .Some(p.surface)
+                    pressed_bg: .Some(p.line)
                     font: ui.Font.sized(14.0, ui.FACE_SEMIBOLD)
                 })
                 v.button_styled("back", "‹ Chats", back_st, .Browse)
@@ -269,9 +319,9 @@ fn draw_thread(s: State, mut v: ui.View<Msg>, p: Palette, wide: bool, is_mac: bo
                 v.text_box("ini", c.initials, .Fill, .Hug, ini_st)
             }
         v.col("info", ui.Box { w: .Fill, h: .Hug, gap: 1.0 }) { mut v =>
-            let name_st = v.style(ui.Style { color: .Some(p.ink), font: ui.Font.sized(16.0, ui.FACE_SEMIBOLD) })
+            let name_st = v.style(ui.Style { color: .Some(p.ink), font: font_with_line(16.0, ui.FACE_SEMIBOLD, 22.0) })
             v.text("name", c.name, name_st)
-            let sub_st = v.style(ui.Style { color: .Some(p.muted), font: ui.Font.sized(12.0, ui.FACE_REGULAR) })
+            let sub_st = v.style(ui.Style { color: .Some(p.muted), font: font_with_line(12.0, ui.FACE_REGULAR, 17.0) })
             let label = if c.count == 1u64 { "1 message" } else { "${c.count} messages" }
             v.text("sub", label, sub_st)
         }
@@ -351,7 +401,7 @@ fn draw_thread(s: State, mut v: ui.View<Msg>, p: Palette, wide: bool, is_mac: bo
 
 fn draw_bubble(mut v: ui.View<Msg>, m: MsgItem, row_ix: u64, p: Palette) {
     let row_st = v.style(ui.Style { pad: ui.Insets.xy(0.0, 4.0) })
-    v.row_at("msg", row_ix, ui.Box {
+    v.row_at("msg-${m.id}", row_ix, ui.Box {
         h: .Hug
         justify: if m.from_me { .End } else { .Start }
         style: row_st
@@ -365,18 +415,18 @@ fn draw_bubble(mut v: ui.View<Msg>, m: MsgItem, row_ix: u64, p: Palette) {
         v.col("bubble", ui.Box { w: .Hug, max_w: 480.0, gap: 3.0, style: b_st }) { mut v =>
             v.row("meta", ui.Box { w: .Hug, align: .Center, gap: 10.0 }) { mut v =>
                 if !m.from_me {
-                    let auth_st = v.style(ui.Style { color: .Some(p.accent), font: ui.Font.sized(11.0, ui.FACE_SEMIBOLD) })
+                    let auth_st = v.style(ui.Style { color: .Some(p.accent), font: font_with_line(11.0, ui.FACE_SEMIBOLD, 14.0) })
                     v.text("author", m.author, auth_st)
                 }
                 let time_st = v.style(ui.Style {
                     color: .Some(if m.from_me { ui.Color.from_rgb(0xdbeafeu32, 0.85) } else { p.muted })
-                    font: ui.Font.sized(10.0, ui.FACE_REGULAR)
+                    font: font_with_line(10.0, ui.FACE_REGULAR, 14.0)
                 })
                 v.text("time", m.time, time_st)
             }
             let body_st = v.style(ui.Style {
                 color: .Some(if m.from_me { p.white } else { p.ink })
-                font: ui.Font.sized(14.0, ui.FACE_REGULAR)
+                font: font_with_line(14.0, ui.FACE_REGULAR, 20.0)
             })
             v.text("body", m.body, body_st)
         }

@@ -34,7 +34,7 @@ pub fn ios_event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: u64,
     }
     if kind == ui.engine.EV_RESIZE {
         h.app.env.height = b.to_f32() / 16.0
-        ui.dispatch(mut h.surface.window, mut h.app, .Host(.Window(a.to_f32() / 16.0, true)))
+        ui.dispatch(mut h.surface.window, mut h.app, .Host(.Window(a.to_f32() / 16.0, b.to_f32() / 16.0, true)))
     }
     if kind == ui.engine.EV_COMMIT {
         ui.ios.route(mut h.surface.window, mut h.app, ui.engine.HostEvent { kind: ui.ios.EV_SELECT, mods: 0, a: 0, b: 2147483647, t_ns: now_ns })

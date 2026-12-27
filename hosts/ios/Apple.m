@@ -198,6 +198,9 @@ void apple_save(const uint8_t *bytes, uint64_t n) {
 }
 void apple_begin(uint64_t session, bool dark) {
     isDark = dark;
+#if TARGET_OS_IOS
+    surface.window.overrideUserInterfaceStyle = isDark ? UIUserInterfaceStyleDark : UIUserInterfaceStyleLight;
+#endif
     if (session != current || !fields) {
         for (Field *f in fields.allValues) [f.box removeFromSuperview];
         current = session;
