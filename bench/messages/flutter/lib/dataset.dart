@@ -511,8 +511,8 @@ const String messagesDatasetJson = r'''{
   },
   {
    "id": 10,
-   "name": "Hemo Core",
-   "initials": "HC",
+   "name": "ONeg Core",
+   "initials": "OC",
    "accent": "#e11d48",
    "unread": 0,
    "time": "Dec 21",

@@ -1,5 +1,5 @@
 /* Messages benchmark UI shared by the Electron and Tauri apps.
-   State and layout follow examples/messages (Hemo): the timeline is a Fenwick-backed virtual
+   State and layout follow examples/messages (ONeg): the timeline is a Fenwick-backed virtual
    list that starts every row at its estimated height and replaces that with the height layout
    measured, keeping the anchor row still and the tail pinned. */
 (() => {

@@ -578,7 +578,7 @@ fn seed_chats() -> Vec<Chat> {
     chats.push(Chat { id: 7u64, name: "Yuki Tanaka", initials: "YT", accent: 0x14b8a6u32, unread: 0u64, time: "Mon", count: 24u64, preview: preview_of("See you at the meeting next week!") })
     chats.push(Chat { id: 8u64, name: "Omar Hassan", initials: "OH", accent: 0x6366f1u32, unread: 0u64, time: "Sun", count: 15u64, preview: preview_of("Great, I'll bring the projector too.") })
     chats.push(Chat { id: 9u64, name: "Book Club", initials: "BC", accent: 0x84cc16u32, unread: 0u64, time: "Dec 22", count: 32u64, preview: preview_of("Finished Piranesi — what are we reading next?") })
-    chats.push(Chat { id: 10u64, name: "Hemo Core", initials: "HC", accent: 0xe11d48u32, unread: 0u64, time: "Dec 21", count: 72u64, preview: preview_of("Release notes are drafted for next week.") })
+    chats.push(Chat { id: 10u64, name: "ONeg Core", initials: "OC", accent: 0xe11d48u32, unread: 0u64, time: "Dec 21", count: 72u64, preview: preview_of("Release notes are drafted for next week.") })
     chats.push(Chat { id: 11u64, name: "Family", initials: "FM", accent: 0xa855f7u32, unread: 0u64, time: "Dec 19", count: 48u64, preview: preview_of("See you all on Sunday at 6!") })
     move chats
 }

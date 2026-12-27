@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Shared black-box behaviour test for the Messages apps.
 
-One identical script drives Hemo, Electron, Tauri and Flutter through the real
+One identical script drives ONeg, Electron, Tauri and Flutter through the real
 input path (clicks, typing, wheel, window resize) and checks the seven required
 features from SPEC.md on screenshots only: palette, selected row, unread badge,
 the 10k chat opened at the bottom with its newest bubble flush above the
@@ -10,7 +10,7 @@ per-chat drafts, search (including the removed #N shortcut and the empty state),
 narrow layout with the back button, and resize anchoring/tail pinning.
 
 Usage (Linux, inside Xvfb):
-  python3 bench/messages/behaviour.py --platform linux --apps hemo,electron,tauri,flutter \
+  python3 bench/messages/behaviour.py --platform linux --apps oneg,electron,tauri,flutter \
       --out behaviour-linux.json --shots /tmp/behaviour-shots
 """
 from __future__ import annotations
@@ -31,7 +31,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import run as R  # noqa: E402
 
-ALL_APPS = ["hemo", "electron", "tauri", "flutter"]
+ALL_APPS = ["oneg", "electron", "tauri", "flutter"]
 
 RAIL = (0x17, 0x1A, 0x21)
 BG = (0x11, 0x13, 0x18)

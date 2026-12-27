@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build bench/messages/dataset.json from examples/messages/data.blood.
 
-The Hemo Messages app is the reference: every rival reads the same chats, lines,
+The ONeg Messages app is the reference: every rival reads the same chats, lines,
 timestamps, authors and rules parsed straight from its source so the four apps
 show byte-identical content.
 """
@@ -10,7 +10,7 @@ import re
 import sys
 from pathlib import Path
 
-ROOT = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else Path(__file__).resolve().parents[1]
+ROOT = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else Path(__file__).resolve().parents[2]
 
 
 def graphemes(text):

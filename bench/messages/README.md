@@ -8,7 +8,7 @@ records the seven metrics plus per-process memory breakdowns and build sizes.
 that drives every app through the same clicks, typing, wheel and resize steps and
 checks the seven required features on screenshots only.
 
-The dataset is generated from Hemo's reference app, so all four apps show the
+The dataset is generated from ONeg's reference app, so all four apps show the
 same chats, lines, timestamps and authors:
 
 ```sh
@@ -24,14 +24,14 @@ The four apps are:
 
 | App | Release executable (paths from repo root) | Build command |
 |---|---|---|
-| Hemo | Linux `.hemo/linux/release/messages/Messages`<br>macOS `.hemo/macos/release/messages/Messages.app/Contents/MacOS/Messages`<br>Windows `.hemo/windows/release/messages/Messages.exe` | `bash tools/build <linux\|macos\|windows> release examples/messages` |
+| ONeg | Linux `.oneg/linux/release/messages/Messages`<br>macOS `.oneg/macos/release/messages/Messages.app/Contents/MacOS/Messages`<br>Windows `.oneg/windows/release/messages/Messages.exe` | `bash tools/build <linux\|macos\|windows> release examples/messages` |
 | Electron | Linux `bench/messages/electron/dist/Messages-linux-x64/Messages`<br>macOS `bench/messages/electron/dist/Messages-darwin-arm64/Messages.app/Contents/MacOS/Messages` (also accepts `Messages-darwin-x64`)<br>Windows `bench/messages/electron/dist/Messages-win32-x64/Messages.exe` | `cd bench/messages/electron && npm ci && npm run build` |
 | Tauri | Linux/macOS/Windows `bench/messages/tauri/target/release/messages` (`.exe` on Windows) | `cd bench/messages/tauri && cargo build --release --locked` |
 | Flutter | Linux `bench/messages/flutter/generated/build/linux/x64/release/bundle/messages`<br>macOS `bench/messages/flutter/generated/build/macos/Build/Products/Release/messages.app/Contents/MacOS/messages`<br>Windows `bench/messages/flutter/generated/build/windows/x64/runner/Release/messages.exe` | `cd bench/messages/flutter && python3 prepare.py && cd generated && flutter build <linux\|macos\|windows> --release` |
 
 Tauri is built as a production bundle: `bench/messages/tauri/Cargo.toml` enables the
 `custom-protocol` feature by default (as `tauri build` does) and sets
-`opt-level = "z"`, matching Hemo's `--opt z` release build, so a plain
+`opt-level = "z"`, matching ONeg's `--opt z` release build, so a plain
 `cargo build --release --locked` embeds the frontend and optimises for size.
 Flutter uses `ListView.builder(reverse: true)` with `itemExtentBuilder` giving
 each row its exact `TextPainter`-measured height (no estimates, no Fenwick
@@ -47,14 +47,14 @@ matched to the app by responsible pid and creation time, so Tauri's web view is
 counted and another app's helpers are not.
 
 Electron, Tauri and Flutter normalise one wheel event to a 200 pt jump
-(`bench/messages/web/messages.js`, `flutter/lib/main.dart`); Hemo's Linux X11
+(`bench/messages/web/messages.js`, `flutter/lib/main.dart`); ONeg's Linux X11
 host maps one notch to 24 pt, so the runner calibrates pixels per wheel event
 per app and scales wheel events per 60 Hz step to make every app travel 200 pt
 per step (see the scroll metric below).
 
-Download size for Hemo on macOS is the `Messages.app` bundle. The release
+Download size for ONeg on macOS is the `Messages.app` bundle. The release
 folder also contains `Messages.dmg` and generated sources, which are not part
-of the installed app and are not counted. On Linux the Hemo release output
+of the installed app and are not counted. On Linux the ONeg release output
 folder is measured as built (it includes the generated sources, about 22 KB
 compressed).
 
@@ -86,10 +86,10 @@ python3 -m pip install psutil mss
 - For headless runs: `xvfb-run`, `openbox`, `dbus-run-session`.
 - Fonts: `fonts-dejavu-core` so the dataset's Latin, Greek, Cyrillic and
   symbol strings render (CJK and right-to-left text are not in the dataset yet).
-- Mesa lavapipe/llvmpipe (`mesa-vulkan-drivers`) is enough for Hemo/Tauri;
+- Mesa lavapipe/llvmpipe (`mesa-vulkan-drivers`) is enough for ONeg/Tauri;
   Electron/Flutter may use GL/EGL via Mesa too. The runner detects software
   renderers and marks `software_gpu: true` with a warning in the Markdown.
-- Building Hemo additionally needs the packages from the root README
+- Building ONeg additionally needs the packages from the root README
   (`clang-19`, `lld-19`, `patchelf`, `libcurl4-openssl-dev`, `libwayland-dev`,
   `wayland-protocols`, `libxkbcommon-dev`, `libfreetype-dev`, `libharfbuzz-dev`,
   `libfontconfig-dev`, `libibus-1.0-dev`, `libatk-bridge2.0-dev`, etc.) and
@@ -119,7 +119,7 @@ python3 -m pip install psutil mss pyobjc-framework-Quartz
   key events) use Quartz `CGEvent` via ctypes.
 - Building: Xcode Command Line Tools (and Xcode for Flutter), Node 24 for
   Electron, a stable Rust toolchain for Tauri, CocoaPods for Flutter macOS, and
-  `bash install` + `bash tools/build macos release examples/messages` for Hemo.
+  `bash install` + `bash tools/build macos release examples/messages` for ONeg.
 
 ### Windows
 
@@ -136,7 +136,7 @@ py -3 -m pip install psutil mss
 - Run from an interactive desktop session (not a Windows service/session 0) so
   screenshots and input injection work. For GDI screenshot fallback, no
   packages are needed.
-- Building Hemo on Windows needs Git Bash (`bash`) for `tools/build`; Electron
+- Building ONeg on Windows needs Git Bash (`bash`) for `tools/build`; Electron
   needs Node 24; Tauri needs Rust + MSVC build tools/WebView2; Flutter needs
   Flutter 3.50.4 + Visual Studio C++ desktop workload.
 
@@ -150,7 +150,7 @@ xvfb-run -a -s '-screen 0 1280x800x24' dbus-run-session -- bash -c '
   sleep 0.6
   python3 bench/messages/run.py \
     --platform linux \
-    --apps hemo,electron,tauri,flutter \
+    --apps oneg,electron,tauri,flutter \
     --rounds 8 \
     --idle-seconds 5 \
     --out results-linux.json \
@@ -180,12 +180,12 @@ those two numbers.
 xvfb-run -a -s '-screen 0 1280x800x24' dbus-run-session -- bash -c '
   openbox >/dev/null 2>&1 & sleep 0.8
   python3 bench/messages/behaviour.py --platform linux --build \
-    --apps hemo,electron,tauri,flutter \
+    --apps oneg,electron,tauri,flutter \
     --out behaviour-linux.json --markdown behaviour-linux.md --shots behaviour-shots/linux
 '
 
 python3 bench/messages/behaviour.py --platform macos --build \
-  --apps hemo,electron,tauri,flutter \
+  --apps oneg,electron,tauri,flutter \
   --out behaviour-macos.json --markdown behaviour-macos.md --shots behaviour-shots/macos
 ```
 
@@ -217,7 +217,7 @@ CLI options:
 | Option | Meaning |
 |---|---|
 | `--platform {linux,macos,windows}` | Required. Refuses other values. |
-| `--apps a,b,...` | Any subset of `hemo,electron,tauri,flutter`; default all four. Unknown names are refused. |
+| `--apps a,b,...` | Any subset of `oneg,electron,tauri,flutter`; default all four. Unknown names are refused. |
 | `--rounds N` | Default 8 (two full rotations for four apps); minimum 4. One fresh process per app per round. A count that is not a multiple of the app count is flagged as unbalanced. |
 | `--warmup N` | Unmeasured warm-up launches per app before round 1 (default 1, `0` disables). |
 | `--retries N` | Retries for a round whose status is not `ok` (default 1, `0` disables). |
@@ -425,9 +425,9 @@ would not be caught.
 
 Sizes are measured once per app after build:
 
-- **Hemo**: Linux `.hemo/linux/release/messages` and Windows
-  `.hemo/windows/release/messages`; macOS the `Messages.app` bundle
-  (`.hemo/macos/release/messages/Messages.app`), not the folder with the DMG.
+- **ONeg**: Linux `.oneg/linux/release/messages` and Windows
+  `.oneg/windows/release/messages`; macOS the `Messages.app` bundle
+  (`.oneg/macos/release/messages/Messages.app`), not the folder with the DMG.
 - **Electron**: `bench/messages/electron/dist/Messages-<platform>-<arch>` (nothing excluded).
 - **Tauri**: the single release binary.
 - **Flutter**: the release bundle directory (`bundle`, `Release`, or `messages.app` on macOS).
@@ -440,7 +440,7 @@ bytes and MB (`1e6` bytes) are stored in the JSON and per-app metadata. OS
 provided runtimes (WebView2, WKWebView, WebKitGTK, system libraries) are not
 included because only the app folder/binary is archived; Tauri's download
 excludes the OS web engine, Electron bundles Chromium and Flutter bundles its
-engine. Build leftovers inside the measured folder (e.g. Hemo's generated
+engine. Build leftovers inside the measured folder (e.g. ONeg's generated
 sources in the Linux release directory, about 22 KB compressed) are included.
 
 ## Copying prebuilt apps from CI and running with `--prebuilt`
@@ -450,7 +450,7 @@ uploads a tarball per platform (`messages-<platform>-prebuilt`) containing the
 built app paths **relative to the repository root**:
 
 ```
-.hemo/<platform>/release/messages/...                    # hemo
+.oneg/<platform>/release/messages/...                    # oneg
 bench/messages/electron/dist/...                         # electron
 bench/messages/tauri/target/release/messages[.exe]       # tauri
 bench/messages/flutter/generated/build/...               # flutter
@@ -463,7 +463,7 @@ mkdir -p ~/messages-prebuilt
 tar -xf messages-linux-prebuilt.tar -C ~/messages-prebuilt
 python3 bench/messages/run.py \
   --platform linux \
-  --apps hemo,electron,tauri,flutter \
+  --apps oneg,electron,tauri,flutter \
   --prebuilt \
   --apps-dir ~/messages-prebuilt \
   --rounds 8 \
@@ -486,12 +486,12 @@ Electron build to an Intel Mac).
 bash tools/build linux release examples/messages
 xvfb-run -a -s '-screen 0 1280x800x24' dbus-run-session -- bash -c '
   openbox >/dev/null 2>&1 & sleep 0.6
-  python3 bench/messages/run.py --platform linux --apps hemo --rounds 4 --warmup 0 \
+  python3 bench/messages/run.py --platform linux --apps oneg --rounds 4 --warmup 0 \
     --retries 0 --idle-seconds 3 --out /tmp/r.json --markdown /tmp/r.md \
     --debug-dir /tmp/messages-debug
 '
 ```
 
-With `--debug-dir`, inspect `r1_hemo_10k.png` (Engineering, 10000 messages) and
-`r1_hemo_after_send.png` (10001 messages, sidebar preview `bench ping`) to
+With `--debug-dir`, inspect `r1_oneg_10k.png` (Engineering, 10000 messages) and
+`r1_oneg_after_send.png` (10001 messages, sidebar preview `bench ping`) to
 confirm the real clicks and typing landed.

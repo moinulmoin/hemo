@@ -1,5 +1,5 @@
 /* Messages benchmark UI shared by the Electron and Tauri apps.
-   Geometry mirrors examples/messages (Hemo): sidebar 300, header 64 + 1 rule,
+   Geometry mirrors examples/messages (ONeg): sidebar 300, header 64 + 1 rule,
    composer 60 + 1 rule, rows hug their measured text. */
 :root {
   --bg: #111318;

@@ -9,9 +9,9 @@ on:
         default: "linux,macos"
         type: string
       apps:
-        description: "Comma-separated apps to test (hemo,electron,tauri,flutter)"
+        description: "Comma-separated apps to test (oneg,electron,tauri,flutter)"
         required: false
-        default: "hemo,electron,tauri,flutter"
+        default: "oneg,electron,tauri,flutter"
         type: string
   push:
     branches: [main]
@@ -83,13 +83,13 @@ jobs:
           "$HOME/flutter/bin/flutter" config --enable-linux-desktop
           "$HOME/flutter/bin/flutter" precache --linux
 
-      - name: Install Hemo toolchain
+      - name: Install ONeg toolchain
         run: bash install
 
       - name: Generate dataset assets
         run: python3 bench/messages/gen_assets.py
 
-      - name: Build hemo
+      - name: Build oneg
         continue-on-error: true
         run: bash tools/build linux release examples/messages
 
@@ -111,7 +111,7 @@ jobs:
 
       - name: Run shared behaviour test
         env:
-          APPS: ${{ github.event_name == 'workflow_dispatch' && inputs.apps || 'hemo,electron,tauri,flutter' }}
+          APPS: ${{ github.event_name == 'workflow_dispatch' && inputs.apps || 'oneg,electron,tauri,flutter' }}
           MACHINE: github-ubuntu-24.04-${{ runner.arch }}
         run: |
           xvfb-run -a -s '-screen 0 1280x800x24' dbus-run-session -- bash -c '
@@ -169,13 +169,13 @@ jobs:
           "$HOME/flutter/bin/flutter" config --enable-macos-desktop
           "$HOME/flutter/bin/flutter" precache --macos
 
-      - name: Install Hemo toolchain
+      - name: Install ONeg toolchain
         run: bash install
 
       - name: Generate dataset assets
         run: python3 bench/messages/gen_assets.py
 
-      - name: Build hemo
+      - name: Build oneg
         continue-on-error: true
         run: bash tools/build macos release examples/messages
 
@@ -197,7 +197,7 @@ jobs:
 
       - name: Run shared behaviour test
         env:
-          APPS: ${{ github.event_name == 'workflow_dispatch' && inputs.apps || 'hemo,electron,tauri,flutter' }}
+          APPS: ${{ github.event_name == 'workflow_dispatch' && inputs.apps || 'oneg,electron,tauri,flutter' }}
           MACHINE: github-macos-15-${{ runner.arch }}
         run: |
           python3 bench/messages/behaviour.py --platform macos --apps "$APPS" \

@@ -1,6 +1,6 @@
 # Messages Benchmark Spec (v1)
 
-This spec defines one shared Messages app built identically across **Hemo**, **Electron**, **Tauri**, and **Flutter**, plus the exact methodology for comparing them.
+This spec defines one shared Messages app built identically across **ONeg**, **Electron**, **Tauri**, and **Flutter**, plus the exact methodology for comparing them.
 
 ## 1. Visual Design & Layout
 
@@ -41,7 +41,7 @@ All four apps generate the exact same deterministic dataset locally at startup (
   | 7 | `Yuki Tanaka` | 24 | `YT` | 0 | `Mon` |
   | 8 | `Omar Hassan` | 15 | `OH` | 0 | `Sun` |
   | 9 | `Book Club` | 32 | `BC` | 0 | `Dec 22` |
-  | 10 | `Hemo Core` | 72 | `HC` | 0 | `Dec 21` |
+  | 10 | `ONeg Core` | 72 | `OC` | 0 | `Dec 21` |
   | 11 | `Family` | 48 | `FM` | 0 | `Dec 19` |
 
   `Engineering` is row `1` in the sidebar and holds the 10,000 messages; opening it renders the latest messages first.
@@ -53,17 +53,17 @@ All four apps generate the exact same deterministic dataset locally at startup (
   - The other 11 chats each have their own distinct conversation script (15 to 64 lines, cycling when the chat has more messages) and unique sidebar preview. `bench/messages/gen_dataset.py` extracts the exact lines, timestamps, authors and previews from `examples/messages/data.blood` into `dataset.json`; `gen_assets.py` turns that into `web/dataset.js` and `flutter/lib/dataset.dart`.
   - `sender`: `i % 3 == 0` is outgoing (`me`), else incoming (`them`).
   - `author`: for direct chats uses the contact's first name; for group chats cycles `["Alex", "Maya", "Yuki", "Omar", "Sara"]` by `(i / 2) % 5`.
-  - Same templates and per-chat scripts verbatim in Hemo, Electron, Tauri, and Flutter.
+  - Same templates and per-chat scripts verbatim in ONeg, Electron, Tauri, and Flutter.
 
 ## 3. Required Features (Same Across All 4 Frameworks)
 
 1. **Chat list**: Displays all 12 conversations with initials avatar, title, last timestamp, last message preview (truncated), and unread badge. Clicking a conversation opens it (and clears its unread badge).
 2. **10,000-message chat**: Proper **list virtualization** in every framework, each in that framework's idiomatic form:
-   - Hemo: `ui.VList` + `v.list(...)` (Fenwick tree, O(log N) seeks, only visible window + overscan declared).
+   - ONeg: `ui.VList` + `v.list(...)` (Fenwick tree, O(log N) seeks, only visible window + overscan declared).
    - Electron / Tauri: windowed virtual scroller (Fenwick tree of row heights, absolute-positioned visible slice + measured height replacement, keeping only visible rows + overscan in the DOM).
    - Flutter: `ListView.builder(reverse: true)` with lazy rows and `itemExtentBuilder` giving each row's exact height measured from its text with `TextPainter` (no height estimates, no Fenwick tree; the reverse list opens at the newest message).
-   - Rows are laid out at **measured heights**, not a fixed estimate: Hemo and the web apps start from estimates and correct realized rows to their measured heights; Flutter measures each row's text height before layout. Opening a chat shows the newest message with its last line fully above the composer, never clipped behind it.
-   - **Wheel step**: one wheel event jumps 200 pt (no easing). Hemo's Linux X11 host maps one notch to its own step (24 pt), so the runner calibrates pixels per wheel event per app and scales wheel events per step so every app travels 200 pt per step.
+   - Rows are laid out at **measured heights**, not a fixed estimate: ONeg and the web apps start from estimates and correct realized rows to their measured heights; Flutter measures each row's text height before layout. Opening a chat shows the newest message with its last line fully above the composer, never clipped behind it.
+   - **Wheel step**: one wheel event jumps 200 pt (no easing). ONeg's Linux X11 host maps one notch to its own step (24 pt), so the runner calibrates pixels per wheel event per app and scales wheel events per step so every app travels 200 pt per step.
 3. **Sending**: Bottom composer text input + `Send` button (and Enter key). Appends an outgoing message, clears the input, keeps scroll anchored to the bottom, and updates the sidebar preview. Each conversation's timestamps advance one minute per send.
 4. **Drafts**: Each conversation keeps its own unsent draft. Switching chats swaps the composer text; sending clears only the active conversation's draft.
 5. **Search**: Sidebar search box that filters conversations by title, last-message preview, and loaded message bodies (case-insensitive). Clearing restores all 12 conversations. A query with no matches shows a clear "No matching chats" empty state.
@@ -83,13 +83,13 @@ Every memory & CPU metric sums **the entire process tree** (parent + all child /
 | 4 | **Peak memory** | Maximum total physical footprint across the entire process tree sampled every 100 ms (fast per-process `proc_pid_rusage` on macOS) from launch through opening the 10k chat, fast scrolling, and sending a message. | MB (median) |
 | 5 | **Idle CPU** | Mean CPU % of one core across the entire process tree over a 5 s window while settled on the open 10k chat with **no text input focused** (the thread header is clicked first so caret blinking is excluded; `100%` = 1 full core). | % (median) |
 | 6 | **Fast scroll FPS & blank frames** | Programmatic wheel scroll at **200 pt per step** (60 Hz target) through the 10k chat for 2 seconds (120 steps), calibrated per app (px per wheel event measured from one event, then fractional wheel events per step so every app moves 200 pt per step). Measures effective frame rate (distinct visual updates per second) and % of captured frames with a blank/unpainted message-pane band covering ≥20% of the pane. **Omitted** (reported as `—`, raw values in JSON) when the host is virtualised or uses a software GPU. | fps / % blank |
-| 7 | **Download size** | Compressed release payload size (`tar.xz -6` on Linux, `ditto -c -k` ZIP on macOS, matching common transport). Hemo macOS is the `Messages.app` bundle; Hemo Linux is the release output folder (includes generated sources, ~22 KB compressed); Electron/Flutter are their release folders, Tauri its single binary. Also report unpacked installed bytes separately. Excludes OS-provided runtimes (WebView2, WKWebView, WebKitGTK). | MB |
+| 7 | **Download size** | Compressed release payload size (`tar.xz -6` on Linux, `ditto -c -k` ZIP on macOS, matching common transport). ONeg macOS is the `Messages.app` bundle; ONeg Linux is the release output folder (includes generated sources, ~22 KB compressed); Electron/Flutter are their release folders, Tauri its single binary. Also report unpacked installed bytes separately. Excludes OS-provided runtimes (WebView2, WKWebView, WebKitGTK). | MB |
 
 ## 5. Rules & Honesty
 
 - Never mix external numbers (such as One's published 146.5 MB / 56.9 MB card) with our measured numbers.
 - State exact machine, OS, CPU/RAM/GPU, virtualization status, commit SHA, and SDK versions in every report.
-- Report every metric where Hemo loses.
+- Report every metric where ONeg loses.
 - Report scroll FPS and blank % only on real hardware; omit them on virtualised or software-rendered hosts.
 - Disclose that Electron is launched with `--no-sandbox` on Linux CI (packaged `chrome-sandbox` is not setuid there).
 - Disclose that Tauri uses the OS-provided WebKit (WKWebView/WebKitGTK) and its download size excludes the web engine; Electron bundles Chromium; Flutter bundles its engine.

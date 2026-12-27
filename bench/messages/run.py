@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Messages benchmark runner for Hemo, Electron, Tauri and Flutter.
+"""Messages benchmark runner for ONeg, Electron, Tauri and Flutter.
 
 See bench/messages/SPEC.md and bench/messages/README.md for the methodology.
 Python 3.11+, stdlib + psutil; mss is optional (platform screenshot fallbacks).
@@ -109,7 +109,7 @@ FIRST_FRAME_TIMEOUT = 30.0
 OPEN_TIMEOUT = 6.0
 SEND_TIMEOUT = 3.0
 
-ALL_APPS = ["hemo", "electron", "tauri", "flutter"]
+ALL_APPS = ["oneg", "electron", "tauri", "flutter"]
 PLATFORMS = ["linux", "macos", "windows"]
 
 SUMMARY_METRICS = [
@@ -2434,16 +2434,16 @@ def resolve_app_paths(
     def under(rel: str) -> Path:
         return apps_dir / rel
 
-    if app == "hemo":
+    if app == "oneg":
         if platform == "linux":
-            exe_rel = ".hemo/linux/release/messages/Messages"
-            size_rel = ".hemo/linux/release/messages"
+            exe_rel = ".oneg/linux/release/messages/Messages"
+            size_rel = ".oneg/linux/release/messages"
         elif platform == "macos":
-            exe_rel = ".hemo/macos/release/messages/Messages.app/Contents/MacOS/Messages"
-            size_rel = ".hemo/macos/release/messages/Messages.app"
+            exe_rel = ".oneg/macos/release/messages/Messages.app/Contents/MacOS/Messages"
+            size_rel = ".oneg/macos/release/messages/Messages.app"
         else:
-            exe_rel = ".hemo/windows/release/messages/Messages.exe"
-            size_rel = ".hemo/windows/release/messages"
+            exe_rel = ".oneg/windows/release/messages/Messages.exe"
+            size_rel = ".oneg/windows/release/messages"
         build_command = f"bash tools/build {platform} release examples/messages"
         build_steps = [
             (
@@ -2452,7 +2452,7 @@ def resolve_app_paths(
             )
         ]
         bundle = (
-            under(".hemo/macos/release/messages/Messages.app")
+            under(".oneg/macos/release/messages/Messages.app")
             if platform == "macos"
             else None
         )
@@ -2578,7 +2578,7 @@ def run_build(app_paths: AppPaths) -> None:
             else:
                 cmd = ["cmd", "/c"] + cmd
         if cmd[0] == "bash" and not shutil.which("bash"):
-            raise BuildError("bash is required to build hemo")
+            raise BuildError("bash is required to build oneg")
         if cmd[0] == "python3" and not shutil.which("python3"):
             cmd[0] = sys.executable
         res = subprocess.run(cmd, cwd=str(cwd))
@@ -3356,7 +3356,7 @@ def measure_run(
                 errors.append("peak memory unavailable: sampler collected no samples")
 
         # Idle CPU: click a neutral header spot so no text input has focus (a
-        # blinking caret would be counted for apps that blink and not for Hemo),
+        # blinking caret would be counted for apps that blink and not for ONeg),
         # 3 s settle, then sum process-tree CPU over --idle-seconds.
         hx, hy = client_point(win, 150.0, 32.0)
         backend.click(hx, hy)
@@ -3698,7 +3698,7 @@ def build_markdown(
         "- Size: download is the compressed release payload ("
         f"{meta.get('size_method')}); unpacked is the installed bytes. Tauri uses the "
         "OS-provided WebKit (WKWebView / WebKitGTK) and its download excludes the web engine; "
-        "Electron bundles Chromium; Flutter bundles its engine; Hemo links the OS toolkits."
+        "Electron bundles Chromium; Flutter bundles its engine; ONeg links the OS toolkits."
     )
     if meta.get("platform") == "linux":
         lines.append(
@@ -3780,7 +3780,7 @@ def print_summary(summary: dict[str, Any], apps: list[str], out_path: Path) -> N
 
 def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(
-        description="Run the Messages benchmark (Hemo, Electron, Tauri, Flutter)."
+        description="Run the Messages benchmark (ONeg, Electron, Tauri, Flutter)."
     )
     p.add_argument("--platform", required=True, choices=PLATFORMS)
     p.add_argument(
