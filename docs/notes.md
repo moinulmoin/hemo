@@ -4,9 +4,9 @@ Find the function below and read only that function first. Paths are
 relative to the SDK checkout. For a project created from the Notes template,
 edit its own sources instead of examples/notes. Never edit generated copies.
 
-For keyed controls, run `ui source save text` first. It locates the
-declaration in the app without building or launching it. If the change
-belongs inside a shared widget, use the kit function below instead.
+For keyed controls, run `ui source` first for a one-line-per-function
+outline, or `ui source save text` for exact line numbers without building.
+If the change belongs inside a shared widget, use the kit function below instead.
 
 | Change | File | Function |
 | --- | --- | --- |
@@ -18,5 +18,5 @@ belongs inside a shared widget, use the kit function below instead.
 | Palette and styles | kit/theme.blood | Start with `paper`. |
 
 Kit edits affect other apps using the same SDK. If only one app should
-change, prefer an app-local control. Run `check` and verify the changed
-label or bounds with `ui see` on a freshly built dev target.
+change, prefer an app-local control. Run `check` and one
+`ui run --on TARGET --build ...` with disposable data.

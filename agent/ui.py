@@ -12,7 +12,7 @@ import tempfile
 import time
 
 from transport import ROOT, OUTPUT, TARGETS, Failure, Transport, delegated_replay
-from generate import declarations
+from generate import declarations, app_files
 
 SOURCE = Path(os.environ.get("APP_DIR", ROOT / "examples/notes")) / "app.blood"
 if SOURCE.is_relative_to(ROOT):
@@ -206,8 +206,9 @@ class Host(Transport):
         if len(matches) != 1:
             fix = "run see to choose a unique ID" if matches else "run ui run --build see; check ids.json for wrapped controls"
             if op == "type" and not matches:
-                fix = "use 'tap ID' then 'type ID TEXT'; run see for IDs"
-            raise Failure("Ambiguous" if matches else "Stale", f"stale or ambiguous target; {fix}", matches=len(matches))
+                fix = "use 'tap ID' then 'type ID TEXT' (both target ID and text); run see for IDs"
+            raise Failure("Ambiguous" if matches else "Stale", f"stale or ambiguous target; {fix}",
+                          target=selector, matches=len(matches))
         node = matches[0]
         self.control = node["id"] or {"role": node["role"], "name": node["name"]}
         self.source = node["source"]
@@ -373,11 +374,43 @@ def inline_steps(args):
             steps.append(dict(op="wait", until=dict(control=key, name=value),
                               timeout_ms=2500 if args.timeout_ms is None else args.timeout_ms))
         else:
-            raise Failure("InvalidArguments", "quote each step: 'tap ID', 'type ID TEXT', 'expect ID NAME', see, activate, back, reopen, shot")
+            usage = "quote each step: 'tap ID', 'type ID TEXT', 'expect ID NAME', see, activate, back, reopen, shot"
+            if op == "type" and key and not value:
+                usage = "type needs both target ID and text: 'type text Hello world' (tap it first)"
+            elif op == "expect" and key and " " not in rest:
+                usage = "expect needs target ID and accessible name: 'expect status Saved'"
+            raise Failure("InvalidArguments", usage, step=item)
     shots = sum(step["op"] == "shot" for step in steps)
     if shots != int(bool(args.out)):
         raise Failure("InvalidArguments", "use one shot with --out FILE, or omit both")
     return dict(version=1, steps=steps)
+
+
+def handler_lines(directory):
+    found = {}
+    for path in app_files(directory):
+        code = path.read_text(encoding="utf-8")
+        for number, line in enumerate(code.splitlines(), 1):
+            if re.match(r"\s*(?:pub\s+)?fn\s+on\s*\(", line.split("//", 1)[0]):
+                found.setdefault("on", (path.name, number))
+                break
+    return found
+
+
+def source_outline(directory):
+    _, lines = declarations(directory)
+    items = {}
+    for key, info in lines.items():
+        if info and info[2]:
+            items.setdefault((info[0], info[2]), []).append((info[1], key))
+    out = []
+    for (filename, fn), entries in sorted(items.items(), key=lambda kv: (kv[0][0], min(l for l, _ in kv[1]))):
+        ids = ", ".join(k for _, k in sorted(entries))
+        out.append(f"{filename}:{min(l for l, _ in entries)} {fn}: {ids}")
+    on = handler_lines(directory).get("on")
+    if on:
+        out.append(f"{on[0]}:{on[1]} on: message handler")
+    return out
 
 
 def compact(row):
@@ -413,6 +446,17 @@ def main():
         from server import serve
         return serve(sys.modules[__name__], args.on)
     if args.command == "ui" and args.trace == "source":
+        if not args.args:
+            directory = (ROOT / SOURCE).parent
+            if args.json:
+                _, lines = declarations(directory)
+                items = [dict(id=k, file=SOURCE.with_name(v[0]).as_posix(), line=v[1], function=v[2])
+                         for k, v in sorted(lines.items()) if v and v[2]]
+                print(json.dumps(dict(version=1, op="source", result=items), ensure_ascii=False))
+                return
+            for line in source_outline(directory):
+                print(line)
+            return
         rows = sources(args.args)
         for row in rows:
             print(json.dumps(row, ensure_ascii=False))

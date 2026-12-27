@@ -14,6 +14,7 @@ agent/ui.py replay /tmp/notes.run --on headless,linux
 agent/ui.py mcp
 ```
 
+`ui source` prints a compact one-line-per-function outline (plus `on`).
 `ui source ID [ID ...]` works offline without building or launching the app.
 It returns one row per ID in order: file, one-based line and enclosing function.
 Missing or ambiguous declarations yield `UnknownSource` and a nonzero exit;
