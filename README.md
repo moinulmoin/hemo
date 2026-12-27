@@ -20,7 +20,7 @@ the App Store for iOS. The checkout is the SDK: keep it where you install it.
 Clone the SDK once, then run the installer from that checkout:
 
 ```sh
-git clone https://github.com/moinulmoin/hemo.git oneg
+git clone https://github.com/moinulmoin/oneg.git
 cd oneg
 bash install
 export PATH="$HOME/.local/bin:$PATH"
@@ -104,7 +104,7 @@ Use Ubuntu 24.04 with Git, Bash, Python 3.10+, `xz-utils` and a graphical sessio
 Start in a fresh directory. Skip the clone if already in the SDK checkout.
 
 ```sh
-git clone https://github.com/moinulmoin/hemo.git oneg
+git clone https://github.com/moinulmoin/oneg.git
 cd oneg
 sudo apt-get update
 sudo apt-get install clang-19 lld-19 patchelf squashfs-tools pkg-config libcurl4-openssl-dev libwayland-dev wayland-protocols libxcb1-dev 'libxcb-*-dev' libxkbcommon-dev libxkbcommon-x11-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev mesa-vulkan-drivers xvfb xauth openbox dbus-x11 ibus ibus-hangul libibus-1.0-dev libatk-bridge2.0-dev python3-pyatspi at-spi2-core xdotool xclip fonts-noto-cjk imagemagick unzip zip patch curl
@@ -132,7 +132,7 @@ Windows GUI builds also need ImageMagick 7; release installers need NSIS 3.
 In PowerShell:
 
 ```powershell
-git clone https://github.com/moinulmoin/hemo.git oneg
+git clone https://github.com/moinulmoin/oneg.git
 cd oneg
 python -X utf8 hosts/windows/cli.py
 $env:Path = "$HOME\.local\bin;$env:Path"
