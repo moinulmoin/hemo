@@ -16,8 +16,8 @@ It does not use xwin. The portable executable is in the generated
 `windows/release/notes` directory under the hidden build root.
 Use `--app DIR` for another app. Use `dev` instead of `release` for agent
 control, or add `--installer` with NSIS 3 installed to package a release.
-The hosted Windows check verifies the portable release's x64 GUI headers;
-it does not run a desktop or test the installer.
+The hosted Windows check launches the portable release and replays UI tests
+on the development build. It does not test the installer.
 
 ## Cross-build
 

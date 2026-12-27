@@ -17,3 +17,36 @@ Use `v.scroll` for overflow; give it bounded height. See the lists guide for
 the same builder syntax and the Blood guide for a complete root column.
 Search `paper` for theme colors, `kit_button` for styled actions,
 `kit_item` for selectable rows and `notice` for a title with an explanation.
+
+## Paper panes
+
+For a two-pane app, use `kit_page` as the root row. Inside it,
+`kit_navigation` chooses which panes to show. `kit_sidebar` fills compact
+windows or uses a 264-point rail at Regular size. `kit_detail` pads the
+editor area. Pass `short` to both to reduce spacing in low windows.
+These builders keep the supplied key without adding another container.
+
+`kit_heading` includes heading semantics. This weather dashboard shows
+the location rail only when both panes fit:
+
+```blood
+fn forecast(env: Env, mut v: ui.View<Msg>) {
+    let p = paper(env.dark)
+    let short = env.height > 0.0 && env.height < 220.0
+    kit_page(mut v, "weather", p) { mut v =>
+        if env.size is .Regular {
+            kit_sidebar(mut v, "places", p, env, short) { mut v =>
+                kit_heading(mut v, "city", "Lisbon", p, .Page)
+            }
+        }
+        kit_detail(mut v, "today", env, short) { mut v =>
+            kit_heading(mut v, "outlook", "Sunny, 24°C", p, .Section)
+        }
+    }
+}
+```
+
+Upgrade note: the kit shares the namespace of every app, even those that
+don't use Paper. Rename local declarations that collide with the new
+reserved names `kit_page`, `kit_sidebar`, `kit_detail`, `kit_heading`
+or `HeadingKind`.
