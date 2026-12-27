@@ -2,5 +2,6 @@
   "namespace": "messages",
   "name": "Messages",
   "id": "app.messages",
+  "underTitlebar": true,
   "session": "session"
 }
