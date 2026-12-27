@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 import sys
 
-from recipes import DRAW, ON, NOTES
+from recipes import DRAW, ON, NOTES, platforms
 
 ROOT = Path(__file__).resolve().parents[1]
 SLUG = (ROOT / "tools/name").read_text().strip()
@@ -63,11 +63,14 @@ def call(item):
 
 def describe(item):
     name = item["title"]
+    if item["path"].endswith(".md"):
+        return item
+    item["platforms"] = platforms(name)
     recipe = DRAW.get(name) or ON.get(name)
     if recipe:
         item["example"] = recipe[1]
         item["note"] = NOTES.get(name, "In draw:" if name in DRAW else "In on:")
-        if name.startswith("DeviceAction.") or name == "Request":
+        if name == "Request" or (name.startswith(("DeviceAction.", "Request.")) and name != "Request.Cancel"):
             item["note"] = ("In on, allocate a fresh Ticket { session: s.session, id } each time. "
                             "Use launch.session and increasing IDs starting at 1; match .Host(.Result(ticket, outcome)). "
                             f"See {SLUG} docs requests.")
@@ -94,9 +97,10 @@ def words(text):
 def search(query):
     key = query.strip().casefold()
     if key == "api":
-        return list(reference())
-    aliases = {"trace": "testing", "traces": "testing", "linux": "dev", "macos": "dev",
-               "windows": "dev", "android": "dev", "ios": "dev"}
+        return [describe(item) for item in reference()]
+    aliases = {"trace": "testing", "traces": "testing", "linux": "platforms", "macos": "platforms",
+               "windows": "platforms", "android": "platforms", "ios": "platforms", "iphone": "platforms",
+               "build all": "packaging", "package": "packaging", "build": "packaging"}
     topic = aliases.get(key, key)
     pages = list(guides())
     for page in pages:
@@ -112,7 +116,7 @@ def search(query):
     exact = [describe(item) for item in declarations if item["title"].casefold() == key]
     if exact:
         return exact
-    terms = set(words(query)) - {"the", "a", "of", "how", "to", "in"}
+    terms = set(words(query)) - {"the", "a", "of", "how", "to", "in", "or", "and"}
     hits = []
     for item in declarations:
         title = item["title"].casefold()
@@ -147,6 +151,8 @@ if __name__ == "__main__":
                 print("{title} ({path}:{line})\n{text}".format(**r))
                 if "example" in r:
                     print(r["note"], r["example"], sep="\n")
+                if "platforms" in r:
+                    print(r["platforms"])
                 print()
         sys.stdout.flush()
     except BrokenPipeError:

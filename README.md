@@ -172,6 +172,7 @@ Mac or Linux, or `& "$HOME\.local\bin\hemo.cmd"` in PowerShell.
 | `new DIR [--template blank\|notes]` | Create a new directory, source, descriptor, `AGENTS.md` and `.agents/skills/blood-app/SKILL.md`. Never overwrite. |
 | `doctor [--target TARGET]` | Check compiler, host and core prerequisites. It does not attest signing, graphics or a connected device. |
 | `build [--target TARGET] [--dev]` | Default is release for the current host. `--package` also produces the Linux AppImage. Returns the artifact path. |
+| `build --target all [--dev]` | Try all five OS targets on this machine. Prints each artifact, missing prerequisite or failure. Start with `--dev` to avoid release signing. `docs platforms` explains differences. |
 | `dev` | Launch once on Windows. Watch on Mac or Linux. Swap compatible Linux and macOS apps in process. Headless restarts from a draft; Android and iOS simulator adapters reinstall before restoring. |
 | `test` | Build and run headless assertions. Projects can add `test.blood` with `pub fn main() -> u8` in the app namespace. Otherwise checks draft round-trip or opt-out. The bundled Notes runs runtime tests. |
 | `check` | As above plus Blood lint and a basic layout check for empty literal keys and negative fixed sizes. Quiet on success. Both use the host's headless build. |
@@ -189,6 +190,13 @@ Exit codes: **0** success; **1** failed operation, no docs hits or test failure;
 **2** invalid invocation; **3** missing toolchain or signing inputs; **4**
 unsupported build/host combination; **130** interrupted watch. Agent failures
 also carry protocol-specific codes. Never check signing material into a project.
+
+`build --target all --json` adds a `targets` array with `target`, `status`
+(`built`, `skipped` or `failed`) and `message`. It returns **0** if at least
+one built and none failed, **3** if all were skipped, **1** if any failed.
+Use a specific target for a required CI artifact. `all` does not include
+headless or install platform SDKs. Normal target-specific signing rules
+still apply to configured builds.
 
 The Linux `--dev` executable can run directly as an ordinary window. Use
 `dev` to watch edits, or `ui see --on linux` to open an agent-controlled

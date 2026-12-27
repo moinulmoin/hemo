@@ -24,8 +24,9 @@ DRAW = {
     "ui.View.on_drag": ("drag gesture pointer", 'v.label("Move")\nv.on_drag(|_event| .Some(.Add))'),
     "ui.View.button_box": ("button size height width",
                            'v.button_box("plus", "Add", .Fill, .Fixed(52.0), ui.StyleId.none(), .Add)'),
-    "ui.View.key": ("shortcut keyboard ctrl control hotkey key binding shift alt command cmd",
-                    "v.key(.Char { ch: 'j' }, ui.Mods { ctrl: true }, .Add)"),
+    "ui.View.key": ("shortcut keyboard ctrl control hotkey key binding shift alt command cmd modifiers",
+                    "let mac = env.platform is .MacOS\n"
+                    "v.key(.Char { ch: 'j' }, ui.Mods { cmd: mac, ctrl: !mac }, .Add)"),
     "ui.View.on_key": ("focused keyboard shortcut enter",
                        'v.button("plus", "Add", .Add)\nv.on_key(.Enter, ui.Mods {}, .Add)'),
     "ui.View.field": ("input text field single line",
@@ -40,8 +41,8 @@ DRAW = {
     "ui.Color.from_rgb": ("color rgb hex opacity alpha",
                           'let tint = ui.Color.from_rgb(0x126060, 0.8)\nlet st = v.style(ui.Style { bg: .Some(tint) })\nv.rect("tile", ui.Box { style: st })'),
     "ui.Box": ("box size padding", 'v.rect("tile", ui.Box { w: .Fixed(80.0), h: .Fixed(40.0) })'),
-    "Env": ("environment dark theme platform size class reduced motion scale",
-            'if env.size is .Compact { v.label("Compact") }'),
+    "Env": ("environment dark theme platform size class reduced motion scale narrow wide layout responsive",
+            'if env.size is .Compact { v.label("Compact") } else { v.label("Regular") }'),
     "Platform": ("platform os host", 'if env.platform is .Linux { v.label("Linux") }'),
     "paper": ("palette theme dark mode", 'let p = paper(env.dark)\nkit_heading(mut v, "town", "Lima", p, .Page)'),
     "pigment": ("color hex", 'let ink = pigment(0x126060)\nlet st = v.style(ui.Style { color: .Some(ink) })\nv.text("city", "Lima", st)'),
@@ -49,7 +50,7 @@ DRAW = {
     "kit_sidebar": ("sidebar rail", 'kit_sidebar(mut v, "rail", paper(env.dark), env, false) { mut v => v.label("Cities") }'),
     "kit_detail": ("detail pane", 'kit_detail(mut v, "main", env, false) { mut v => v.label("Weather") }'),
     "kit_heading": ("title heading", 'kit_heading(mut v, "town", "Lima", paper(env.dark), .Section)'),
-    "kit_button": ("styled primary button", 'kit_button(mut v, "add", "Add", .Add, paper(env.dark), .Primary)'),
+    "kit_button": ("styled primary button touch tap target", 'kit_button(mut v, "add", "Add", .Add, paper(env.dark), .Primary)'),
     "kit_item": ("selectable list item", 'kit_item(mut v, "lima", "Lima", false, .Pick(3), paper(env.dark))'),
     "kit_search": ("search input", 'kit_search(mut v, "find", ui.TextField {}, paper(env.dark), |move _edit| .Add)'),
     "form_row": ("form label", 'form_row(mut v, "city", "City", paper(env.dark)) { mut v => v.label("Lima") }'),
@@ -79,6 +80,8 @@ ON = {
     "Request.Cancel": ("cancel request", "out.push(.Cancel(ticket))"),
     "Ticket": ("session request id", "let next = Ticket { session: s.session, id: ticket.id + 1 }"),
     "Event": ("event result reply completion", 'if msg is .Host(.Result(_, .Saved)) { s.status = "Saved" }'),
+    "can_back": ("back button escape navigation dismiss android",
+                 'if msg is .Host(.Back) { s.focus = false }'),
 }
 
 ACTIONS = {
@@ -99,6 +102,7 @@ for name, (words, args) in ACTIONS.items():
     ON["DeviceAction." + name] = (words, f"out.push(.Device(ticket, .{name}{args}))")
 
 NOTES = {
+    "can_back": "Return true from can_back only while dismissal is possible (e.g. return s.focus). In on:",
     "ui.View.width": "In draw, read v.width() and v.height() in logical pixels. Env.size is a class, not a width.",
     "ui.View.key": "In draw, before the root for a window shortcut; inside a container for its scope. Use cmd for Command, opt for Alt. Change .Add to your Msg.",
     "ui.View.on_key": "Binds the last declared control when focused. For window shortcuts use v.key.",
@@ -107,3 +111,62 @@ NOTES = {
     "kit_dialog": "Choices are nested under <key>/card/choices. Replace the active panes and handle dismissal in on.",
     "ui.View.field": "Replace the callback with a Msg carrying the new string and update the model in on.",
 }
+
+
+ALL = "macOS, Windows, Linux, iOS and Android"
+FILES = ("All five: app keys, not paths. Apple: Application Support; Windows: LocalAppData; "
+         "Android: private files; Linux: APP_FILES_DIR or current directory. See docs files.")
+KEYS = ("macOS uses Cmd, Windows/Linux Ctrl. Keep a visible action on iOS and Android; "
+        "do not rely on hardware shortcuts or intercept text editing.")
+TEXT = ("All five: show_editor uses native text controls on Apple, Windows and Android; "
+        "Linux uses the Hemo editor with IBus. Check focus and composition on the target.")
+BACK = ("Escape on desktop, system Back on Android when can_back is true. "
+        "Provide a visible Back control on iOS; do not depend on a hardware key.")
+
+
+def platforms(name):
+    if name in ("ui.View.key", "ui.View.on_key", "ui.Mods", "ui.KeyIn", "ui.KeyChord"):
+        return KEYS
+    if name in ("can_back", "Event"):
+        return BACK
+    if name in ("Env", "Platform", "SizeClass", "ui.View.width", "ui.View.height", "kit_navigation"):
+        return ("All five: Compact below 600 logical pixels, Regular otherwise. Read v.width() and v.height() "
+                "in draw; env.height can be zero on desktop. Host applies safe areas.")
+    if name in ("save", "load"):
+        return "All five: optional UI draft, not a durable save. Do not persist tickets or session IDs."
+    if name.startswith("DeviceAction."):
+        if "Clipboard" in name:
+            return ("Linux needs xclip (X11) or wl-clipboard (Wayland). Windows uses Unicode, Apple uses "
+                    "pasteboards, Android uses ClipboardManager. Mobile reads may be denied.")
+        if name.endswith(".OpenLink"):
+            return "All five: HTTPS only. Linux needs xdg-open. A successful handoff does not prove the page loaded."
+        if name.endswith((".Get", ".Post")):
+            return "HTTPS only: URLSession on Apple, WinHTTP on Windows, libcurl on Linux, HttpURLConnection on Android."
+        return FILES
+    if name in ("Launch", "Request.Write", "MemoryItem"):
+        return FILES
+    if name.startswith(("Memory", "DeviceCall")):
+        return "Test data or service internals; use Request.Device for real host operations."
+    if name.startswith("ui.View.editor"):
+        return "Blood SharedDocument editor; for native multiline editing across all five use show_editor and docs text."
+    if "editor" in name or name == "apply_edit":
+        return TEXT
+    if name.startswith(("ui.View.system_symbol", "ui.View.icon")):
+        return "SF Symbols are Apple-specific. Provide text or a custom drawing on Windows, Linux and Android."
+    if name.startswith(("ui.View.surface", "ui.View.image", "ui.View.platform_field")):
+        return "Requires host integration (native slot, uploaded resource or editor). Not a standalone portable control."
+    if name.startswith(("ui.View.hover", "ui.View.is_hovered")):
+        return "Mouse or trackpad feedback on desktop. Never require hover on iOS or Android."
+    if name.startswith(("ui.View.describe", "ui.View.request_a11y")):
+        return "Shared semantics; verify with VoiceOver on Apple, Narrator on Windows, AT-SPI on Linux and TalkBack on Android."
+    if name in ("ui.Cmds.quit", "ui.Cmds.fullscreen"):
+        return "Desktop window request. iOS and Android manage their own activity lifecycle and display."
+    if name == "ui.Cmds.after":
+        return "All five: foreground UI timer, not a background job. Do not depend on delivery while suspended."
+    if name.startswith("ui.Wayland"):
+        return "Linux Wayland only, not an X11 or cross-platform app API."
+    if name.startswith(("ui.Window", "ui.Scene", "ui.Session", "ui.host_", "ui.Menu")):
+        return "Low-level Blood host API, not a portable Hemo app callback. Hemo owns the window and scene."
+    if name.startswith(("kit_", "ui.View.button", "ui.View.on_", "ui.View.toggle", "ui.View.action")):
+        return "All five: use visible controls for touch on iOS/Android and pointer input on desktop. Allow at least 44 points."
+    return ALL + ": shared API; platform preferences and native rendering can differ."

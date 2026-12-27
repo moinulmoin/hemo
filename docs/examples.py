@@ -11,7 +11,7 @@ from recipes import DRAW, ON, ACTIONS
 from hints import suggestion
 from search import SLUG, call
 
-for term in ("state", "layout", "lists", "text", "files", "requests", "testing", "packaging", "blood", "dev", "notes"):
+for term in ("state", "layout", "lists", "text", "files", "requests", "testing", "packaging", "blood", "dev", "notes", "platforms"):
     assert [item["path"] for item in search(term)] == [f"docs/{term}.md"], term
 assert [item["title"] for item in search("Ticket")] == ["Ticket"]
 assert not search("nosuchsymbol123")
@@ -31,6 +31,7 @@ api = search("api")
 names = {item["title"] for item in api}
 assert len(names) == len(api)
 for item in api:
+    assert item["platforms"], item
     if "fn " in item["text"][:7]:
         assert call(item), item
 for query, expected in {
@@ -39,6 +40,8 @@ for query, expected in {
     "colour": "ui.View.style", "list": "ui.View.list", "timer": "ui.Cmds.after",
     "read file": "DeviceAction.ReadFile", "clipboard": "DeviceAction.ReadClipboard",
     "write setting": "DeviceAction.SetSetting", "v.text()": "ui.View.text",
+    "narrow and wide layout": "Env", "back button": "can_back",
+    "Cmd or Ctrl": "ui.View.key", "touch": "kit_button",
 }.items():
     result = search(query)[0]
     assert result["title"] == expected and result["example"], query

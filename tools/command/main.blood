@@ -104,7 +104,7 @@ fn run(o: Options, args: Vec<str>, stream: bool) -> u8 needs { std.sys.Process, 
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Fs, std.sys.ProcSys } {
     let o = Options {}
-    let usage = "new DIR [--template blank|notes] | doctor | build [--dev] [--package] | dev | check | test | ui run --on TARGET [--build] STEPS | ui source [ID...] | record | replay | docs TOPIC | mcp  [--app DIR] [--target TARGET] [--json]"
+    let usage = "new DIR [--template blank|notes] | doctor | build [--target TARGET|all] [--dev] [--package] | dev | check | test | ui run --on TARGET [--build] STEPS | ui source [ID...] | record | replay | docs TOPIC | mcp  [--app DIR] [--target TARGET] [--json]"
     if !parse(std.os.args(), mut o) { return report(o, 2, "Usage", "Invalid option or missing value", usage) }
     let v = o.verb.clone()
     if v == "help" || v == "--help" || v == "" { return report(o, 0, "", usage, "") }
@@ -158,6 +158,13 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys
         }
         if (v == "check" || v == "test") && o.target != "headless" {
             return report(o, 4, "Unsupported", "Tests require headless", "Use replay --on ${o.target} for native traces")
+        }
+        if v == "build" && o.target == "all" {
+            if o.package_app { return report(o, 2, "Usage", "--package is Linux-only", "Use build --target linux --package") }
+            args = [python.clone(), "tools/build_all.py", o.app.clone()]
+            if o.dev { args.push("--dev") }
+            if o.json { args.push("--json") }
+            return run(o, args, true)
         }
         let status = doctor(o)
         if status != 0 || v == "doctor" { return status }

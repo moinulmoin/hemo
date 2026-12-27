@@ -1,5 +1,11 @@
 # Files: saving a document vs restoring a draft
 
+Use the same logical keys everywhere. macOS and iOS use Application Support
+under the bundle ID, Windows uses LocalAppData under the app ID, and Android
+uses the app's private files directory. Linux uses `APP_FILES_DIR` or the
+working directory; set an existing private directory when launching a
+release. The Linux dev watcher sets a per-app directory.
+
 Treat Launch as an initial read. If `read_error` is true, show a recovery
 message and block writing; blank text is not evidence of an empty file.
 Preserve the original document until the user explicitly saves.
