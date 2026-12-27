@@ -65,9 +65,9 @@ def serve(target, active):
             print("Launching simulator app", file=sys.stderr, flush=True)
         try:
             sp.check_call(sim + ["launch", "--terminate-running-process", device, identifier],
-                          env=env, stdout=sys.stderr, timeout=45)
+                          env=env, stdout=sys.stderr, timeout=90)
         except sp.TimeoutExpired:
-            print(json.dumps(dict(error="Timeout", message="xcrun simctl launch hung for 45s")))
+            print(json.dumps(dict(error="Timeout", message="xcrun simctl launch hung for 90s")))
             return
     else:
         child = sp.Popen([app / "Contents" / "MacOS" / name], stdout=sys.stderr)
@@ -82,17 +82,23 @@ def serve(target, active):
                 print(json.dumps(dict(png=base64.b64encode(data).decode())))
                 continue
             temp = folder / "posting"
+            t0 = time.monotonic()
             temp.write_text(json.dumps(dict(q, token=token)))
             temp.replace(folder / "request")
             response = folder / "response"
-            deadline = time.monotonic() + 15
+            deadline = t0 + 15
             while not response.exists():
                 if time.monotonic() >= deadline or (target == "macos" and child.poll() is not None):
+                    if os.getenv("CI"):
+                        print(f"TIMING {target} op={q['op']} timeout {time.monotonic() - t0:.3f}s", file=sys.stderr, flush=True)
                     print(json.dumps(dict(error="Timeout", message="Apple host did not respond")))
                     return
                 time.sleep(.005)
             data = response.read_text()
             response.unlink()
+            dt = time.monotonic() - t0
+            if os.getenv("CI") and dt >= 1.0:
+                print(f"TIMING {target} op={q['op']} {dt:.3f}s", file=sys.stderr, flush=True)
             print(data)
     finally:
         if target == "ios":
