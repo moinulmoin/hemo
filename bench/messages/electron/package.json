@@ -5,8 +5,11 @@
   "description": "Electron Messages benchmark app",
   "main": "main.js",
   "scripts": {
-    "start": "electron .",
+    "start": "node -e \"require('node:fs').cpSync('../web','web',{recursive:true})\" && electron .",
     "build": "node -e \"require('node:fs').cpSync('../web','web',{recursive:true})\" && electron-packager . Messages --out=dist --overwrite --asar"
   },
-  "devDependencies": {"@electron/packager": "20.3.1", "electron": "45.8.2"}
+  "devDependencies": {
+    "@electron/packager": "20.3.1",
+    "electron": "45.8.2"
+  }
 }
