@@ -72,7 +72,7 @@ def request(proc, hwnd, action):
             raise ValueError("expected a visible button")
         result = subprocess.run(
             ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
-             "-File", Path(__file__).with_suffix(".ps1"), str(proc.pid), op],
+             "-File", Path(__file__).with_suffix(".ps1"), str(hwnd), op],
             env=dict(os.environ, APP_CONTROL=node["name"] if node else ""),
             stdout=subprocess.PIPE, timeout=5, check=True)
         if op == "shot":
