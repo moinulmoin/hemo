@@ -1,4 +1,4 @@
-# Native apps in Blood · 0.1 preview
+# Native apps in Blood · 0.1.1 preview
 
 Start with `app.blood` and `app.json`. Put supporting code in sibling `.blood`
 files in the same namespace; reserve `test.blood` for headless tests. The framework
@@ -6,7 +6,7 @@ generates sibling sources and a private Blood workspace per target; it does not
 rewrite your app, embed a browser, or fork the renderer. Start with the counter
 or [Notes](examples/notes/app.blood). [Architecture](ARCHITECTURE.md) describes
 the generator and host contract. Platform coverage is **not** uniform.
-See the [0.1 release notes](docs/release-0.1.md) for tested targets and limits.
+See the [0.1.1 release notes](docs/release-0.1.1.md) for what changed, tested targets and limits.
 
 ## Start on an Apple Silicon Mac
 
