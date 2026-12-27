@@ -2691,7 +2691,11 @@ def measure_run(
         }
         if platform != "windows":
             popen_kwargs["start_new_session"] = True
-        proc = subprocess.Popen([str(exe)], **popen_kwargs)
+        argv = [str(exe)]
+        if app == "electron" and platform == "linux":
+            # Chromium's SUID sandbox helper is not setuid in a packaged build on CI.
+            argv.append("--no-sandbox")
+        proc = subprocess.Popen(argv, **popen_kwargs)
         sampler = PeakSampler(
             backend, proc.pid, launch_wall, t0, app_paths.bundle_path, interval=0.1
         )

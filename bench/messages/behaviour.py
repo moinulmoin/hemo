@@ -237,8 +237,12 @@ class Session:
         }
         if self.platform != "windows":
             kwargs["start_new_session"] = True
+        argv = [str(exe)]
+        if self.app == "electron" and self.platform == "linux":
+            # Chromium's SUID sandbox helper is not setuid in a packaged build on CI.
+            argv.append("--no-sandbox")
         t0 = time.perf_counter()
-        self.proc = subprocess.Popen([str(exe)], **kwargs)
+        self.proc = subprocess.Popen(argv, **kwargs)
         self.win, _, _ = R.wait_for_first_frame(
             self.backend, self.proc, t0, baseline, time.time(), self.log_path
         )

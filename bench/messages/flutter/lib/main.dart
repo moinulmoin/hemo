@@ -213,7 +213,7 @@ class MessagesData {
 
 /// Fenwick tree of row heights in logical pixels, mirroring ui.VList's Rows.
 class Fenwick {
-  List<double> _t;
+  late List<double> _t;
   int _cap;
   int n;
 
@@ -522,7 +522,9 @@ class _MessagesHomeState extends State<MessagesHome> {
 
   void _applyScroll(ChatView view) {
     if (!_scroll.hasClients) return;
-    final target = view.offset.clamp(0.0, view.maxOffset);
+    final target = view.offset < 0.0
+        ? 0.0
+        : (view.offset > view.maxOffset ? view.maxOffset : view.offset);
     _scroll.jumpTo(target);
     if ((_scroll.offset - view.offset).abs() > 0.01) view.scrollTo(_scroll.offset);
   }
