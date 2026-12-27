@@ -1,0 +1,7 @@
+electron/node_modules/
+electron/dist/
+electron/web/
+tauri/target/
+tauri/gen/
+flutter/generated/
+__pycache__/

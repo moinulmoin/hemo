@@ -1,0 +1,12 @@
+name: messages
+publish_to: none
+version: 0.1.0+1
+environment:
+  sdk: ^3.14.4
+dependencies:
+  flutter:
+    sdk: flutter
+  material_ui: 1.14.0
+  super_sliver_list: ^0.4.1
+flutter:
+  uses-material-design: true
