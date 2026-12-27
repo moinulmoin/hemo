@@ -11,7 +11,7 @@ extern service LinuxEditor {
 @derive(Copy)
 struct Row { start: u64, end: u64 }
 @derive(Copy)
-enum Motion { Break, Vertical(bool, bool), Horizontal(bool, bool), All, Edge(bool, bool), Copy(bool) }
+enum Motion { Break, Vertical(bool, bool), Horizontal(bool, bool), RowEdge(bool, bool), Word(bool, bool), All, Edge(bool, bool), Copy(bool) }
 struct Editor {
     revision: u64 = 1
     doc: ui.doc.Document
@@ -289,6 +289,12 @@ fn show_editor(e: Editor, mut v: ui.View<Msg>, key: str, label: str) {
                 v.on_key(.Down, mods, editor_message(index, .Key(i, .Vertical(true, shift))))
                 v.on_key(.Left, mods, editor_message(index, .Key(i, .Horizontal(false, shift))))
                 v.on_key(.Right, mods, editor_message(index, .Key(i, .Horizontal(true, shift))))
+                v.on_key(.Home, mods, editor_message(index, .Key(i, .RowEdge(false, shift))))
+                v.on_key(.End, mods, editor_message(index, .Key(i, .RowEdge(true, shift))))
+                v.on_key(.Left, ui.Mods { cmd: true, shift }, editor_message(index, .Key(i, .Word(false, shift))))
+                v.on_key(.Right, ui.Mods { cmd: true, shift }, editor_message(index, .Key(i, .Word(true, shift))))
+                v.on_key(.Left, ui.Mods { opt: true, shift }, editor_message(index, .Key(i, .Word(false, shift))))
+                v.on_key(.Right, ui.Mods { opt: true, shift }, editor_message(index, .Key(i, .Word(true, shift))))
                 v.on_key(.Home, ui.Mods { cmd: true, shift }, editor_message(index, .Key(i, .Edge(false, shift))))
                 v.on_key(.End, ui.Mods { cmd: true, shift }, editor_message(index, .Key(i, .Edge(true, shift))))
             }
@@ -354,6 +360,19 @@ fn apply_edit(mut e: Editor, change: Edit, mut cmds: ui.Cmds<Msg>) -> bool {
                     }
                     if !shift { sel.anchor = sel.caret }
                 }
+                .RowEdge(end, shift) => {
+                    let r = e.rows[i]
+                    sel.caret = if end { r.end } else { r.start }
+                    if !shift { sel.anchor = sel.caret }
+                }
+                .Word(right, shift) => {
+                    sel.caret = if !shift && !sel.empty() {
+                        if right { sel.end() } else { sel.start() }
+                    } else {
+                        ui.edit_step(e.doc.text(), 0, e.doc.len(), sel.caret, right, .Word)
+                    }
+                    if !shift { sel.anchor = sel.caret }
+                }
                 .Vertical(down, shift) => {
                     let j = if down && i + 1 < e.rows.len() { i + 1 } else if !down && i > 0 { i - 1 } else { i }
                     let r = e.rows[j]
@@ -367,7 +386,8 @@ fn apply_edit(mut e: Editor, change: Edit, mut cmds: ui.Cmds<Msg>) -> bool {
                 }
             }
             e.selection = sel
-            cmds.focus(row_id(index, active_row(e)))
+            let focus_row = match key { .RowEdge(_, _) => i, _ => active_row(e) }
+            cmds.focus(row_id(index, focus_row))
             false
         }
         .Focus(index, on) => {
@@ -592,14 +612,40 @@ fn sync_editor(mut rt: ui.app.Runner<ui.app.Main, Msg>, mut r: Runtime) needs { 
         }
         let fields_changed = if r.env.platform is .Linux { refresh_fields(mut e, slot.sh, field_width, vis_from, vis_to) } else { false }
         if e.drag is .Some((i, ev)) && i < e.rows.len() && r.env.platform is .Linux {
-            let start = hit_row(slot.sh, e.doc.text(), e.rows[i], ev.start_x - ev.rect.x)
+            let text = e.doc.text()
+            let start = hit_row(slot.sh, text, e.rows[i], ev.start_x - ev.rect.x)
             let j = i
             while j > 0 && ev.y < ev.rect.y - (i - j).to_f32() * ev.rect.h { j -= 1 }
             while j >= i && j + 1 < e.rows.len() && ev.y >= ev.rect.y + (j - i + 1).to_f32() * ev.rect.h { j += 1 }
-            let end = hit_row(slot.sh, e.doc.text(), e.rows[j], ev.x - ev.rect.x)
+            let end = hit_row(slot.sh, text, e.rows[j], ev.x - ev.rect.x)
+            let row_i = e.rows[i]
+            let row_j = e.rows[j]
+            let selection = if ev.clicks == 2 {
+                let at = fitted(slot.sh, text, row_i.start, row_i.end, ev.start_x - ev.rect.x)
+                let origin = if at >= row_i.end && row_i.end > row_i.start { std.text.prev_grapheme(text, row_i.end) } else { at }
+                let (olo, ohi) = ui.edit_run(text, row_i.start, row_i.end - row_i.start, local_offset(row_i, origin))
+                let origin_lo = row_i.start + olo
+                let origin_hi = row_i.start + ohi
+                let tat = fitted(slot.sh, text, row_j.start, row_j.end, ev.x - ev.rect.x)
+                let target = if tat >= row_j.end && row_j.end > row_j.start { std.text.prev_grapheme(text, row_j.end) } else { tat }
+                let (tlo, thi) = ui.edit_run(text, row_j.start, row_j.end - row_j.start, local_offset(row_j, target))
+                let target_lo = row_j.start + tlo
+                let target_hi = row_j.start + thi
+                if target_lo < origin_lo {
+                    ui.FieldSelection { anchor: origin_hi, caret: target_lo }
+                } else if target_hi > origin_hi {
+                    ui.FieldSelection { anchor: origin_lo, caret: target_hi }
+                } else {
+                    ui.FieldSelection { anchor: origin_lo, caret: origin_hi }
+                }
+            } else if ev.clicks == 3 {
+                ui.FieldSelection { anchor: row_i.start, caret: row_i.end }
+            } else {
+                ui.FieldSelection { anchor: start, caret: end }
+            }
             e.drag = .None
             set_field_editor(mut r.state, index, e)
-            action = .Some(.Select(index, ui.FieldSelection { anchor: start, caret: end }, ev.kind is .End))
+            action = .Some(.Select(index, selection, ev.kind is .End))
         } else if pending is .Some((i, key)) && i < e.rows.len() {
             let id = row_id(index, i)
             let row = e.rows[i]

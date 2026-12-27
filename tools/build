@@ -47,6 +47,7 @@ if [[ $mode == release || ! -f $dest/pkg/ui/package.blood || ! -f $dest/.pkg-sta
             fi ;;
     esac
     patch -d "$dest" -p1 < patches/field-geometry.patch
+    patch -d "$dest" -p1 < patches/field-input.patch
     if [[ -n ${APP_HOT_HOST:-} ]]; then patch -d "$dest" -p1 < patches/reload.patch; fi
     echo "$stamp" > "$dest/.pkg-stamp"
 fi

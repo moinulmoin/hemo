@@ -1,0 +1,430 @@
+diff --git a/pkg/ui/routing/ephemera.blood b/pkg/ui/routing/ephemera.blood
+--- a/pkg/ui/routing/ephemera.blood
++++ b/pkg/ui/routing/ephemera.blood
+@@ -50,6 +50,7 @@
+     rect: ui.Rect
+     start_x: f32
+     start_y: f32
++    clicks: u32 = 1u32
+ }
+ 
+ /// Whether something sliding under the pointer's last place would be under a pointer at all.
+diff --git a/pkg/ui/slab/field.blood b/pkg/ui/slab/field.blood
+--- a/pkg/ui/slab/field.blood
++++ b/pkg/ui/slab/field.blood
+@@ -127,6 +127,25 @@
+         if d < best_d {
+             best_d = d
+             best_k = k
++        }
++    }
++    field_u64_to_u32(stops[f + best_k].byte)
++}
++
++@budget(max_heap_allocs: 0)
++fn field_hit_word_stops(stops: [ui.authority.GlyphStop], first: u32, count: u32, local_x: f32) -> u32 {
++    if !field_stops_valid(stops, first, count) { return 0u32 }
++    let (min_x, _) = field_stops_bounds(stops, first, count)
++    let f = first.to_u64()
++    let n = count.to_u64()
++    let best_k: u64 = 0u64
++    let best_x = stops[f].x - min_x
++    if best_x > local_x { return field_u64_to_u32(stops[f].byte) }
++    for k in 1..n {
++        let sx = stops[f + k].x - min_x
++        if sx <= local_x && sx >= best_x {
++            best_k = k
++            best_x = sx
+         }
+     }
+     field_u64_to_u32(stops[f + best_k].byte)
+@@ -954,6 +973,32 @@
+     best_off
+ }
+ 
++
++@budget(max_heap_allocs: 0)
++priv fn field_hit_word_clusters(bytes: [u8], span: (u32, u32), local_x: f32, width: f32) -> u32 {
++    let avail = field_span_avail(bytes, span.0, span.1).to_u64()
++    if avail == 0u64 || local_x <= 0.0 { return 0u32 }
++    let base = span.0.to_u64()
++    let limit = base + avail
++    let total = field_cluster_pos(bytes, span.0, span.1, span.1).1
++    if total == 0u64 || !(width > 0.0) { return 0u32 }
++    if local_x >= width { return avail.to_u32() }
++    let best_off = 0u32
++    let best_x: f32 = 0.0
++    let p = base
++    let ix: u64 = 0u64
++    while p < limit {
++        let x = (ix.to_f64() / total.to_f64()).to_f32() * width
++        if x <= local_x && x >= best_x {
++            best_x = x
++            best_off = (p - base).to_u32()
++        }
++        let next = ui.next_utf8_cluster(bytes, p, limit)
++        p = if next > p { next } else { p + 1u64 }
++        ix += 1u64
++    }
++    best_off
++}
+ /// Advances `cursor` through `shown.field_slides` (emitted in ascending node order by
+ /// `refresh_field_chrome`) to return `(dx, min_w)` for `row`, or `(0.0, 0.0)` if absent.
+ /// Resets only when a caller moves backwards past an already-consumed slide.
+@@ -990,12 +1035,24 @@
+     .Some(ui.FieldSelection { anchor, caret })
+ }
+ 
++@budget(max_heap_allocs: 0)
++priv fn field_click_selection(bytes: [u8], span: (u32, u32), off: u32, clicks: u32) -> ui.FieldSelection {
++    if clicks == 3u32 {
++        return ui.FieldSelection { anchor: 0u64, caret: span.1.to_u64() }
++    }
++    if clicks == 2u32 {
++        let (lo, hi) = ui.edit_run(bytes, span.0.to_u64(), span.1.to_u64(), off.to_u64())
++        return ui.FieldSelection { anchor: lo, caret: hi }
++    }
++    ui.FieldSelection { anchor: off.to_u64(), caret: off.to_u64() }
++}
++
+ /// Hit-tests a pointer press against the confirmed `FieldRoute` and `DisplayedField`
+ /// only when the displayed text revision matches the live field revision. When the
+ /// displayed text revision is stale, rejects the stale coordinate hit and preserves
+ /// the live selection rather than mixing confirmed geometry with unconfirmed glyphs.
+ @budget(max_heap_allocs: 0)
+-fn place_field_hit<Msg>(mut w: ui.Scene<Msg>, id: ui.Id, x: f32, keep: Option<ui.FieldSelection>) -> bool {
++fn place_field_hit<Msg>(mut w: ui.Scene<Msg>, id: ui.Id, x: f32, keep: Option<ui.FieldSelection>, clicks: u32) -> bool {
+     let .Some(f) = current_field(w, id) else { return false }
+     if !(f.kind is .SingleLine) || f.read_only { return false }
+     let owner = field_owner(w, id)
+@@ -1014,6 +1071,9 @@
+     if route.text_rev != f.text_rev {
+         return sync_field_eph(mut w, id, fallback) || canceled
+     }
++    let .Some(span) = current_span(w, id) else { return sync_field_eph(mut w, id, fallback) || canceled }
++    if span.1 != df.value_len { return sync_field_eph(mut w, id, fallback) || canceled }
++    let bytes: [u8] = if w.staged { w.draft.decl.bytes.view_of() } else { w.slab.v.decl.bytes.view_of() }
+     let tr = df.text_rect
+     let base_x = (x - tr.x) - df.slide_dx
+     let rstops: [ui.authority.GlyphStop] = if w.routing.pointer_frozen { w.routing.pointer_routes.stops.view_of() } else { w.latch.routes().stops.view_of() }
+@@ -1021,15 +1081,14 @@
+         let line_w = if df.value_len == 0u32 { 0.0 } else { field_stops_width(rstops, route.first_stop, route.stop_count) }
+         let local = base_x - field_align_offset(df.align, tr.w, line_w, df.wide_field)
+         let off = if df.value_len == 0u32 { 0u32 } else { field_hit_stops(rstops, route.first_stop, route.stop_count, local) }
+-        return sync_field_eph(mut w, id, ui.FieldSelection { anchor: off.to_u64(), caret: off.to_u64() }) || canceled
+-    }
+-    let .Some(span) = current_span(w, id) else { return sync_field_eph(mut w, id, fallback) || canceled }
+-    if span.1 != df.value_len { return sync_field_eph(mut w, id, fallback) || canceled }
+-    let bytes: [u8] = if w.staged { w.draft.decl.bytes.view_of() } else { w.slab.v.decl.bytes.view_of() }
++        let word_off = if clicks == 2u32 { field_hit_word_stops(rstops, route.first_stop, route.stop_count, local) } else { off }
++        return sync_field_eph(mut w, id, field_click_selection(bytes, span, word_off, clicks)) || canceled
++    }
+     let total = if span.1 == 0u32 { 0.0 } else { df.line_w }
+     let local = base_x - field_align_offset(df.align, tr.w, total, df.wide_field)
+     let off = field_hit_clusters(bytes, span, local, total)
+-    sync_field_eph(mut w, id, ui.FieldSelection { anchor: off.to_u64(), caret: off.to_u64() }) || canceled
++    let word_off = if clicks == 2u32 { field_hit_word_clusters(bytes, span, local, total) } else { off }
++    sync_field_eph(mut w, id, field_click_selection(bytes, span, word_off, clicks)) || canceled
+ }
+ 
+ @budget(max_heap_allocs: 0)
+diff --git a/pkg/ui/step.blood b/pkg/ui/step.blood
+--- a/pkg/ui/step.blood
++++ b/pkg/ui/step.blood
+@@ -1813,6 +1813,7 @@
+     text_scalar: u32 = 0u32
+     repeat: bool = false
+     from_text: bool = false
++    clicks: u32 = 0u32
+ }
+ 
+ priv fn default_input_meta(ev: ui.Input, now_ns: u64) -> InputMeta {
+@@ -1935,7 +1936,7 @@
+         let drag_ev = ui.DragEvent {
+             kind: .Start, x: ng.start_x, y: ng.start_y,
+             start_x: ng.start_x, start_y: ng.start_y,
+-            dx: 0.0, dy: 0.0, rect: ng.rect,
++            dx: 0.0, dy: 0.0, rect: ng.rect, clicks: ng.clicks,
+         }
+         d.flags = d.flags | DRV_DRAG_START
+         d.phase = .AfterDragDraw
+@@ -1986,7 +1987,7 @@
+     driver.phase = .Done
+     let stashed = std.mem.replace(mut scene.input_stashed, .None)
+     if stashed is .Some(event) {
+-        let plan = ui.input_begin(mut scene, event, driver.input_serial)
++        let plan = ui.input_begin(mut scene, event, driver.input_serial, driver.input_meta)
+         return apply_input_plan(mut driver, mut scene, move plan)
+     }
+     if (driver.flags & DRV_SKIP) == 0u8 { ui.input_finish(mut scene, driver.need) }
+@@ -2006,7 +2007,7 @@
+         driver.phase = .AwaitKeyClipboard
+         return .Done
+     }
+-    let plan = ui.input_begin(mut scene, event, driver.input_serial)
++    let plan = ui.input_begin(mut scene, event, driver.input_serial, driver.input_meta)
+     apply_input_plan(mut driver, mut scene, move plan)
+ }
+ 
+@@ -2641,14 +2642,14 @@
+                 if picked is .Some(p) && is_member_input_handler(w.members, p.target.owner)
+                     && w.input_rect_for(p.target.owner.key) is .Some(rect) {
+                     let clicks = w.eph.input_clicks.record(p.target.owner, p.target.epoch, .Left, x, y, meta.time_ns)
++                    d.input_meta.clicks = clicks
+                     let grip = InputGrip { owner: p.target.owner, window: p.target.window, epoch: p.target.epoch, button: .Left, started_on_top: true, serial: d.input_serial, rect }
+                     w.input_stashed = .Some(clone_input(ev))
+                     return start_probe(mut d, mut w, p.target.owner.key, .DownLeft { grip, x, y }, make_pos_ev(.Down { button: .Left, clicks }, x, y, rect, meta.mods, meta.time_ns))
+                 }
+-                w.eph.input_clicks.reset()
+                 leave_if_outside_hover(mut d, mut w)
+                 let had_drag = w.eph.drag is .Some(_)
+-                let plan = ui.input_begin(mut w, ev, d.input_serial)
++                let plan = ui.input_begin(mut w, ev, d.input_serial, d.input_meta)
+                 arm_leave_if_drag_cleared(mut d, mut w, had_drag)
+                 return apply_input_plan(mut d, mut w, move plan)
+             }
+@@ -2679,7 +2680,7 @@
+                 }
+             }
+             let had_drag = w.eph.drag is .Some(_)
+-            let plan = ui.input_begin(mut w, ev, d.input_serial)
++            let plan = ui.input_begin(mut w, ev, d.input_serial, d.input_meta)
+             arm_leave_if_drag_cleared(mut d, mut w, had_drag)
+             apply_input_plan(mut d, mut w, move plan)
+         }
+@@ -2704,7 +2705,7 @@
+                 let meta = d.input_meta
+                 return start_probe(mut d, mut w, tgt.owner.key, .Composing { key: tgt.owner.key, empty: text.is_empty() }, make_focus_ev(.Composing { text: text.clone(), caret: cursor_end.to_u64() }, rect, meta.mods, meta.time_ns))
+             }
+-            let plan = ui.input_begin(mut w, ev, d.input_serial)
++            let plan = ui.input_begin(mut w, ev, d.input_serial, d.input_meta)
+             return apply_input_plan(mut d, mut w, move plan)
+         }
+         ui.Input.Commit { text, .. } => {
+@@ -2713,11 +2714,11 @@
+                 let meta = d.input_meta
+                 return start_probe(mut d, mut w, tgt.owner.key, .CommitText { key: tgt.owner.key }, make_focus_ev(.Text { text: text.clone() }, rect, meta.mods, meta.time_ns))
+             }
+-            let plan = ui.input_begin(mut w, ev, d.input_serial)
++            let plan = ui.input_begin(mut w, ev, d.input_serial, d.input_meta)
+             return apply_input_plan(mut d, mut w, move plan)
+         }
+         ui.Input.Cancel => {
+-            let plan = ui.input_begin(mut w, ev, d.input_serial)
++            let plan = ui.input_begin(mut w, ev, d.input_serial, d.input_meta)
+             apply_input_plan(mut d, mut w, move plan)
+         }
+         _ => .Done
+@@ -2772,7 +2773,7 @@
+     if prev_drag is .Some(pd) && drag_grip_live(w.authority, w.members, pd) {
+         let (px, py) = ui.finite_drag_pt(prev_x, prev_y, pd.start_x, pd.start_y, pd)
+         d.phase = .AfterDragDraw
+-        ui.begin_drag_request(mut w, DragRequest { key: pd.owner.key, event: ui.DragEvent { kind: .Cancel, x: px, y: py, start_x: pd.start_x, start_y: pd.start_y, dx: px - pd.start_x, dy: py - pd.start_y, rect: pd.rect } })
++        ui.begin_drag_request(mut w, DragRequest { key: pd.owner.key, event: ui.DragEvent { kind: .Cancel, x: px, y: py, start_x: pd.start_x, start_y: pd.start_y, dx: px - pd.start_x, dy: py - pd.start_y, rect: pd.rect, clicks: pd.clicks } })
+         return .Draw
+     }
+     .Done
+@@ -2827,7 +2828,7 @@
+         || w.eph.input_focused is .Some(_) || !(w.routing.displayed.inputs.is_empty())
+         || w.routing.displayed.focused_input is .Some(_)
+     if !has_any {
+-        if ev is ui.Input.Down { .. } | ui.Input.Cancel {
++        if ev is ui.Input.Cancel {
+             w.eph.input_clicks.reset()
+         }
+         if (ev is ui.Input.Down { .. } || ev is ui.Input.Up { .. }) && !(meta.button is .Left) {
+@@ -2966,7 +2967,7 @@
+                 return (InputDriver {}, .Done)
+             }
+             let had_drag = w.eph.drag is .Some(_)
+-            let plan = ui.input_begin(mut w, ev, serial)
++            let plan = ui.input_begin(mut w, ev, serial, d.input_meta)
+             if pointer_lifted { d.check_ancestors = .Some((x, y)) }
+             if pointer_lifted && w.eph.drag is .None && w.eph.input_hover is .Some(ih) {
+                 if plan is .Skip {
+@@ -3029,7 +3030,7 @@
+                     return (move d, move p)
+                 }
+             }
+-            let plan = ui.input_begin(mut w, ev, serial)
++            let plan = ui.input_begin(mut w, ev, serial, d.input_meta)
+             let p = apply_input_plan(mut d, mut w, move plan)
+             return (move d, move p)
+         }
+@@ -3039,7 +3040,7 @@
+                 let pr = start_probe(mut d, mut w, p.target.owner.key, .Wheel { x, y }, make_pos_ev(.Wheel { dx, dy, precise }, x, y, rect, meta.mods, meta.time_ns))
+                 return (move d, move pr)
+             }
+-            let plan = ui.input_begin(mut w, ev, serial)
++            let plan = ui.input_begin(mut w, ev, serial, d.input_meta)
+             let p = apply_input_plan(mut d, mut w, move plan)
+             return (move d, move p)
+         }
+@@ -3049,7 +3050,7 @@
+                 let pr = start_probe(mut d, mut w, p.target.owner.key, .Wheel { x, y }, make_pos_ev(.Wheel { dx: 0.0, dy, precise: true }, x, y, rect, meta.mods, meta.time_ns))
+                 return (move d, move pr)
+             }
+-            let plan = ui.input_begin(mut w, ev, serial)
++            let plan = ui.input_begin(mut w, ev, serial, d.input_meta)
+             let p = apply_input_plan(mut d, mut w, move plan)
+             return (move d, move p)
+         }
+@@ -3113,12 +3114,12 @@
+             if w.input_pending_leave is .Some(_) {
+                 d.input_flags = d.input_flags | INP_DRAIN_LEAVE
+             }
+-            let plan = ui.input_begin(mut w, ev, serial)
++            let plan = ui.input_begin(mut w, ev, serial, d.input_meta)
+             let p = apply_input_plan(mut d, mut w, move plan)
+             return (move d, move p)
+         }
+         _ => {
+-            let plan = ui.input_begin(mut w, ev, serial)
++            let plan = ui.input_begin(mut w, ev, serial, d.input_meta)
+             let p = apply_input_plan(mut d, mut w, move plan)
+             return (move d, move p)
+         }
+@@ -3287,7 +3288,7 @@
+                         if st is .Some(ev) {
+                             leave_if_outside_hover(mut d, mut w)
+                             let had_drag = w.eph.drag is .Some(_)
+-                            let plan = ui.input_begin(mut w, ev, d.input_serial)
++                            let plan = ui.input_begin(mut w, ev, d.input_serial, d.input_meta)
+                             arm_leave_if_drag_cleared(mut d, mut w, had_drag)
+                             return apply_input_plan(mut d, mut w, move plan)
+                         }
+@@ -3346,7 +3347,7 @@
+                     } else {
+                         let st = std.mem.replace(mut w.input_stashed, .None)
+                         if st is .Some(ev) {
+-                            let plan = ui.input_begin(mut w, ev, d.input_serial)
++                            let plan = ui.input_begin(mut w, ev, d.input_serial, d.input_meta)
+                             return apply_input_plan(mut d, mut w, move plan)
+                         }
+                     }
+@@ -3403,7 +3404,7 @@
+                     } else {
+                         let st = std.mem.replace(mut w.input_stashed, .None)
+                         if st is .Some(ev) {
+-                            let plan = ui.input_begin(mut w, ev, d.input_serial)
++                            let plan = ui.input_begin(mut w, ev, d.input_serial, d.input_meta)
+                             return apply_input_plan(mut d, mut w, move plan)
+                         }
+                     }
+@@ -3443,7 +3444,7 @@
+                     } else {
+                         let st = std.mem.replace(mut w.input_stashed, .None)
+                         if st is .Some(ev) {
+-                            let plan = ui.input_begin(mut w, ev, d.input_serial)
++                            let plan = ui.input_begin(mut w, ev, d.input_serial, d.input_meta)
+                             return apply_input_plan(mut d, mut w, move plan)
+                         }
+                     }
+@@ -3463,7 +3464,7 @@
+                     } else {
+                         let st = std.mem.replace(mut w.input_stashed, .None)
+                         if st is .Some(ev) {
+-                            let plan = ui.input_begin(mut w, ev, d.input_serial)
++                            let plan = ui.input_begin(mut w, ev, d.input_serial, d.input_meta)
+                             return apply_input_plan(mut d, mut w, move plan)
+                         }
+                     }
+@@ -4306,7 +4307,7 @@
+     else { paint_if(moving(w)) }
+ }
+ 
+-fn input_begin<Msg: std.Clone>(mut w: Scene<Msg>, ev: Input, serial: u64) -> InputPlan<Msg> {
++fn input_begin<Msg: std.Clone>(mut w: Scene<Msg>, ev: Input, serial: u64, meta: ui.engine.InputMeta) -> InputPlan<Msg> {
+     let prev_hover_only = w.hover_only_paint
+     let was_idle = w.pending is ui.engine.FrameKind.Idle
+     w.hover_only_paint = false
+@@ -4330,7 +4331,7 @@
+                         kind: .End, x: px, y: py,
+                         start_x: dg.start_x, start_y: dg.start_y,
+                         dx: px - dg.start_x, dy: py - dg.start_y,
+-                        rect: dg.rect,
++                        rect: dg.rect, clicks: dg.clicks,
+                     }
+                     return .Ready { need: up_need, action: .Drag { key: dg.owner.key, event: drag_ev } }
+                 }
+@@ -4375,7 +4376,7 @@
+                         kind: .Move, x, y,
+                         start_x: dg.start_x, start_y: dg.start_y,
+                         dx: x - dg.start_x, dy: y - dg.start_y,
+-                        rect: dg.rect,
++                        rect: dg.rect, clicks: dg.clicks,
+                     }
+                     return .Ready { need: hover_need, action: .Drag { key: dg.owner.key, event: drag_ev } }
+                 }
+@@ -4396,6 +4397,17 @@
+             w.eph.pointer_y = y
+             let picked = w.pick(.Control, x, y)
+             let id = if picked is .Some(p) { ui.Id { bits: p.target.owner.key } } else { ui.Id.none() }
++            let clicks: u32 = if meta.button is .Left {
++                if picked is .Some(p) {
++                    if meta.clicks != 0u32 { meta.clicks } else {
++                        let t = if meta.time_ns != 0u64 { meta.time_ns } else { w.now_ns }
++                        w.eph.input_clicks.record(p.target.owner, p.target.epoch, .Left, x, y, t)
++                    }
++                } else {
++                    w.eph.input_clicks.reset()
++                    0u32
++                }
++            } else { 0u32 }
+             let keep = ui.engine.prior_field_sel(w, id)
+             w.eph.grip = picked
+             w.eph.grip_serial = serial
+@@ -4404,14 +4416,14 @@
+             let focused = focus_button(mut w.eph, id)
+             w.eph.pointer_focus = !id.is_none()
+             let modality = w.eph.pointer_focus != was_ptr
+-            let placed = if id.is_none() { false } else { ui.engine.place_field_hit(mut w, id, x, keep) }
++            let placed = if id.is_none() { false } else { ui.engine.place_field_hit(mut w, id, x, keep, clicks) }
+             let down_need = paint_if(pressed || focused || modality || placed)
+             let next_grip: Option<ui.engine.DragGrip> = if picked is .Some(p)
+                 && std.f32.is_finite(x) && std.f32.is_finite(y)
+                 && w.drag_rect_for(id.bits) is .Some(rect) {
+                 let cand = ui.engine.DragGrip {
+                     owner: p.target.owner, window: p.target.window, epoch: p.target.epoch,
+-                    rect, start_x: x, start_y: y,
++                    rect, start_x: x, start_y: y, clicks,
+                 }
+                 if ui.engine.drag_grip_live(w.authority, w.members, cand) { .Some(cand) } else { .None }
+             } else {
+@@ -4424,13 +4436,13 @@
+                     kind: .Cancel, x: px, y: py,
+                     start_x: prev.start_x, start_y: prev.start_y,
+                     dx: px - prev.start_x, dy: py - prev.start_y,
+-                    rect: prev.rect,
++                    rect: prev.rect, clicks: prev.clicks,
+                 }
+                 return .Ready { need: down_need, action: .Drag { key: prev.owner.key, event: cancel_ev, next: next_grip } }
+             }
+             if next_grip is .Some(ng) {
+                 w.eph.drag = .Some(ng)
+-                let drag_ev = ui.DragEvent { kind: .Start, x, y, start_x: x, start_y: y, dx: 0.0, dy: 0.0, rect: ng.rect }
++                let drag_ev = ui.DragEvent { kind: .Start, x, y, start_x: x, start_y: y, dx: 0.0, dy: 0.0, rect: ng.rect, clicks: ng.clicks }
+                 return .Ready { need: down_need, action: .Drag { key: ng.owner.key, event: drag_ev } }
+             }
+             w.eph.drag = .None
+@@ -4455,7 +4467,7 @@
+                     kind: .Cancel, x: px, y: py,
+                     start_x: dg.start_x, start_y: dg.start_y,
+                     dx: px - dg.start_x, dy: py - dg.start_y,
+-                    rect: dg.rect,
++                    rect: dg.rect, clicks: dg.clicks,
+                 }
+                 return .Ready { need, action: .Drag { key: dg.owner.key, event: drag_ev } }
+             }
+diff --git a/pkg/ui/view.blood b/pkg/ui/view.blood
+--- a/pkg/ui/view.blood
++++ b/pkg/ui/view.blood
+@@ -1620,6 +1620,8 @@
+     pub dx: f32
+     pub dy: f32
+     pub rect: ui.Rect
++    /// Press count within the multi-click window (`1` single, `2` double, `3` triple).
++    pub clicks: u32 = 1u32
+ }
+ 
+ /// Horizontal pointer position normalized to `[0.0, 1.0]` across `ev.rect.w`.
