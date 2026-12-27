@@ -117,7 +117,7 @@ cd ../journal
 
 After Ctrl+C, run `image=$("$app" build --target linux --package)` and
 `"$image"` to open the release. Without FUSE, use
-`APPIMAGE_EXTRACT_AND_RUN=1 "$image"`. For the counter instead, omit
+`"$image" --appimage-extract-and-run`. For the counter instead, omit
 `--template notes` when creating a new directory.
 
 ## Build on Windows x64
