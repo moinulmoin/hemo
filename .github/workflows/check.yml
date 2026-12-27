@@ -105,6 +105,17 @@ jobs:
         with:
           name: notes-trace
           path: ${{ runner.temp }}
+      - name: Run the installed Windows command on a new counter
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -X utf8 hosts/windows/cli.py
+          $app = "$HOME\.local\bin\$(Get-Content tools/name).cmd"
+          & $app doctor
+          & $app new "$env:RUNNER_TEMP\test counter"
+          Set-Location "$env:RUNNER_TEMP\test counter"
+          & $app check
+          & $app test
+          & $app ui run --build --on headless see "tap increment" "expect value Count: 1"
       - name: Build Notes with the installed Windows SDK
         run: |
           python -X utf8 hosts/windows/native.py release

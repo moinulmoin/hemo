@@ -14,7 +14,8 @@ sys.path.insert(0, str(ROOT / "tools"))
 from generate import assemble
 
 BLOOD_SHA = "4ccd1918b849cb54553112a2b00e8241a4e9b2b5f195dd6adef20937a86e1ab2"
-CACHE = ROOT / ("." + (ROOT / "tools/name").read_text().strip())
+SLUG = (ROOT / "tools/name").read_text().strip()
+CACHE = ROOT / ("." + SLUG)
 SDK = CACHE / "blood-0.0.24-windows"
 
 
@@ -29,6 +30,12 @@ def fetch(path, url, digest):
         tmp.replace(path)
     if hashlib.sha256(path.read_bytes()).hexdigest() != digest:
         raise SystemExit(f"Checksum mismatch: {path}")
+
+
+def search_path():
+    llvm = Path(os.environ["ProgramFiles"]) / "LLVM/bin"
+    nsis = Path(os.environ["ProgramFiles(x86)"]) / "NSIS"
+    os.environ["PATH"] = os.pathsep.join([str(SDK / "bin"), str(llvm), str(nsis), os.environ["PATH"]])
 
 
 def toolchain():
@@ -47,26 +54,28 @@ def toolchain():
         key, sep, value = line.partition("=")
         if key and sep:
             os.environ[key] = value
-    os.environ["PATH"] = os.pathsep.join([str(programs / "LLVM/bin"), str(x86 / "NSIS"), os.environ["PATH"]])
+    search_path()
     for tool in ("clang.exe", "lld-link.exe", "llvm-rc.exe", "magick.exe", "git.exe"):
         if not shutil.which(tool):
             raise SystemExit(f"Missing dependency: {tool}")
-    return programs / "Git/bin/bash.exe"
+    bash = programs / "Git/bin/bash.exe"
+    if not bash.is_file():
+        raise SystemExit(f"Install Git for Windows with Git Bash at {bash}")
+    return bash
 
 
-def compiler():
+def install_compiler():
     CACHE.mkdir(exist_ok=True)
     binary = CACHE / "blood-0.0.24-windows-x86_64.zip"
     fetch(binary, f"https://github.com/anomalyco/blood/releases/download/v0.0.24/{binary.name}", BLOOD_SHA)
     with zipfile.ZipFile(binary) as release:
         release.extractall(SDK)
-    os.environ["PATH"] = str(SDK / "bin") + os.pathsep + os.environ["PATH"]
-    run("blood.exe", "--version")
+    run(SDK / "bin/blood.exe", "--version")
 
 
 def headless(app, env):
     shutil.copy2(ROOT / "hosts/windows/storage.c", app)
-    shutil.copy2(ROOT / "pkg" / CACHE.name[1:] / "win_device.c", app)
+    shutil.copy2(ROOT / "pkg" / SLUG / "win_device.c", app)
     shutil.copy2(ROOT / "hosts/macos/headless/presentation.c", app)
     (app / "identity.h").write_text(f'#define APP_ID L"{env["APP_ID"]}"\n')
     package = app / "package.blood"
@@ -102,20 +111,23 @@ def main():
     dest = CACHE / target / args.mode
     dest.mkdir(parents=True, exist_ok=True)
     if not (SDK / "bin/blood.exe").is_file() or not os.environ.get("APP_ROOT"):
-        compiler()
-    else:
-        os.environ["PATH"] = str(SDK / "bin") + os.pathsep + os.environ["PATH"]
+        install_compiler()
     source = CACHE / f"{rev}.tar.gz"
     fetch(source, f"https://codeload.github.com/anomalyco/blood/tar.gz/{rev}", pins["source_sha"])
     if (dest / "pkg").exists():
         shutil.rmtree(dest / "pkg")
     run("tar.exe", "xzf", source, "-C", dest, "--strip-components=1", f"blood-{rev}/pkg")
     checksums = Path("patches/SHA256SUMS").read_text().splitlines()
-    for patch in (Path("patches/composition.patch"), Path("patches/windows-atlas.patch")):
+    prefix = dest.relative_to(ROOT).as_posix()
+    patches = {"composition.patch": [], "windows-atlas.patch": []}
+    if args.headless:
+        patches["linux-host.patch"] = [f"--exclude={prefix}/pkg/ui/package.blood", f"--include={prefix}/pkg/ui/*.blood"]
+    for name, filters in patches.items():
+        patch = Path("patches") / name
         data = patch.read_bytes().replace(b"\r\n", b"\n")
         if f"{hashlib.sha256(data).hexdigest()}  {patch.as_posix()}" not in checksums:
             raise SystemExit(f"Invalid Windows host patch checksum: {patch}")
-        run("git.exe", "apply", "--directory=" + dest.relative_to(ROOT).as_posix(), "-", input=data)
+        run("git.exe", "apply", "--directory=" + prefix, *filters, "-", input=data)
     env = assemble(src, dest, target, args.mode)
     app = Path(env["APP_DEST"])
     if args.headless:

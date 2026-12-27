@@ -221,7 +221,9 @@ def main():
         os.execv(sys.executable, cmd)
     if VERB == "dev":
         if sys.platform == "win32" and TARGET == "windows":
-            with subprocess.Popen([build("dev")]) as app:
+            data = OUT / "data" / metadata()["id"]
+            data.mkdir(parents=True, exist_ok=True)
+            with subprocess.Popen([build("dev")], env=dict(os.environ, APP_FILES_DIR=str(data))) as app:
                 event("running", pid=app.pid)
                 try:
                     sys.exit(app.wait())

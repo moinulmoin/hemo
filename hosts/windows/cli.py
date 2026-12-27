@@ -4,22 +4,24 @@ from pathlib import Path
 import subprocess
 import sys
 
-from native import CACHE, ROOT, SDK, compiler, toolchain
+from native import CACHE, ROOT, SDK, SLUG, install_compiler, search_path, toolchain
 
 
 def main():
+    if sys.platform != "win32":
+        sys.exit("On Linux and macOS use bash install")
     caller = Path.cwd()
     os.chdir(ROOT)
     install = len(sys.argv) == 1
     if install:
         toolchain()
-        compiler()
+        install_compiler()
     elif sys.argv[1] != "--run":
         sys.exit("Run python hosts/windows/cli.py without arguments to install")
     else:
-        programs = Path(os.environ["ProgramFiles"])
-        nsis = Path(os.environ["ProgramFiles(x86)"]) / "NSIS"
-        os.environ["PATH"] = os.pathsep.join([str(SDK / "bin"), str(programs / "LLVM/bin"), str(nsis), os.environ["PATH"]])
+        if not (SDK / "bin/blood.exe").is_file():
+            sys.exit("Run python -X utf8 hosts/windows/cli.py again to install Blood")
+        search_path()
     os.environ.update(APP_ROOT=str(ROOT), APP_CALLER=str(caller), APP_SYSTEM="Windows",
                       APP_PYTHON=sys.executable, PYTHONUTF8="1")
     command = CACHE / "command.exe"
@@ -28,12 +30,12 @@ def main():
         if not install:
             toolchain()
         temp = CACHE / f"command-{os.getpid()}.exe"
-        subprocess.run(["blood.exe", "build", "command.main", "-o", temp], cwd=sources, check=True, stdout=sys.stderr)
+        subprocess.run([SDK / "bin/blood.exe", "build", "command.main", "-o", temp], cwd=sources, check=True, stdout=sys.stderr)
         temp.replace(command)
     if install:
         folder = Path.home() / ".local/bin"
         folder.mkdir(parents=True, exist_ok=True)
-        launcher = folder / (CACHE.name[1:] + ".cmd")
+        launcher = folder / (SLUG + ".cmd")
         launcher.write_text(f'@"{sys.executable}" -X utf8 "{Path(__file__).resolve()}" --run %*\n')
         print(f"Installed {launcher}. Keep this checkout and add {folder} to PATH.")
         return 0

@@ -120,22 +120,30 @@ After Ctrl+C, run `image=$("$app" build --target linux --package)` and
 `"$image" --appimage-extract-and-run`. For the counter instead, omit
 `--template notes` when creating a new directory.
 
-## Build on Windows x64
+## Start on Windows x64
 
-Use Python 3.10+, Visual Studio C++ tools with the Windows SDK, LLVM,
-Git for Windows and ImageMagick 7. For the installer, also install NSIS 3.
-From the SDK checkout in PowerShell:
+Install Python 3.10+ (`python` on PATH), Git for Windows, Visual Studio 2022
+Build Tools with Desktop development with C++ and the Windows SDK, LLVM,
+ImageMagick 7 and NSIS 3 (for release installers). In PowerShell:
 
 ```powershell
-python -X utf8 hosts/windows/native.py dev --app tools/blank
-python -X utf8 hosts/windows/native.py release --app tools/blank --installer
+git clone https://github.com/moinulmoin/hemo.git
+cd hemo
+python -X utf8 hosts/windows/cli.py
+$env:Path = "$HOME\.local\bin;$env:Path"
+hemo doctor
+hemo new ..\counter
+cd ..\counter
+hemo check
+hemo test
+hemo ui run --build --on windows see
+hemo dev
 ```
 
-Open the printed executable or the adjacent `Hello-Setup.exe`. For Notes,
-replace `tools/blank` with `examples/notes` and use `Notes-Setup.exe`.
-Both are unsigned. Windows uses the native build script, not `bash install`;
-`new`, `check`, `test` and the `dev` watcher require a Mac or Linux host.
-The script's `dev` mode builds an agent-enabled executable, not a watcher.
+Keep the checkout. The PATH change lasts for this shell. Add `--template notes`
+to `new` for Notes. `dev` opens a window, without live reload. Close it and
+run `hemo build` to produce an unsigned installer and adjacent portable
+executable. See [Windows setup](hosts/windows/README.md) for details.
 
 ## What the installer changes
 
@@ -153,7 +161,8 @@ sources; subsequent builds reuse that archive.
 
 The default app is the current directory if it contains `app.json`, otherwise
 the bundled Notes. Pass `--app DIR` to override it. Relative paths use the
-caller's cwd. The absolute path to `tools/cli` also works without a PATH entry.
+caller's cwd. Without a PATH entry, use the absolute path to `tools/cli` on
+Mac or Linux, or `& "$HOME\.local\bin\hemo.cmd"` in PowerShell.
 
 ## Commands
 
@@ -162,7 +171,7 @@ caller's cwd. The absolute path to `tools/cli` also works without a PATH entry.
 | `new DIR [--template blank\|notes]` | Create a new directory, source, descriptor, `AGENTS.md` and `.agents/skills/blood-app/SKILL.md`. Never overwrite. |
 | `doctor [--target TARGET]` | Check compiler, host and core prerequisites. It does not attest signing, graphics or a connected device. |
 | `build [--target TARGET] [--dev]` | Default is release for the current host. `--package` also produces the Linux AppImage. Returns the artifact path. |
-| `dev` | Watch on Mac or Linux. Swap compatible Linux and macOS apps in process. Headless restarts from a draft; Android and iOS simulator adapters reinstall before restoring. |
+| `dev` | Launch once on Windows. Watch on Mac or Linux. Swap compatible Linux and macOS apps in process. Headless restarts from a draft; Android and iOS simulator adapters reinstall before restoring. |
 | `test` | Build and run headless assertions. Projects can add `test.blood` with `pub fn main() -> u8` in the app namespace. Otherwise checks draft round-trip or opt-out. The bundled Notes runs runtime tests. |
 | `check` | As above plus Blood lint and a basic layout check for empty literal keys and negative fixed sizes. Quiet on success. Both use the host's headless build. |
 | `docs QUERY` | Search local guides and code declarations without network access. Try `docs state`, `docs api`, `docs testing`. |
@@ -190,9 +199,8 @@ session. A headless dev binary requires the agent.
   `libwgpu_native.so` beside the Linux executable. X11 automation requires
   an isolated desktop, AT-SPI and system Python with `pyatspi`. Neither
   Wayland input automation nor headless screenshots are equivalent.
-- On Windows x64 run `python -X utf8 hosts/windows/native.py release` with
-  Visual Studio C++ tools, Windows SDK, LLVM, Git and ImageMagick 7.
-  The portable executable is unsigned. To cross-build, use LLVM 19 on
+- Windows x64 builds `windows` and `headless`. The portable executable
+  and installer are unsigned. To cross-build, use LLVM 19 on
   Linux, or `brew install xwin llvm lld makensis imagemagick`
   on Mac. Set `XWIN` to an absolute x64 SDK/CRT splat. Review the Microsoft
   terms in xwin before downloading. See [Windows](hosts/windows/README.md).
