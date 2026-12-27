@@ -86,3 +86,26 @@ Every memory & CPU metric sums **the entire process tree** (parent + all child /
 - State exact machine, OS, CPU/RAM/GPU, virtualization status, commit SHA, and SDK versions in every report.
 - Report every metric where Hemo loses.
 - No renderer fork in Blood 0.0.24; any upstream Blood changes live in `patches/` with updated checksums in `patches/SHA256SUMS`.
+
+## 6. Rival apps (Electron, Tauri, Flutter)
+
+All three rivals implement the same dataset and layout as Hemo Messages (`examples/messages/`) from one generated source:
+
+- `bench/messages/dataset.json` — canonical data: palette, timing rules, 12 chats (id, name, initials, accent, unread, sidebar time, count, end `[h, m]`, direct author or null, 6-line `script`, initial `preview`), and the 16 `engineering` templates.
+- `bench/messages/gen_assets.py` — regenerates `bench/messages/web/dataset.js` (Electron + Tauri) and `bench/messages/flutter/lib/dataset.dart` (Flutter) from `dataset.json`. Run it after editing the JSON.
+- Message rules (identical everywhere): `Engineering` body = `engineering[i % 16]`, other chats `script[i % 6]`; `fromMe = i % 3 == 0`; author = `You` if fromMe, else the chat's `direct` name, else `groupAuthors[(i / 2) % 5]`; time = `msg_time(i, count, end)` with step 4 min (2 min when `count > 200`), walking back from the chat's end time mod 1440; initial sidebar previews come from `chat.preview` (script chats show `preview_of(script[5])`, Engineering `preview_of(engineering[count-1])`); after sending, preview = first 42 grapheme clusters + `…`.
+- Layout geometry (fixed so an external runner can click by coordinate in a 1080×720 content window): sidebar 300 px wide with rows 54 px tall and 5 px gaps, list top at y = 106 on Linux/Windows (macOS pads 16 px more for the traffic lights), so row 0 (`Alex Chen`) is centred at (150, 133) and row 1 (`Engineering`) at (150, 192) (149 / 208 on macOS). Thread header 64 px wide / 82 px narrow, composer 61 px, `Top` and `Latest` buttons at the right of the header, composer input centred at (400, 690), `Send` at (1010, 690).
+- Virtualization: Hemo uses `ui.VList` + `v.list(...)`; Electron/Tauri use an absolutely positioned windowed scroller over a Fenwick tree of row heights (estimates `43 + 20 × ceil(graphemes / floor(wrap / 6.8))`, measured on mount and corrected); Flutter uses `ListView.builder(reverse: true)`.
+
+| App | Source | Release build | Executable |
+| --- | --- | --- | --- |
+| Hemo | `examples/messages/` | `tools/build <target> release examples/messages` | `.hemo/<target>/release/messages/Messages` (macOS: `Messages.app/Contents/MacOS/Messages`; Windows: `Messages.exe`) |
+| Electron | `bench/messages/electron/` | `npm ci && npm run build` | `dist/Messages-<platform>-<arch>/Messages` (macOS: `…/Messages.app/Contents/MacOS/Messages`; Windows: `Messages.exe`) |
+| Tauri | `bench/messages/tauri/` | `cargo build --release --locked` | `target/release/messages` (`messages.exe` on Windows) |
+| Flutter | `bench/messages/flutter/` | `python3 prepare.py && cd generated && flutter build <platform> --release` | Linux `generated/build/linux/x64/release/bundle/messages`; macOS `generated/build/macos/Build/Products/Release/messages.app`; Windows `generated/build/windows/x64/runner/Release/messages.exe` |
+
+The shared web UI lives in `bench/messages/web/` (`index.html`, `style.css`, `messages.js`, generated `dataset.js`). Electron copies it into its package at build time; Tauri embeds it as `frontendDist`. Neither web shell uses IPC or native APIs — the app is plain DOM.
+
+## 7. Runner
+
+`python3 bench/messages/run.py` runs the comparison; usage, prerequisites and metric limits are in `bench/messages/README.md`. Rotated rounds, one fresh process per app per round, all seven metrics from section 4 plus metadata (OS, GPU, software-GPU flag, commit, sizes) in JSON and Markdown.

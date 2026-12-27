@@ -1,3 +1,9 @@
 .hemo/
 __pycache__/
 *.jks
+bench/messages/electron/node_modules/
+bench/messages/electron/web/
+bench/messages/electron/dist/
+bench/messages/tauri/target/
+bench/messages/flutter/generated/
+bench/messages/tauri/gen/

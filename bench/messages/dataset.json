@@ -50,7 +50,8 @@
         "Want me to pick up anything from the bakery?",
         "An almond croissant would be amazing, thank you.",
         "See you at the corner café in 10 mins."
-      ]
+      ],
+      "preview": "See you at the corner café in 10 mins."
     },
     {
       "id": 1,
@@ -65,7 +66,8 @@
         41
       ],
       "direct": null,
-      "script": null
+      "script": null,
+      "preview": "Quick recap from standup: billing retr…"
     },
     {
       "id": 2,
@@ -87,7 +89,8 @@
         "Heads up, the sidebar badge looks a tiny bit tight at 14px.",
         "Good catch — I'll bump the horizontal padding by 2px.",
         "Looks clean now, pushed the updated icons."
-      ]
+      ],
+      "preview": "Looks clean now, pushed the updated ic…"
     },
     {
       "id": 3,
@@ -109,7 +112,8 @@
         "Let's trim the copy on step 2 so it fits cleanly on one line.",
         "Agreed, shorter headline reads much better.",
         "Updated mockups are ready for tomorrow's sync."
-      ]
+      ],
+      "preview": "Updated mockups are ready for tomorrow…"
     },
     {
       "id": 4,
@@ -131,7 +135,8 @@
         "Should we book the TeamLab tickets this week?",
         "Yes, weekend slots sell out a month ahead.",
         "Booked the flight into Haneda for May 12."
-      ]
+      ],
+      "preview": "Booked the flight into Haneda for May …"
     },
     {
       "id": 5,
@@ -153,7 +158,8 @@
         "Sounds great, let me know when it hits your inbox.",
         "Also tell Henrik hello from Stockholm!",
         "Sending the draft contract after lunch."
-      ]
+      ],
+      "preview": "Sending the draft contract after lunch…"
     },
     {
       "id": 6,
@@ -175,7 +181,8 @@
         "Promoting to 50% traffic now.",
         "No alerts fired during the bake window.",
         "EU canary finished rolling at 08:15."
-      ]
+      ],
+      "preview": "EU canary finished rolling at 08:15."
     },
     {
       "id": 7,
@@ -197,7 +204,8 @@
         "Let's go Thursday after standup.",
         "Perfect, I'll check when they open.",
         "おはよう！来週のミーティング楽しみにしています。"
-      ]
+      ],
+      "preview": "おはよう！来週のミーティング楽しみにしています。"
     },
     {
       "id": 8,
@@ -219,7 +227,8 @@
         "Awesome, let's grab tea beforehand.",
         "Room 4B is reserved from 9:30 to noon.",
         "أهلاً! وصلت ملفات المشروع كاملة."
-      ]
+      ],
+      "preview": "أهلاً! وصلت ملفات المشروع كاملة."
     },
     {
       "id": 9,
@@ -241,7 +250,8 @@
         "Any votes for our January pick yet?",
         "Maybe something shorter for the holidays.",
         "Finished Piranesi — what are we reading next?"
-      ]
+      ],
+      "preview": "Finished Piranesi — what are we readin…"
     },
     {
       "id": 10,
@@ -263,7 +273,8 @@
         "Let's pair on the migration script tomorrow morning.",
         "Sounds like a plan — 10:30 works for me.",
         "Release notes are drafted for next week."
-      ]
+      ],
+      "preview": "Release notes are drafted for next wee…"
     },
     {
       "id": 11,
@@ -285,7 +296,8 @@
         "I can pick up sparkling water and figs.",
         "Don't forget the board games this time.",
         "Dinner on Sunday at 6?"
-      ]
+      ],
+      "preview": "Dinner on Sunday at 6?"
     }
   ],
   "engineering": [
