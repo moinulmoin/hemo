@@ -14,5 +14,5 @@ clang-19 -std=c23 -O1 -I"$pkg/linux" -I"$pkg" -I"$WGPU_PREFIX/include" \
     tests/renderer.c "$pkg/linux/text_linux.c" "$pkg/linux/wgpu_linux.c" \
     $(pkg-config --cflags --libs freetype2 harfbuzz fontconfig) \
     -L"$WGPU_PREFIX/lib" -lwgpu_native -Wl,-rpath,"$WGPU_PREFIX/lib" -lm -lpthread \
-    -o "$tmp/renderer"
+    -Wl,--wrap=FT_Load_Glyph -o "$tmp/renderer"
 "$tmp/renderer"

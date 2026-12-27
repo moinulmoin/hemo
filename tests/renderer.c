@@ -9,10 +9,21 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <ft2build.h>
+#include FT_FREETYPE_H
 #include "ui_linux.h"
 #include "ui_clips.h"
 
 static int failures = 0;
+
+// Count every FT_Load_Glyph call made by the renderer (the test links with
+// -Wl,--wrap=FT_Load_Glyph) so a warm frame can be checked to load no glyphs.
+static unsigned long long ft_load_calls = 0;
+extern FT_Error __real_FT_Load_Glyph(FT_Face face, FT_UInt glyph_index, FT_Int32 load_flags);
+FT_Error __wrap_FT_Load_Glyph(FT_Face face, FT_UInt glyph_index, FT_Int32 load_flags) {
+    ft_load_calls++;
+    return __real_FT_Load_Glyph(face, glyph_index, load_flags);
+}
 
 #define CHECK(cond, ...) do { \
     if (!(cond)) { \
@@ -75,6 +86,10 @@ static const char *const PARITY_STRINGS[] = {
     "✓ ♻ ⚠",
     "😀 👍",
     "🫠 🤌 🧋",
+    "👍🏽",
+    "🇯🇵",
+    "👨‍👩‍👧",
+    "1️⃣",
     "Hi 🫠! mixed 日本語 😀 ✓ end",
     NULL,
 };
@@ -138,6 +153,184 @@ static void test_fallback_emoji(void) {
     ui_text_destroy(t);
 }
 
+static uint32_t shape_in_box(UiText *t, float sc, const char *s, float size_pt, uint32_t face,
+    float box_w, float box_h, GlyphInst *out, uint32_t cap) {
+    ClipRect clip;
+    uint32_t cn = 0;
+    TextRun tr;
+    memset(&tr, 0, sizeof(tr));
+    tr.rect = (blood_f32x4){ 10.0f, 10.0f, box_w, box_h };
+    tr.byte_off = 0;
+    tr.byte_len = (uint32_t)strlen(s);
+    tr.size_milli = (uint16_t)llroundf(size_pt * 16.0f);
+    tr.face = face;
+    tr.align = 0;
+    tr.rgba[3] = 255;
+    tr.loose = 1.0f;
+    uint32_t n = ui_text_shape(t, &tr, 1, (const uint8_t *)s, tr.byte_len, false, out, 0, cap, &clip, &cn, 1, 0);
+    (void)sc;
+    return n;
+}
+
+// A fallback must shape the whole multi-codepoint cluster with one chosen face: 👍🏽 is one
+// modified thumb, 🇯🇵 one flag, the family one ligature, and the keycap one glyph.
+static void test_cluster_fallback(void) {
+    const char *clusters[] = { "👍🏽", "🇯🇵", "👨‍👩‍👧", "1️⃣", NULL };
+    const float scales[] = { 1.0f, 2.0f };
+    for (int si = 0; si < 2; si++) {
+        float sc = scales[si];
+        UiText *t = ui_text_create(sc);
+        CHECK(t != NULL, "ui_text_create(%.1f)", (double)sc);
+        if (!t) continue;
+        for (int i = 0; clusters[i]; i++) {
+            const char *s = clusters[i];
+            GlyphInst gi[16];
+            uint32_t n = shape_in_box(t, sc, s, 16.0f, 0, 200.0f, 24.0f, gi, 16);
+            CHECK(n == 1, "cluster fallback scale=%.1f \"%s\": %u glyphs (expected one whole cluster glyph)", (double)sc, s, n);
+            if (n == 1) {
+                CHECK((double)gi[0].size[0] > 10.0 * (double)sc && (double)gi[0].size[1] > 10.0 * (double)sc,
+                    "cluster fallback scale=%.1f \"%s\": glyph size %.1fx%.1f looks like a partial piece",
+                    (double)sc, s, (double)gi[0].size[0], (double)gi[0].size[1]);
+            }
+            float pw = painted_width(t, sc, s, 16.0f, 0);
+            float mw = ui_text_measure(t, sc, (const uint8_t *)s, (uint32_t)strlen(s), 16.0f, 0, NULL, 0);
+            CHECK(pw > 0.0f && fabsf(mw - pw) <= 0.05f,
+                "cluster parity scale=%.1f \"%s\": painted=%.3f measured=%.3f", (double)sc, s, (double)pw, (double)mw);
+        }
+        ui_text_destroy(t);
+
+        UiText *tb = ui_text_create(sc);
+        CHECK(tb != NULL, "ui_text_create bitmap scale=%.1f", (double)sc);
+        if (tb) {
+            const char *fam = "Noto Color Emoji";
+            bool ok = ui_text_register_face(tb, 16, (const uint8_t *)fam, (uint64_t)strlen(fam), 0);
+            CHECK(ok, "register bitmap face for cluster scale=%.1f", (double)sc);
+            if (ok) {
+                for (int i = 0; clusters[i]; i++) {
+                    const char *s = clusters[i];
+                    GlyphInst gi[16];
+                    uint32_t n = shape_in_box(tb, sc, s, 16.0f, 16, 200.0f, 24.0f, gi, 16);
+                    CHECK(n == 1, "bitmap cluster scale=%.1f \"%s\": %u glyphs (expected one)", (double)sc, s, n);
+                    float pw = painted_width(tb, sc, s, 16.0f, 16);
+                    float mw = ui_text_measure(tb, sc, (const uint8_t *)s, (uint32_t)strlen(s), 16.0f, 0, (const uint8_t *)fam, (uint64_t)strlen(fam));
+                    CHECK(pw > 0.0f && fabsf(mw - pw) <= 0.05f,
+                        "bitmap cluster parity scale=%.1f \"%s\": painted=%.3f measured=%.3f", (double)sc, s, (double)pw, (double)mw);
+                }
+            }
+            ui_text_destroy(tb);
+        }
+    }
+}
+
+static void make_run(TextRun *tr, float x, float y, float w, float h, uint32_t len, float size_pt, uint8_t align);
+static uint8_t *render_headless(UiGpu *g, uint32_t w, uint32_t h, const TextRun *runs, uint32_t rn, const char *text);
+
+// A warm frame must load no glyphs: the long mixed page (past the shaped-run cache) and a
+// registered bitmap face with an overflowing ellipsis both hit the atlas and shaped-cluster caches.
+static void test_warm_frame_loads(void) {
+    uint32_t w = 600, h = 400;
+    UiSurface surf = { .kind = UI_SURFACE_HEADLESS };
+    UiGpu *g = ui_gpu_create(&surf, w, h, 1.0f);
+    CHECK(g != NULL, "headless ui_gpu_create %ux%u", w, h);
+    if (!g) return;
+    ui_gpu_set_theme(g, true);
+    size_t cap = 4000, n = 0;
+    char *text = malloc(cap);
+    if (text) {
+        for (int i = 0; i < 120; i++) n += (size_t)snprintf(text + n, cap - n, "A日中한🫠B ");
+        TextRun tr;
+        make_run(&tr, 10.0f, 10.0f, 580.0f, 380.0f, (uint32_t)n, 8.0f, 0);
+        ft_load_calls = 0;
+        uint8_t *px = render_headless(g, w, h, &tr, 1, text);
+        if (px) free(px);
+        unsigned long long cold = ft_load_calls;
+        CHECK(cold > 0, "mixed frame cold load count %llu", cold);
+        ft_load_calls = 0;
+        px = render_headless(g, w, h, &tr, 1, text);
+        if (px) free(px);
+        CHECK(ft_load_calls == 0, "mixed warm frame loaded %llu glyphs (expected 0)", ft_load_calls);
+        printf("warm_mixed_frame: cold=%llu warm=%llu\n", cold, ft_load_calls);
+        free(text);
+    }
+    ui_gpu_destroy(g);
+
+    UiGpu *g2 = ui_gpu_create(&surf, 300, 120, 1.0f);
+    CHECK(g2 != NULL, "headless ui_gpu_create 300x120");
+    if (!g2) return;
+    ui_gpu_set_theme(g2, true);
+    const char *fam = "Noto Color Emoji";
+    bool ok = ui_gpu_register_face(g2, 16, (const uint8_t *)fam, (uint64_t)strlen(fam), 0);
+    CHECK(ok, "gpu register bitmap face");
+    if (ok) {
+        size_t bcap = 2000, bn = 0;
+        char *btext = malloc(bcap);
+        if (btext) {
+            for (int i = 0; i < 200; i++) bn += (size_t)snprintf(btext + bn, bcap - bn, "🫠");
+            TextRun tr;
+            make_run(&tr, 10.0f, 10.0f, 65.0f, 24.0f, (uint32_t)bn, 16.0f, 0);
+            tr.face = 16;
+            ft_load_calls = 0;
+            uint8_t *px = render_headless(g2, 300, 120, &tr, 1, btext);
+            if (px) free(px);
+            unsigned long long cold = ft_load_calls;
+            CHECK(cold > 0, "bitmap frame cold load count %llu", cold);
+            ft_load_calls = 0;
+            px = render_headless(g2, 300, 120, &tr, 1, btext);
+            if (px) free(px);
+            CHECK(ft_load_calls == 0, "bitmap warm frame loaded %llu glyphs (expected 0)", ft_load_calls);
+            printf("warm_bitmap_frame: cold=%llu warm=%llu\n", cold, ft_load_calls);
+            free(btext);
+        }
+    }
+    ui_gpu_destroy(g2);
+
+    UiText *t = ui_text_create(1.0f);
+    CHECK(t != NULL, "ui_text_create for long measure");
+    if (t) {
+        char mtext[400];
+        size_t mn = 0;
+        for (int i = 0; i < 20; i++) mn += (size_t)snprintf(mtext + mn, sizeof(mtext) - mn, "A日中한🫠B ");
+        float w1 = ui_text_measure(t, 1.0f, (const uint8_t *)mtext, (uint32_t)mn, 16.0f, 0, NULL, 0);
+        CHECK(w1 > 0.0f, "long mixed measure width %.3f", (double)w1);
+        ft_load_calls = 0;
+        float w2 = ui_text_measure(t, 1.0f, (const uint8_t *)mtext, (uint32_t)mn, 16.0f, 0, NULL, 0);
+        CHECK(fabsf(w1 - w2) <= 0.001f, "long mixed measure repeat %.3f vs %.3f", (double)w1, (double)w2);
+        CHECK(ft_load_calls == 0, "warm long measure loaded %llu glyphs (expected 0)", ft_load_calls);
+        ui_text_destroy(t);
+    }
+}
+
+// An overflowing run on a registered bitmap face that lacks U+2026 must take the ellipsis from
+// the fallback chain and draw it after the emoji that fit.
+static void test_bitmap_ellipsis(void) {
+    const float scales[] = { 1.0f, 2.0f };
+    for (int si = 0; si < 2; si++) {
+        float sc = scales[si];
+        UiText *t = ui_text_create(sc);
+        CHECK(t != NULL, "ui_text_create(%.1f)", (double)sc);
+        if (!t) continue;
+        const char *fam = "Noto Color Emoji";
+        bool ok = ui_text_register_face(t, 16, (const uint8_t *)fam, (uint64_t)strlen(fam), 0);
+        CHECK(ok, "register bitmap face as face 16");
+        if (ok) {
+            const char *six = "🫠🫠🫠🫠🫠🫠";
+            GlyphInst gi[16];
+            uint32_t n = shape_in_box(t, sc, six, 16.0f, 16, 65.0f, 24.0f, gi, 16);
+            CHECK(n == 3, "bitmap ellipsis scale=%.1f: %u glyphs (expected two emoji and an ellipsis)", (double)sc, n);
+            if (n == 3) {
+                CHECK((double)gi[2].size[1] < (double)gi[0].size[1] * 0.5,
+                    "bitmap ellipsis scale=%.1f: last glyph is %.1fx%.1f, not an ellipsis after %.1fx%.1f emoji",
+                    (double)sc, (double)gi[2].size[0], (double)gi[2].size[1], (double)gi[0].size[0], (double)gi[0].size[1]);
+            }
+            const char *three = "🫠🫠🫠";
+            GlyphInst ref[16];
+            uint32_t rn = shape_in_box(t, sc, three, 16.0f, 16, 200.0f, 24.0f, ref, 16);
+            CHECK(rn == 3, "bitmap reference three emoji: %u glyphs", rn);
+        }
+        ui_text_destroy(t);
+    }
+}
+
 static void test_bitmap_face(void) {
     UiText *t = ui_text_create(1.0f);
     CHECK(t != NULL, "ui_text_create");
@@ -190,7 +383,7 @@ static void test_bitmap_face(void) {
     CHECK(got_metrics && m[0] > 0.0f && m[1] >= 0.0f && m[0] + m[1] > 0.0f && m[0] + m[1] <= 40.0f,
         "bitmap face metrics at 16pt: %s asc=%.2f desc=%.2f", got_metrics ? "" : "missing", got_metrics ? (double)m[0] : 0.0, got_metrics ? (double)m[1] : 0.0);
 
-    const char *bitmap_strings[] = { "🫠", "🫡 🫵 🫢", "Hi 🫠!", "hi", NULL };
+    const char *bitmap_strings[] = { "🫠", "🫡 🫵 🫢", "Hi 🫠!", "hi", "👍🏽", "🇯🇵", "👨‍👩‍👧", "1️⃣", NULL };
     const float sizes[] = { 16.0f, 24.0f, 140.0f };
     for (int si = 0; si < 3; si++) {
         float size = sizes[si];
@@ -319,6 +512,9 @@ static void test_overlay_icon_overflow(void) {
 int main(void) {
     test_parity();
     test_fallback_emoji();
+    test_cluster_fallback();
+    test_warm_frame_loads();
+    test_bitmap_ellipsis();
     test_bitmap_face();
     test_large_text_frame();
     test_overlay_icon_overflow();
