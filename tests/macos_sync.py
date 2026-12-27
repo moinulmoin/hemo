@@ -220,27 +220,32 @@ def main():
                 print("PASS: macOS compact resize stays in sync without extra wake")
 
             # 4. Full screen must drop the safe top inset to a real 0 (no 28 pt gap)
-            windowed = send({"op": "see"})
-            new_windowed = next((n for n in windowed["nodes"] if n["id"] == "new"), None)
-            if new_windowed is None:
-                print("SKIP: full screen check unavailable (sidebar control not visible)")
+            resized_back, resize_err = resize_window(proc.pid, 820, 580)
+            if not resized_back:
+                print(f"SKIP: full screen check unavailable (regular resize failed: {resize_err})")
             else:
-                ok, err = fullscreen_window(proc.pid)
-                if not ok:
-                    print(f"SKIP: full screen check unavailable ({err})")
+                time.sleep(1.0)
+                windowed = send({"op": "see"})
+                new_windowed = next((n for n in windowed["nodes"] if n["id"] == "new"), None)
+                if new_windowed is None:
+                    print("SKIP: full screen check unavailable (sidebar control not visible)")
                 else:
-                    time.sleep(2.5)
-                    fs = send({"op": "see"})
-                    new_fs = next((n for n in fs["nodes"] if n["id"] == "new"), None)
-                    if new_fs is None:
-                        raise AssertionError("sidebar control disappeared in full screen")
-                    dropped = new_windowed["y"] - new_fs["y"]
-                    print(f"After full screen: y windowed={new_windowed['y']:.1f} fullscreen={new_fs['y']:.1f} dropped={dropped:.1f}")
-                    if dropped < 20.0:
-                        raise AssertionError(
-                            f"Safe top inset was not removed in full screen: dropped only {dropped:.1f} pt"
-                        )
-                    print("PASS: macOS full screen drops the safe top inset to a real zero")
+                    ok, err = fullscreen_window(proc.pid)
+                    if not ok:
+                        print(f"SKIP: full screen check unavailable ({err})")
+                    else:
+                        time.sleep(2.5)
+                        fs = send({"op": "see"})
+                        new_fs = next((n for n in fs["nodes"] if n["id"] == "new"), None)
+                        if new_fs is None:
+                            raise AssertionError("sidebar control disappeared in full screen")
+                        dropped = new_windowed["y"] - new_fs["y"]
+                        print(f"After full screen: y windowed={new_windowed['y']:.1f} fullscreen={new_fs['y']:.1f} dropped={dropped:.1f}")
+                        if dropped < 20.0:
+                            raise AssertionError(
+                                f"Safe top inset was not removed in full screen: dropped only {dropped:.1f} pt"
+                            )
+                        print("PASS: macOS full screen drops the safe top inset to a real zero")
         finally:
             proc.kill()
             proc.wait(timeout=5)
