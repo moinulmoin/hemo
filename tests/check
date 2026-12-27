@@ -28,5 +28,6 @@ agent/ui.py record tests/notes.json --out "$tmp/record.json" > /dev/null
 agent/ui.py replay "$tmp/record.json" --on headless,linux
 if [[ -x docs/check ]]; then docs/check; fi
 /usr/bin/python3 -u tests/linux.py "$out/linux/release/notes/Notes" "${1:-$tmp/shots}"
+tests/renderer
 /usr/bin/python3 -u tests/reload.py linux
 /usr/bin/python3 tests/build_all.py
