@@ -148,6 +148,34 @@ class View:
                     n += 1
         return n
 
+    def ink_width(
+        self,
+        rect: tuple[float, float, float, float],
+        background: tuple[int, int, int] = RAIL,
+        tol: int = 25,
+    ) -> float:
+        """Logical width of glyph ink inside a header text crop."""
+        px, py, pw, ph = self.prect(rect)
+        raw, stride, ro, go, bo, w = self.raw, self.stride, self.ro, self.go, self.bo, self.w
+        lo: Optional[int] = None
+        hi: Optional[int] = None
+        for yy in range(py, py + ph):
+            base = yy * w * stride
+            for xx in range(px, px + pw):
+                i = base + xx * stride
+                if (
+                    abs(raw[i + ro] - background[0]) > tol
+                    or abs(raw[i + go] - background[1]) > tol
+                    or abs(raw[i + bo] - background[2]) > tol
+                ):
+                    if lo is None or xx < lo:
+                        lo = xx
+                    if hi is None or xx > hi:
+                        hi = xx
+        if lo is None or hi is None:
+            return 0.0
+        return (hi - lo + 1) / self.s
+
     def last_non_bg_row(
         self,
         rect: tuple[float, float, float, float],
@@ -404,6 +432,10 @@ def header_rect(g: dict[str, Any]) -> tuple[float, float, float, float]:
     return (301.0, 0.0, g["w"] - 301.0, 64.0)
 
 
+def title_rect(g: dict[str, Any]) -> tuple[float, float, float, float]:
+    return g["title_crop"]
+
+
 def subtitle_rect(g: dict[str, Any]) -> tuple[float, float, float, float]:
     return g["subtitle_crop"]
 
@@ -493,8 +525,10 @@ def run_app(
             f"outgoing={out_n} incoming={in_n} bg={bg_px}",
         )
 
-        # 4. Open the 10k chat (Engineering, row 1).
+        # 4. Open the 10k chat (Engineering, row 1) and verify which chat opened.
         before_open = v
+        before_title_w = v.ink_width(title_rect(g))
+        before_subtitle_w = v.ink_width(subtitle_rect(g))
         session.click(*g["row_centers"][1], settle=0.0)
         changed, opened = session.wait_until(
             lambda cur: cur.diff(before_open, tr, step=4) > 2.0, timeout=5.0
@@ -504,11 +538,32 @@ def run_app(
         session.shot("10k", v10)
         sub_diff = v10.diff(before_open, subtitle_rect(g), step=1)
         header_changed = v10.diff(before_open, header_rect(g), step=4) > 0.3
-        open_ok = changed and header_changed and sub_diff > 0.3 and R.frame_range_rgb(v10.crop(tr), step=8) > 6.0
+        title_ratio = (v10.ink_width(title_rect(g)) / before_title_w) if before_title_w > 0 else 0.0
+        subtitle_ratio = (
+            v10.ink_width(subtitle_rect(g)) / before_subtitle_w
+        ) if before_subtitle_w > 0 else 0.0
+        row0_px = v10.px(16, g["row_centers"][0][1])
+        row1_px = v10.px(16, g["row_centers"][1][1])
+        row2_px = v10.px(16, g["row_centers"][2][1])
+        identity_ok = (
+            near(row1_px, SELECTED, 12)
+            and near(row0_px, RAIL, 12)
+            and near(row2_px, RAIL, 12)
+            and title_ratio >= R.OPEN_TITLE_WIDTH_RATIO_MIN
+            and subtitle_ratio >= R.OPEN_SUBTITLE_WIDTH_RATIO_MIN
+        )
+        open_ok = (
+            changed
+            and header_changed
+            and identity_ok
+            and R.frame_range_rgb(v10.crop(tr), step=8) > 6.0
+        )
         session.check(
             "open_10k_chat",
             open_ok,
-            f"thread_changed={changed} header_changed={header_changed} subtitle_diff={sub_diff:.2f}",
+            f"thread_changed={changed} header_changed={header_changed} "
+            f"subtitle_diff={sub_diff:.2f} row0={row0_px} row1={row1_px} row2={row2_px} "
+            f"title_ratio={title_ratio:.3f} subtitle_ratio={subtitle_ratio:.3f}",
         )
 
         # Newest bubble flush above the composer (no blank band above the composer).

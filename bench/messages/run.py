@@ -72,6 +72,7 @@ def layout(platform: str) -> dict[str, Any]:
         "row_tops": row_tops,
         "row_centers": row_centers,
         "sidebar_crop": (8, 8, 284, 172),
+        "title_crop": (361, 14, 180, 20),
         "subtitle_crop": (361, 34, 180, 18),
         "header_top": header_top,
         "timeline_bottom": timeline_bottom,
@@ -90,11 +91,12 @@ CONTENT_W, CONTENT_H = content_size("linux")
 SIDEBAR_CROP = (8, 8, 284, 172)
 
 BG_RGB = (0x11, 0x13, 0x18)  # #111318
+RAIL_RGB = (0x17, 0x1A, 0x21)  # #171a21
+SELECTED_RGB = (0x23, 0x2A, 0x3B)  # #232a3b
 
 FIRST_FRAME_BASELINE_DIFF = 0.5
 SIDEBAR_RANGE_MIN = 12.0
 OPEN_DIFF_THRESHOLD = 2.0
-HEADER_DIFF_THRESHOLD = 0.3
 SCROLL_DIFF_THRESHOLD = 1.0
 SCROLL_CAPTURE_TARGET_HZ = 60.0
 SCROLL_APPROX_HZ = 55.0
@@ -109,6 +111,9 @@ SCROLL_SETTLE_TARGET_MS = 80.0
 FIRST_FRAME_TIMEOUT = 30.0
 OPEN_TIMEOUT = 6.0
 SEND_TIMEOUT = 3.0
+OPEN_IDENTITY_TIMEOUT = 2.0
+OPEN_TITLE_WIDTH_RATIO_MIN = 1.10
+OPEN_SUBTITLE_WIDTH_RATIO_MIN = 1.15
 
 ALL_APPS = ["oneg", "electron", "tauri", "flutter"]
 PLATFORMS = ["linux", "macos", "windows"]
@@ -3731,9 +3736,112 @@ def grab_thread(backend: PlatformBackend, win: WindowInfo) -> Frame:
     return backend.shot.grab(win.client_x + x, win.client_y + y, w, h)
 
 
-def grab_subtitle(backend: PlatformBackend, win: WindowInfo) -> Frame:
-    x, y, w, h = layout(backend.platform)["subtitle_crop"]
-    return backend.shot.grab(win.client_x + x, win.client_y + y, w, h)
+def content_origin(win: WindowInfo, platform: str) -> tuple[float, float]:
+    """Screen origin of the app's client content (0,0 as drawn).
+
+    On macOS the Messages apps use a hidden title bar and draw under it, so the
+    content origin is the CGWindow frame origin, not frame + titlebar."""
+    if platform == "macos" and win.outer_w > 0 and win.outer_h > 0:
+        return (win.outer_x, win.outer_y)
+    return (win.client_x, win.client_y)
+
+
+def grab_content_frame(backend: PlatformBackend, win: WindowInfo) -> Frame:
+    cx, cy = content_origin(win, backend.platform)
+    geo = layout(backend.platform)
+    return backend.shot.grab(cx, cy, geo["w"], geo["h"])
+
+
+def ink_width(
+    backend: PlatformBackend,
+    frame: Frame,
+    rect: tuple[float, float, float, float],
+    background: tuple[int, int, int] = RAIL_RGB,
+    tol: int = 25,
+) -> int:
+    crop = backend.shot.logical_crop(frame, *rect)
+    ro, go, bo = crop.offsets()
+    raw, stride, w, h = crop.raw, crop.stride, crop.width, crop.height
+    lo: Optional[int] = None
+    hi: Optional[int] = None
+    for yy in range(h):
+        base = yy * w * stride
+        for xx in range(w):
+            i = base + xx * stride
+            if (
+                abs(raw[i + ro] - background[0]) > tol
+                or abs(raw[i + go] - background[1]) > tol
+                or abs(raw[i + bo] - background[2]) > tol
+            ):
+                if lo is None or xx < lo:
+                    lo = xx
+                if hi is None or xx > hi:
+                    hi = xx
+    return (hi - lo + 1) if lo is not None and hi is not None else 0
+
+
+def frame_pixel_rgb(
+    backend: PlatformBackend, frame: Frame, x: float, y: float
+) -> tuple[int, int, int]:
+    crop = backend.shot.logical_crop(frame, x, y, 1, 1)
+    ro, go, bo = crop.offsets()
+    raw = crop.raw
+    return (raw[ro], raw[go], raw[bo])
+
+
+def header_widths(backend: PlatformBackend, frame: Frame) -> tuple[int, int]:
+    geo = layout(backend.platform)
+    return (
+        ink_width(backend, frame, geo["title_crop"]),
+        ink_width(backend, frame, geo["subtitle_crop"]),
+    )
+
+
+def color_near(rgb: tuple[int, int, int], target: tuple[int, int, int], tol: int = 12) -> bool:
+    return (
+        abs(rgb[0] - target[0]) <= tol
+        and abs(rgb[1] - target[1]) <= tol
+        and abs(rgb[2] - target[2]) <= tol
+    )
+
+
+def open_identity_snapshot(
+    backend: PlatformBackend,
+    win: WindowInfo,
+    before_title: int,
+    before_subtitle: int,
+) -> dict[str, Any]:
+    geo = layout(backend.platform)
+    frame = grab_content_frame(backend, win)
+    title_w, subtitle_w = header_widths(backend, frame)
+    selected_rows: list[int] = []
+    row_rgb: dict[str, list[int]] = {}
+    for idx in (0, 1, 2):
+        rgb = frame_pixel_rgb(backend, frame, 16.0, geo["row_centers"][idx][1])
+        row_rgb[str(idx)] = list(rgb)
+        if color_near(rgb, SELECTED_RGB, 12):
+            selected_rows.append(idx)
+    title_ratio = (title_w / before_title) if before_title > 0 else 0.0
+    subtitle_ratio = (subtitle_w / before_subtitle) if before_subtitle > 0 else 0.0
+    ok = (
+        selected_rows == [1]
+        and title_ratio >= OPEN_TITLE_WIDTH_RATIO_MIN
+        and subtitle_ratio >= OPEN_SUBTITLE_WIDTH_RATIO_MIN
+    )
+    return {
+        "ok": ok,
+        "expected_chat": "Engineering",
+        "expected_subtitle": "10000 messages",
+        "expected_selected_row": 1,
+        "selected_rows": selected_rows,
+        "row_rgb": row_rgb,
+        "title_width_before_px": before_title,
+        "title_width_after_px": title_w,
+        "title_width_ratio": round(title_ratio, 3),
+        "subtitle_width_before_px": before_subtitle,
+        "subtitle_width_after_px": subtitle_w,
+        "subtitle_width_ratio": round(subtitle_ratio, 3),
+    }
 
 
 def save_debug_png(
@@ -3900,24 +4008,6 @@ def settle_thread_frame(
             return frame, True
         prev = frame
     return prev, False
-
-
-def poll_subtitle_change(
-    backend: PlatformBackend,
-    win: WindowInfo,
-    baseline: Frame,
-    timeout: float,
-) -> tuple[bool, float]:
-    deadline = time.perf_counter() + timeout
-    last_diff = 0.0
-    while time.perf_counter() < deadline:
-        frame = grab_subtitle(backend, win)
-        d = mean_abs_diff(baseline, frame, step=2)
-        last_diff = d
-        if d > HEADER_DIFF_THRESHOLD:
-            return True, d
-        time.sleep(0.01)
-    return False, last_diff
 
 
 def send_wheel_steps(
@@ -4537,7 +4627,13 @@ def measure_run(
 
         # Open 10k chat.
         before_thread = grab_thread(backend, win)
-        before_header = grab_subtitle(backend, win)
+        before_content = grab_content_frame(backend, win)
+        before_title, before_subtitle = header_widths(backend, before_content)
+        if before_title <= 0 or before_subtitle <= 0:
+            raise MetricError(
+                "open 10k chat: could not read the initial header text "
+                f"(title width {before_title}px, subtitle width {before_subtitle}px)"
+            )
         rx, ry = client_point(win, *geo["row_centers"][1])
         backend.move_pointer(rx, ry)
         time.sleep(0.04)
@@ -4558,9 +4654,14 @@ def measure_run(
             if settled["t_first_change"] is not None
             else None
         )
-        header_ok, header_diff = poll_subtitle_change(
-            backend, win, before_header, 2.0
-        )
+        identity_deadline = time.perf_counter() + OPEN_IDENTITY_TIMEOUT
+        identity: dict[str, Any] = {}
+        while True:
+            identity = open_identity_snapshot(backend, win, before_title, before_subtitle)
+            if identity["ok"] or time.perf_counter() >= identity_deadline:
+                break
+            time.sleep(0.02)
+        row["open_10k_identity"] = identity
         thread_not_blank = (
             not is_blank_frame(changed_frame)
             and frame_range_rgb(changed_frame, step=8) > 6.0
@@ -4572,12 +4673,15 @@ def measure_run(
             backend, debug_dir, debug_dir / f"r{round_no}_{app}_10k_thread.png" if debug_dir else Path(),
             frame=changed_frame,
         )
-        if not header_ok or not thread_not_blank:
+        if not identity.get("ok") or not thread_not_blank:
             row["open_10k_verified"] = False
             row["open_10k_chat_ms"] = None
             raise MetricError(
-                "open 10k chat verification failed: "
-                f"header_changed={header_ok} (diff {header_diff:.2f}), "
+                "open 10k chat verification failed: expected Engineering "
+                "(10000 messages, selected row 1); "
+                f"selected_rows={identity.get('selected_rows')}, "
+                f"title_width_ratio={identity.get('title_width_ratio')}, "
+                f"subtitle_width_ratio={identity.get('subtitle_width_ratio')}, "
                 f"thread_not_blank={thread_not_blank}"
             )
         row["open_10k_verified"] = True

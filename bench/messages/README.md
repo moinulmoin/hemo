@@ -167,9 +167,10 @@ python3 bench/messages/run.py --platform macos --input-backend cua-driver \
   virtual display and first painted frame. A pid watcher starts peak-memory
   sampling as soon as the new bundle process appears during `launch_app`
   (falling back to the `launch_app` reply if it cannot be matched).
-- Delivery is verified visually and per-app: the 10k chat header/thread change,
-  send bubble, focus move after the sidebar-header idle click, and scroll
-  calibration. The runner checks cua-driver `list_windows` `is_on_screen` /
+- Delivery is verified visually and per-app: the 10k chat identity (Engineering,
+  10000 messages — selected sidebar row 1 plus header title/subtitle ink
+  widths), send bubble, focus move after the sidebar-header idle click, and
+  scroll calibration. The runner checks cua-driver `list_windows` `is_on_screen` /
   `on_current_space` / virtual-display bounds and scroll capture gaps; metrics
   affected by throttled or unverified frames are marked `‡` (not publishable)
   instead of being published.
@@ -267,7 +268,7 @@ fails; a host that cannot resize a window reports those checks as skipped):
 | `launch` | window found, first frame painted, client size equals the platform default |
 | `palette`, `unread_badge` | rail/surface/selected/header/accent colours and the unread badge |
 | `thread_bubbles` | outgoing and incoming bubble colours and the thread background |
-| `open_10k_chat` | tapping Engineering opens the 10k chat and changes header and subtitle |
+| `open_10k_chat` | tapping Engineering opens the 10k chat: selected row 1, header title/subtitle widths match Engineering (`10000 messages`) |
 | `newest_bubble_above_composer` | the newest row is unclipped and its bubble sits within 10 px of the composer |
 | `top_button`, `wheel_scroll`, `latest_button` | Top jumps to the first message, wheel scrolls, Latest returns to the bottom |
 | `send_message` | typing + Enter appends a bubble, updates preview and count, clears the input |
@@ -323,7 +324,7 @@ Top-level keys: `runner_version`, `metadata`, `rows`, `summary`.
 - `rows` has one entry per round per app:
   `round`, `app`, `order_index`, `launch_to_first_frame_ms`,
   `launch_memory_mb`, `launch_memory_breakdown`, `open_10k_chat_ms`,
-  `open_10k_verified`, `peak_memory_mb`, `peak_memory_at_ms`,
+  `open_10k_verified`, `open_10k_identity`, `peak_memory_mb`, `peak_memory_at_ms`,
   `process_count_at_peak`, `idle_cpu_pct`, `scroll_fps`, `scroll_blank_pct`,
   `scroll_fps_approximate`, `scroll_capture_hz`, `scroll_send_hz`,
   `download_size_mb`, `download_bytes`, `unpacked_bytes`, `unpacked_mb`,
@@ -436,9 +437,17 @@ every ~4 ms until:
 `open_10k_chat_ms` is measured from click delivery to the settled frame, with
 the same rule for every app, so a transitional empty pane (for example
 Flutter's first changed frame) is skipped rather than failing or winning. The
-runner then verifies that the header subtitle crop changed (diff > 0.3 within
-0.6 s), saves the 10k screenshot when `--debug-dir` is set, and fails the round
-with `open_10k_chat_ms: null` if no settled painted frame appears within 6 s.
+runner then verifies **which chat opened**, within 2 s: the selected sidebar
+row must be row 1 (Engineering; row backgrounds sampled at neutral x=16) and
+the header title/subtitle ink widths must be wider than the initial Alex Chen
+(`20 messages`) header by at least 1.10× and 1.15× respectively, matching
+Engineering (`10000 messages`). The measured widths, ratios, selected rows and
+row RGB values are recorded in `open_10k_identity`. This runs on every path
+using the app's true content origin (the window frame origin on macOS hidden-
+titlebar apps, client origin elsewhere); a wrong chat fails the round with
+`open_10k_verified: false` and `open_10k_chat_ms: null`. The runner saves the
+10k screenshot when `--debug-dir` is set and fails the round with
+`open_10k_chat_ms: null` if no settled painted frame appears within 6 s.
 
 Limits: ~4–5 ms polling quantization; the screenshot-based check measures
 visually settled frames, not the exact compositor timestamp.
