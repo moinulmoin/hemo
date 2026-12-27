@@ -172,10 +172,18 @@
     return row;
   }
 
+  function anchorBottom() {
+    if (!pinBottom) return;
+    void el.timeline.scrollHeight;
+    const target = Math.max(0, view.total - (el.timeline.clientHeight || 1));
+    if (Math.abs(el.timeline.scrollTop - target) > 0.5) el.timeline.scrollTop = target;
+  }
+
   function renderSlice() {
     const msgs = view.msgs;
     if (!msgs.length || !view.fen) return;
     const viewH = el.timeline.clientHeight || 1;
+    let resized = false;
     for (let pass = 0; pass < 2; pass++) {
       const top = el.timeline.scrollTop;
       const start = Math.max(0, view.fen.lowerBound(top) - OVERSCAN);
@@ -200,17 +208,14 @@
             el.rows.style.height = view.total + 'px';
             if (!pinBottom && view.fen.prefix(i) < top) el.timeline.scrollTop = Math.max(0, top + delta);
             changed = true;
+            resized = true;
           }
         }
       }
       for (const [i, node] of view.mounted) node.style.top = view.fen.prefix(i) + 'px';
       if (!changed) break;
     }
-    if (pinBottom) {
-      void el.timeline.scrollHeight;
-      const target = Math.max(0, view.total - (el.timeline.clientHeight || 1));
-      if (Math.abs(el.timeline.scrollTop - target) > 0.5) el.timeline.scrollTop = target;
-    }
+    if (resized) anchorBottom();
   }
 
   function rebuildLayout(anchorBottom, keepOffset) {
@@ -383,6 +388,7 @@
   });
   el.latestBtn.addEventListener('click', () => {
     pinBottom = true;
+    anchorBottom();
     renderSlice();
   });
   el.send.addEventListener('click', sendMessage);
@@ -402,6 +408,7 @@
       lastWrapW = w;
       rebuildLayout(atTail, el.timeline.scrollTop);
     } else {
+      if (atTail) { pinBottom = true; anchorBottom(); }
       renderSlice();
     }
     renderSidebar();
