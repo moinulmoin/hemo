@@ -97,15 +97,22 @@ def layout_signature():
     return rows, int(round(h)), tuple(zip(starts, ends))
 
 
+def editor_width():
+    return editor().queryComponent().getExtents(pyatspi.WINDOW_COORDS).width
+
+
 def matches_fresh(label):
     before = layout_signature()
     text = read_text()
+    original = editor_width()
     geometry = cmd("xdotool", "getwindowgeometry", "--shell", win)
     fields = dict(line.split("=", 1) for line in geometry.splitlines() if "=" in line)
     width, height = int(fields["WIDTH"]), int(fields["HEIGHT"])
-    cmd("xdotool", "windowsize", "--sync", win, str(width - 1), str(height))
+    cmd("xdotool", "windowsize", "--sync", win, str(width - scale), str(height))
+    await_value(lambda: editor_width() != original, timeout=2)
     time.sleep(.2)
     cmd("xdotool", "windowsize", "--sync", win, str(width), str(height))
+    await_value(lambda: editor_width() == original, timeout=2)
     time.sleep(.3)
     assert read_text() == text, ("text changed during reflow", label, text, read_text())
     after = layout_signature()
