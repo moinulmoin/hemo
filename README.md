@@ -32,8 +32,8 @@ cd ../counter
 ```
 
 Edit `app.blood` while the app is running. Stop the watcher with Ctrl+C.
-From the app directory, run `open "$("$app" build --target macos)"` to
-mount the release disk image, then open the app inside it.
+From the app directory, run `dmg=$("$app" build --target macos)` and
+`open "$dmg"` to mount the release disk image, then open the app inside it.
 On Linux and macOS, `dev` swaps the compiled app inside the running window.
 Compatible edits keep live state, scroll and focus. Changing the state layout
 or descriptor restarts from the app's draft instead. A compiler error leaves

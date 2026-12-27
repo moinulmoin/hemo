@@ -17,6 +17,7 @@ own developer account.
 
 Hosted iOS simulators can take 7–15 seconds or longer to focus the first
 text field while UIKit loads selection controls. The check fails at 15 seconds.
+Cursor movement also timed out once; the cause is unknown.
 The Windows ClearType renderer test can hang during teardown on both stock
 and patched Blood; the matching timeout is reported as a warning.
 
