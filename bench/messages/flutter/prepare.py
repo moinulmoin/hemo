@@ -28,10 +28,17 @@ macos_window = out / "macos" / "Runner" / "MainFlutterWindow.swift"
 if macos_window.exists():
     text = macos_window.read_text()
     frame = "NSRect(x: 0, y: 0, width: 820, height: 580)"
-    if re.search(r"NSRect\(x: [0-9.]+, y: [0-9.]+, width: [0-9.]+, height: [0-9.]+\)", text):
-        text = re.sub(r"NSRect\(x: [0-9.]+, y: [0-9.]+, width: [0-9.]+, height: [0-9.]+\)", frame, text)
-    else:
-        text = text.replace("self.frame", frame)
+    if "setContentSize" not in text:
+        if re.search(r"self\.setFrame\((\w+), display: true\)", text):
+            text = re.sub(
+                r"self\.setFrame\((\w+), display: true\)",
+                r"self.setFrame(\1, display: true)\n    self.setContentSize(NSSize(width: 820, height: 580))",
+                text,
+            )
+        elif re.search(r"NSRect\(x: [0-9.]+, y: [0-9.]+, width: [0-9.]+, height: [0-9.]+\)", text):
+            text = re.sub(r"NSRect\(x: [0-9.]+, y: [0-9.]+, width: [0-9.]+, height: [0-9.]+\)", frame, text)
+        else:
+            text = text.replace("self.frame", frame)
     if 'self.title = "Messages"' not in text:
         text = text.replace(
             "super.awakeFromNib()",
