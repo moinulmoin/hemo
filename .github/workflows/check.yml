@@ -110,7 +110,8 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           python -X utf8 hosts/windows/cli.py
           $app = "$HOME\.local\bin\$(Get-Content tools/name).cmd"
-          & $app doctor
+          $doctor = & $app doctor --json | ConvertFrom-Json
+          if (!$doctor.ok) { throw 'Windows doctor failed' }
           & $app new "$env:RUNNER_TEMP\test counter"
           Set-Location "$env:RUNNER_TEMP\test counter"
           & $app check

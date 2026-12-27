@@ -11,15 +11,15 @@ def launcher_script():
     python = sys.executable.replace("%", "%%")
     script = str(Path(__file__).resolve()).replace("%", "%%")
     return (
-        "@rem Hemo Windows CLI\n"
-        "@setlocal\n"
-        '@for /f "tokens=2 delims=:" %%p in (\'chcp\') do set "hemo_cp=%%p"\n'
-        "@chcp 65001 >nul\n"
-        f'@"{python}" -X utf8 "{script}" --run %*\n'
-        '@set "hemo_exit=%errorlevel%"\n'
-        "@if defined hemo_cp chcp %hemo_cp% >nul\n"
-        "@exit /b %hemo_exit%\n"
-    )
+        "@echo off\n"
+        "setlocal DisableDelayedExpansion\n"
+        'for /f "tokens=2 delims=:" %%p in (\'chcp\') do set "hemo_cp=%%p"\n'
+        "chcp 65001 >nul\n"
+        f'"{python}" -X utf8 "{script}" --run %*\n'
+        'set "hemo_exit=%errorlevel%"\n'
+        "if defined hemo_cp chcp %hemo_cp% >nul\n"
+        "exit /b %hemo_exit%\n"
+    ).replace("\n", "\r\n").encode("utf-8")
 
 
 def main():
@@ -30,8 +30,8 @@ def main():
     install = len(sys.argv) == 1
     if install:
         launcher = Path.home() / ".local/bin" / (SLUG + ".cmd")
-        if launcher.is_symlink() or (launcher.exists() and (
-                not launcher.is_file() or launcher.read_bytes() != launcher_script().replace("\n", "\r\n").encode())):
+        script = launcher_script()
+        if launcher.is_symlink() or (launcher.exists() and (not launcher.is_file() or launcher.read_bytes() != script)):
             print(f"Refusing to replace {launcher}; move it aside and run the installer again", file=sys.stderr)
             return 2
         toolchain()
@@ -55,8 +55,8 @@ def main():
     if install:
         launcher.parent.mkdir(parents=True, exist_ok=True)
         if not launcher.exists():
-            with launcher.open("x", encoding="utf-8") as out:
-                out.write(launcher_script())
+            with launcher.open("xb") as out:
+                out.write(script)
         print(f"Installed {launcher}. Keep this checkout and add {launcher.parent} to PATH.")
         return 0
     return subprocess.call([command, *sys.argv[2:]])

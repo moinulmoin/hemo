@@ -4,8 +4,9 @@
 
 Use x64 Python 3.10+ on PATH, Visual Studio 2022 or Build Tools with
 Desktop development with C++ (including the Windows SDK), Git for Windows
-with Git Bash, LLVM (`clang`, `lld-link`, `llvm-rc`), and ImageMagick 7
-(`magick` on PATH). Install NSIS 3 for `hemo build`. Use the default
+with Git Bash and LLVM (`clang`, `lld-link`, `llvm-rc`). For Windows GUI
+builds install ImageMagick 7 (`magick` on PATH); for release installers
+also install NSIS 3. Use the default
 installation directories for Git and Visual Studio Installer. Windows
 provides `curl.exe` and `tar.exe`. You do not need WSL or a separate Blood
 installation.
@@ -28,11 +29,14 @@ hemo dev
 Keep the checkout and Python installation. The installer downloads
 checksum-pinned Blood 0.0.24, builds the shared command and writes
 `$HOME\.local\bin\hemo.cmd`. Add that directory to your user PATH for
-future sessions. Rerun the installer if you move the checkout.
+future sessions. The installer refuses to overwrite a different launcher.
+If you move the checkout or Python, move the old `hemo.cmd` aside first.
 
 `check` and `test` use native Windows headless executables. `dev` opens
-the app once; close its window before rebuilding. There is no Windows live
-reload. `hemo build --dev` just builds the agent-enabled executable.
+the app once; close its window or press Ctrl+C before rebuilding. There is
+no Windows live reload or headless watcher. Use `hemo ui run --build --on
+headless see` for a one-off headless run. `hemo build --dev` just builds
+the agent-enabled executable.
 `hemo build` prints the path to the unsigned installer; the portable
 executable is beside it. For the counter, omit `--template notes`.
 

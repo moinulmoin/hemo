@@ -123,8 +123,9 @@ After Ctrl+C, run `image=$("$app" build --target linux --package)` and
 ## Start on Windows x64
 
 Install Python 3.10+ (`python` on PATH), Git for Windows, Visual Studio 2022
-Build Tools with Desktop development with C++ and the Windows SDK, LLVM,
-ImageMagick 7 and NSIS 3 (for release installers). In PowerShell:
+Build Tools with Desktop development with C++ and the Windows SDK, and LLVM.
+Windows GUI builds also need ImageMagick 7; release installers need NSIS 3.
+In PowerShell:
 
 ```powershell
 git clone https://github.com/moinulmoin/hemo.git
