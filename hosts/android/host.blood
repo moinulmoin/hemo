@@ -7,11 +7,13 @@ priv struct Host {
     priv app: Runtime
     priv reading: bool = false
     priv restore: bool = false
+    priv last_chrome: u32 = 0u32
     priv tree: Vec<u8> = []
 }
 extern service Bridge {
     fn register(vm: u64) -> i32 = "register_host";
     fn dark() -> i32 = "android_dark";
+    fn chrome(argb: i32) = "android_chrome";
     fn preview(amount: i32) = "android_preview";
 }
 @export("JNI_OnLoad")
@@ -87,8 +89,7 @@ pub fn android_event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: 
     if kind == ui.android.EV_ACCESS { h.reading = h.surface.reader_enabled(ev); h.tree = [] }
     h.app.env.reduced_motion = reduce_motion
     if kind == ui.engine.EV_RESIZE {
-        h.app.env.size = if a < 9600 { .Compact } else { .Regular }
-        h.app.env.height = b.to_f32() / 16.0
+        ui.dispatch(mut h.surface.inner.window, mut h.app, .Host(.Window(a.to_f32() / 16.0, b.to_f32() / 16.0, true)))
     }
     if kind == ui.android.EV_EDGES && a > 0 {
         h.app.env.text_scale = a.to_f32() / 1000.0
@@ -133,6 +134,17 @@ pub fn android_event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: 
         if h.surface.overlay(id) { budget = 1u32 }
         let actions: Vec<ui.android.ReaderAction> = []
         if h.reading { h.tree = h.surface.project_reader(actions.view_of()) }
+        let d = h.surface.inner.window.slab.v.decl
+        if d.len() > 0u64 && d.style_of(0u64).bg is .Some(c) && c.a >= 0.99 {
+            let argb = 0xFF000000u32
+                | (ui.linear_to_srgb_u8(c.r).to_u32() << 16)
+                | (ui.linear_to_srgb_u8(c.g).to_u32() << 8)
+                | ui.linear_to_srgb_u8(c.b).to_u32()
+            if argb != h.last_chrome {
+                h.last_chrome = argb
+                Bridge.chrome(argb.to_i32())
+            }
+        }
         h.surface.show(handle)
     }
     let focused = editor_count() > 0 && h.surface.inner.window.focused() == editor_id()

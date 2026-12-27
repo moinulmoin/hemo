@@ -23,27 +23,123 @@ struct Chat {
     vlist: ui.VList = ui.VList.from(0u64, 0u64, [], [], 580.0, 240.0)
 }
 
-fn template_text(k: u64) -> str {
+fn eng_text(k: u64) -> str {
     let m = k % 16u64
     if m == 0u64 { return "Sounds good 👍" }
-    if m == 1u64 { return "Can you check the release artifact before lunch?" }
-    if m == 2u64 { return "Shipped the fix 🚀 All five platform builds are green." }
-    if m == 3u64 { return "We moved the list to a virtualized Fenwick tree so opening 10,000 rows stays instant and memory stays flat across scrolling." }
-    if m == 4u64 { return "こんにちは世界！テストメッセージです。" }
-    if m == 5u64 { return "مرحبا! هذا اختبار للغة العربية." }
-    if m == 6u64 { return "안녕하세요! 한국어 메시지 테스트입니다." }
-    if m == 7u64 { return "Привет! Проверяем кириллицу и длину строки." }
-    if m == 8u64 { return "Café résumé naïve — checking accented Latin glyphs." }
-    if m == 9u64 { return "Quick update: latency dropped from 48 ms to 12 ms on the cold scroll trace, and zero frames came back blank during the stress run." }
+    if m == 1u64 { return "Can you check the staging deploy before lunch?" }
+    if m == 2u64 { return "Shipped the fix 🚀 All checks are green." }
+    if m == 3u64 { return "Split the sidebar cache out of the main worker so switching channels feels immediate even with a long history." }
+    if m == 4u64 { return "東京オフィスのみんなへ：明日の朝礼は10時に変更になりました。" }
+    if m == 5u64 { return "مرحبا! الاجتماع اليوم الساعة الثالثة بتوقيت الرياض." }
+    if m == 6u64 { return "안녕하세요! 배포 일정은 금요일 오전으로 확정되었습니다." }
+    if m == 7u64 { return "Привет! Новая сборка уже доступна для команды." }
+    if m == 8u64 { return "Met at Café de Flore — notes are in the shared doc for Chloé and André." }
+    if m == 9u64 { return "Quick update: retry storm is gone after bumping the connection pool cap. Will keep an eye on the dashboards through evening." }
     if m == 10u64 { return "🎉🔥✨ Ready for review!" }
     if m == 11u64 { return "On my way — 5 mins." }
-    if m == 12u64 { return "Let's keep the design calm: dark slate background, crisp hairlines, generous padding, and legible timestamps on every message bubble." }
-    if m == 13u64 { return "Does the narrow layout switch back to the chat list cleanly when the window drops below 600 logical pixels?" }
-    if m == 14u64 { return "Confirmed on Linux, macOS, Windows, iOS and Android ✅" }
-    "Here is a longer note summarizing what changed this sprint: we unified the message dataset, added deterministic Unicode coverage across Japanese, Arabic, Korean, Cyrillic and emoji, and replaced unbounded rendering with windowing so fast scrolling stays smooth."
+    if m == 12u64 { return "Let's keep the layout calm: plenty of breathing room, subtle dividers, and clear timestamps on every thread." }
+    if m == 13u64 { return "Are we cutting the 2.4 tag today or waiting on the localization pass from Zurich?" }
+    if m == 14u64 { return "Verified on both desktop and mobile ✅" }
+    "Quick recap from standup: billing retries are healthy again, the search index finished backfilling overnight, and mobile push notifications are queued for QA this afternoon."
 }
 
-fn author_name(i: u64) -> str {
+fn chat_text(chat_id: u64, i: u64) -> str {
+    if chat_id == 1u64 { return eng_text(i) }
+    let m = i % 6u64
+    if chat_id == 0u64 {
+        if m == 0u64 { return "Hey, are we still on for coffee at 10?" }
+        if m == 1u64 { return "Yes! Just wrapping up a quick PR review." }
+        if m == 2u64 { return "No rush, I'll grab us a table near the window." }
+        if m == 3u64 { return "Want me to pick up anything from the bakery?" }
+        if m == 4u64 { return "An almond croissant would be amazing, thank you." }
+        return "See you at the corner café in 10 mins."
+    }
+    if chat_id == 2u64 {
+        if m == 0u64 { return "Did the typography tokens land in the main library?" }
+        if m == 1u64 { return "Just merged them five minutes ago." }
+        if m == 2u64 { return "Checking the spacing on the settings drawer now." }
+        if m == 3u64 { return "Heads up, the sidebar badge looks a tiny bit tight at 14px." }
+        if m == 4u64 { return "Good catch — I'll bump the horizontal padding by 2px." }
+        return "Looks clean now, pushed the updated icons."
+    }
+    if chat_id == 3u64 {
+        if m == 0u64 { return "Agenda for today: onboarding flow and empty states." }
+        if m == 1u64 { return "Uploading the revised Figma frames now." }
+        if m == 2u64 { return "Love the calmer palette on the dark theme." }
+        if m == 3u64 { return "Let's trim the copy on step 2 so it fits cleanly on one line." }
+        if m == 4u64 { return "Agreed, shorter headline reads much better." }
+        return "Updated mockups are ready for tomorrow's sync."
+    }
+    if chat_id == 4u64 {
+        if m == 0u64 { return "Are we staying in Shibuya or Shinjuku?" }
+        if m == 1u64 { return "Shinjuku is super convenient for the Narita Express." }
+        if m == 2u64 { return "Also found a quiet boutique hotel near Yanaka." }
+        if m == 3u64 { return "Should we book the TeamLab tickets this week?" }
+        if m == 4u64 { return "Yes, weekend slots sell out a month ahead." }
+        return "Booked the flight into Haneda for May 12."
+    }
+    if chat_id == 5u64 {
+        if m == 0u64 { return "Thanks for hopping on the call earlier!" }
+        if m == 1u64 { return "Of course — glad we sorted out the schedule." }
+        if m == 2u64 { return "I'll send the signed PDF over this afternoon." }
+        if m == 3u64 { return "Sounds great, let me know when it hits your inbox." }
+        if m == 4u64 { return "Also tell Henrik hello from Stockholm!" }
+        return "Sending the draft contract after lunch."
+    }
+    if chat_id == 6u64 {
+        if m == 0u64 { return "Starting the eu-west canary rollout." }
+        if m == 1u64 { return "Error rates steady at 0.01%." }
+        if m == 2u64 { return "Latency p95 looks flat across all three AZs." }
+        if m == 3u64 { return "Promoting to 50% traffic now." }
+        if m == 4u64 { return "No alerts fired during the bake window." }
+        return "EU canary finished rolling at 08:15."
+    }
+    if chat_id == 7u64 {
+        if m == 0u64 { return "Have you tried the new ramen spot near the station?" }
+        if m == 1u64 { return "Not yet, is the broth yuzu-based?" }
+        if m == 2u64 { return "Yes! Light shio with yuzu peel." }
+        if m == 3u64 { return "Let's go Thursday after standup." }
+        if m == 4u64 { return "Perfect, I'll check when they open." }
+        return "おはよう！来週のミーティング楽しみにしています。"
+    }
+    if chat_id == 8u64 {
+        if m == 0u64 { return "Are you joining the workshop next Tuesday?" }
+        if m == 1u64 { return "Definitely, already blocked the morning." }
+        if m == 2u64 { return "I'll bring printed copies of the architecture sketch." }
+        if m == 3u64 { return "Awesome, let's grab tea beforehand." }
+        if m == 4u64 { return "Room 4B is reserved from 9:30 to noon." }
+        return "أهلاً! وصلت ملفات المشروع كاملة."
+    }
+    if chat_id == 9u64 {
+        if m == 0u64 { return "Halfway through Piranesi and completely hooked." }
+        if m == 1u64 { return "Wait until you get to part four." }
+        if m == 2u64 { return "The atmosphere in those halls is unforgettable." }
+        if m == 3u64 { return "Any votes for our January pick yet?" }
+        if m == 4u64 { return "Maybe something shorter for the holidays." }
+        return "Finished Piranesi — what are we reading next?"
+    }
+    if chat_id == 10u64 {
+        if m == 0u64 { return "Triaged the incoming bug reports from the beta." }
+        if m == 1u64 { return "Most of the noise came from one stale cache key." }
+        if m == 2u64 { return "Adding a regression case before we close it." }
+        if m == 3u64 { return "Let's pair on the migration script tomorrow morning." }
+        if m == 4u64 { return "Sounds like a plan — 10:30 works for me." }
+        return "Release notes are drafted for next week."
+    }
+    if m == 0u64 { return "Anyone bringing dessert on Sunday?" }
+    if m == 1u64 { return "We'll bake the lemon olive oil cake!" }
+    if m == 2u64 { return "Mom says dinner is at 6 sharp." }
+    if m == 3u64 { return "I can pick up sparkling water and figs." }
+    if m == 4u64 { return "Don't forget the board games this time." }
+    "Dinner on Sunday at 6?"
+}
+
+fn author_name(chat_id: u64, i: u64) -> str {
+    if chat_id == 0u64 { return "Alex" }
+    if chat_id == 2u64 { return "Maya" }
+    if chat_id == 5u64 { return "Sara" }
+    if chat_id == 7u64 { return "Yuki" }
+    if chat_id == 8u64 { return "Omar" }
     let m = (i / 2u64) % 5u64
     if m == 0u64 { return "Alex" }
     if m == 1u64 { return "Maya" }
@@ -56,30 +152,81 @@ fn pad2(n: u64) -> str {
     if n < 10u64 { "0${n}" } else { "${n}" }
 }
 
-fn msg_time(i: u64) -> str {
-    let h = (i / 4u64) % 24u64
-    let m = (i * 7u64) % 60u64
+fn msg_time(i: u64, total: u64, end_h: u64, end_m: u64) -> str {
+    // Chronological minutes ending at the chat's latest timestamp.
+    let end_min = end_h * 60u64 + end_m
+    let step = if total > 200u64 { 2u64 } else { 4u64 }
+    let back = (total - 1u64 - i) * step
+    let mins_in_day = (end_min + 1440u64 - (back % 1440u64)) % 1440u64
+    let h = mins_in_day / 60u64
+    let m = mins_in_day % 60u64
     "${pad2(h)}:${pad2(m)}"
 }
 
-fn estimate_row_h(body: str, from_me: bool) -> f32 {
-    let chars = body.len
-    let lines = (chars / 52u64) + 1u64
-    let extra = if from_me { 28.0 } else { 44.0 }
-    extra + lines.to_f32() * 19.0
+fn chat_end_hm(chat_id: u64) -> (u64, u64) {
+    if chat_id == 0u64 { return (9u64, 42u64) }
+    if chat_id == 1u64 { return (9u64, 41u64) }
+    if chat_id == 2u64 { return (9u64, 18u64) }
+    if chat_id == 3u64 { return (8u64, 55u64) }
+    if chat_id == 4u64 { return (21u64, 14u64) }
+    if chat_id == 5u64 { return (18u64, 30u64) }
+    if chat_id == 6u64 { return (8u64, 15u64) }
+    if chat_id == 7u64 { return (14u64, 50u64) }
+    if chat_id == 8u64 { return (16u64, 22u64) }
+    if chat_id == 9u64 { return (20u64, 5u64) }
+    if chat_id == 10u64 { return (17u64, 40u64) }
+    (19u64, 10u64)
 }
 
-fn build_messages(count: u64) -> Vec<MsgItem> {
+// Bubble vertical padding (18) + meta line (14) + gap (3) + row padding (8).
+const ROW_BASE_H: f32 = 43.0
+// Body line pitch; the body font pins it so rows measure the same on every platform.
+const ROW_LINE_H: f32 = 20.0
+// A 14 pt body glyph advances about 6.8 pt, and a bubble caps at 480 pt with 14 pt padding a side.
+const GLYPH_W: f32 = 6.8
+const BUBBLE_INNER_MAX: f32 = 452.0
+
+// Text column a bubble wraps at: the thread width less the timeline's 16 pt side padding and the
+// bubble's own 14 pt padding, capped by the bubble's 480 pt max width.
+fn wrap_width(win_w: f32, wide: bool) -> f32 {
+    let thread_w = if wide { win_w - 301.0 } else { win_w }
+    let inner = thread_w - 60.0
+    if inner < 80.0 { 80.0 } else if inner > BUBBLE_INNER_MAX { BUBBLE_INNER_MAX } else { inner }
+}
+
+fn glyph_count(body: str) -> u64 {
+    let glyphs = 0u64
+    let at = 0u64
+    while at < body.len {
+        at = std.text.next_grapheme(body, at)
+        glyphs += 1u64
+    }
+    glyphs
+}
+
+fn line_count(glyphs: u64, wrap_w: f32) -> u64 {
+    let per = (wrap_w / GLYPH_W).to_u64()
+    if per == 0u64 { return 1u64 }
+    if glyphs <= per { return 1u64 }
+    (glyphs + per - 1u64) / per
+}
+
+fn estimate_row_h(body: str, wrap_w: f32) -> f32 {
+    ROW_BASE_H + ROW_LINE_H * line_count(glyph_count(body), wrap_w).to_f32()
+}
+
+fn build_messages(chat_id: u64, count: u64, wrap_w: f32) -> Vec<MsgItem> {
     let out: Vec<MsgItem> = []
+    let hm = chat_end_hm(chat_id)
     for i in 0..count {
         let from_me = (i % 3u64) == 0u64
-        let body = "${template_text(i)} (#${i + 1u64})"
-        let est_h = estimate_row_h(body, from_me)
+        let body = chat_text(chat_id, i)
+        let est_h = estimate_row_h(body, wrap_w)
         out.push(MsgItem {
             id: i + 1u64
             from_me
-            author: if from_me { "You" } else { author_name(i) }
-            time: msg_time(i)
+            author: if from_me { "You" } else { author_name(chat_id, i) }
+            time: msg_time(i, count, hm.0, hm.1)
             body: move body
             est_h
         })
@@ -87,44 +234,54 @@ fn build_messages(count: u64) -> Vec<MsgItem> {
     move out
 }
 
-fn last_preview(count: u64) -> str {
-    if count == 0u64 { return "No messages yet" }
-    let i = count - 1u64
-    let text = "${template_text(i)} (#${i + 1u64})"
+fn preview_of(text: str) -> str {
     let end = 0u64
-    for _step in 0..32 {
+    for _step in 0..38 {
         if end >= text.len { break }
         end = std.text.next_grapheme(text, end)
     }
     if end < text.len { return "${text[0..end]}…" }
-    move text
+    text.clone()
 }
 
 fn seed_chats() -> Vec<Chat> {
     let chats: Vec<Chat> = []
-    chats.push(Chat { id: 0u64, name: "Alex Chen", initials: "AC", accent: 0x3b82f6u32, unread: 0u64, time: "09:42", count: 20u64, preview: last_preview(20u64) })
-    chats.push(Chat { id: 1u64, name: "Engineering", initials: "EN", accent: 0x10b981u32, unread: 3u64, time: "09:41", count: 10000u64, preview: last_preview(10000u64) })
-    chats.push(Chat { id: 2u64, name: "Maya Patel", initials: "MP", accent: 0xf59e0bu32, unread: 1u64, time: "09:18", count: 48u64, preview: last_preview(48u64) })
-    chats.push(Chat { id: 3u64, name: "Design Review", initials: "DR", accent: 0xec4899u32, unread: 0u64, time: "08:55", count: 64u64, preview: last_preview(64u64) })
-    chats.push(Chat { id: 4u64, name: "Tokyo Trip 2027", initials: "TT", accent: 0x8b5cf6u32, unread: 2u64, time: "Yesterday", count: 36u64, preview: last_preview(36u64) })
-    chats.push(Chat { id: 5u64, name: "Sara Lindqvist", initials: "SL", accent: 0x06b6d4u32, unread: 0u64, time: "Yesterday", count: 18u64, preview: last_preview(18u64) })
-    chats.push(Chat { id: 6u64, name: "Release Ops", initials: "RO", accent: 0xf97316u32, unread: 0u64, time: "Mon", count: 120u64, preview: last_preview(120u64) })
-    chats.push(Chat { id: 7u64, name: "Yuki Tanaka", initials: "YT", accent: 0x14b8a6u32, unread: 0u64, time: "Mon", count: 24u64, preview: last_preview(24u64) })
-    chats.push(Chat { id: 8u64, name: "Omar Hassan", initials: "OH", accent: 0x6366f1u32, unread: 0u64, time: "Sun", count: 15u64, preview: last_preview(15u64) })
-    chats.push(Chat { id: 9u64, name: "Book Club", initials: "BC", accent: 0x84cc16u32, unread: 0u64, time: "Dec 22", count: 32u64, preview: last_preview(32u64) })
-    chats.push(Chat { id: 10u64, name: "Hemo Core", initials: "HC", accent: 0xe11d48u32, unread: 0u64, time: "Dec 21", count: 80u64, preview: last_preview(80u64) })
-    chats.push(Chat { id: 11u64, name: "Family", initials: "FM", accent: 0xa855f7u32, unread: 0u64, time: "Dec 19", count: 40u64, preview: last_preview(40u64) })
+    chats.push(Chat { id: 0u64, name: "Alex Chen", initials: "AC", accent: 0x3b82f6u32, unread: 0u64, time: "09:42", count: 20u64, preview: preview_of("See you at the corner café in 10 mins.") })
+    chats.push(Chat { id: 1u64, name: "Engineering", initials: "EN", accent: 0x10b981u32, unread: 3u64, time: "09:41", count: 10000u64, preview: preview_of(eng_text(9999u64)) })
+    chats.push(Chat { id: 2u64, name: "Maya Patel", initials: "MP", accent: 0xf59e0bu32, unread: 1u64, time: "09:18", count: 48u64, preview: preview_of("Looks clean now, pushed the updated icons.") })
+    chats.push(Chat { id: 3u64, name: "Design Review", initials: "DR", accent: 0xec4899u32, unread: 0u64, time: "08:55", count: 64u64, preview: preview_of("Updated mockups are ready for tomorrow's sync.") })
+    chats.push(Chat { id: 4u64, name: "Tokyo Trip 2027", initials: "TT", accent: 0x8b5cf6u32, unread: 2u64, time: "Yesterday", count: 36u64, preview: preview_of("Booked the flight into Haneda for May 12.") })
+    chats.push(Chat { id: 5u64, name: "Sara Lindqvist", initials: "SL", accent: 0x06b6d4u32, unread: 0u64, time: "Yesterday", count: 18u64, preview: preview_of("Sending the draft contract after lunch.") })
+    chats.push(Chat { id: 6u64, name: "Release Ops", initials: "RO", accent: 0xf97316u32, unread: 0u64, time: "Mon", count: 120u64, preview: preview_of("EU canary finished rolling at 08:15.") })
+    chats.push(Chat { id: 7u64, name: "Yuki Tanaka", initials: "YT", accent: 0x14b8a6u32, unread: 0u64, time: "Mon", count: 24u64, preview: preview_of("おはよう！来週のミーティング楽しみにしています。") })
+    chats.push(Chat { id: 8u64, name: "Omar Hassan", initials: "OH", accent: 0x6366f1u32, unread: 0u64, time: "Sun", count: 15u64, preview: preview_of("أهلاً! وصلت ملفات المشروع كاملة.") })
+    chats.push(Chat { id: 9u64, name: "Book Club", initials: "BC", accent: 0x84cc16u32, unread: 0u64, time: "Dec 22", count: 32u64, preview: preview_of("Finished Piranesi — what are we reading next?") })
+    chats.push(Chat { id: 10u64, name: "Hemo Core", initials: "HC", accent: 0xe11d48u32, unread: 0u64, time: "Dec 21", count: 80u64, preview: preview_of("Release notes are drafted for next week.") })
+    chats.push(Chat { id: 11u64, name: "Family", initials: "FM", accent: 0xa855f7u32, unread: 0u64, time: "Dec 19", count: 40u64, preview: preview_of("Dinner on Sunday at 6?") })
     move chats
 }
 
-fn ensure_chat_loaded(mut c: Chat, view_h: f32) {
+fn ensure_chat_loaded(mut c: Chat, view_h: f32, wrap_w: f32) {
     if !c.loaded {
-        c.messages = build_messages(c.count)
+        c.messages = build_messages(c.id, c.count, wrap_w)
         c.loaded = true
     }
     if c.vlist.len() == 0u64 && c.messages.len() > 0u64 {
         c.vlist = make_vlist(c, view_h)
     }
+}
+
+// Re-measures every loaded row for a new text column, keeping the scroll position (or the tail).
+fn reflow_chat(mut c: Chat, view_h: f32, wrap_w: f32) {
+    if !c.loaded || c.messages.len() == 0u64 { return }
+    let vl = c.vlist
+    let at_tail = vl.len() == 0u64 || vl.offset() + vl.view >= vl.rows.total()
+    let offset = vl.offset()
+    for i in 0..c.messages.len() {
+        c.messages[i].est_h = estimate_row_h(c.messages[i].body, wrap_w)
+    }
+    c.vlist = make_vlist(c, view_h)
+    if !at_tail { let _ = c.vlist.scroll_to(offset) }
 }
 
 fn make_vlist(c: Chat, view_h: f32) -> ui.VList {
@@ -142,9 +299,37 @@ fn make_vlist(c: Chat, view_h: f32) -> ui.VList {
     move vl
 }
 
+// Retunes a list to a new viewport height, keeping the tail pinned when it was showing the latest row.
+fn retune_vlist(mut vl: ui.VList, view_h: f32) {
+    if vl.len() == 0u64 { return }
+    let at_tail = vl.offset() + vl.view >= vl.rows.total()
+    vl.view = ui.engine.height_units(view_h)
+    if at_tail { let _ = vl.scroll_to(vl.rows.total()) } else { let _ = vl.scroll_to(vl.offset()) }
+}
+
 fn chat_matches(c: Chat, query: str) -> bool {
     let q = std.text.trim_view(query)
     if q.len == 0u64 { return true }
+    if q.len > 1u64 && q[0..1] == "#" {
+        let num_s = q[1..q.len]
+        let ok = true
+        let n = 0u64
+        for i in 0..num_s.len {
+            let b = num_s[i..i + 1]
+            if b == "0" { n = n * 10u64 }
+            else if b == "1" { n = n * 10u64 + 1u64 }
+            else if b == "2" { n = n * 10u64 + 2u64 }
+            else if b == "3" { n = n * 10u64 + 3u64 }
+            else if b == "4" { n = n * 10u64 + 4u64 }
+            else if b == "5" { n = n * 10u64 + 5u64 }
+            else if b == "6" { n = n * 10u64 + 6u64 }
+            else if b == "7" { n = n * 10u64 + 7u64 }
+            else if b == "8" { n = n * 10u64 + 8u64 }
+            else if b == "9" { n = n * 10u64 + 9u64 }
+            else { ok = false; break }
+        }
+        if ok && n >= 1u64 && n <= c.count { return true }
+    }
     if (try std.text.find_fold_from(c.name, q, 0u64)).is_ok() { return true }
     if (try std.text.find_fold_from(c.preview, q, 0u64)).is_ok() { return true }
     if c.loaded {
