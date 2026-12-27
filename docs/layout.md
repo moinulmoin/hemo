@@ -70,7 +70,9 @@ old edge-to-edge layout sets `underTitlebar` in app.json and applies the
 inset itself where needed, as `kit_sidebar` does for its rail:
 
 ```blood
-let top = if env.platform is .MacOS { env.safe_top } else { 16.0 }
+fn rail_inset(env: Env) -> f32 {
+    if env.platform is .MacOS && under_titlebar() { env.safe_top } else { 16.0 }
+}
 ```
 
 Do not substitute a fallback for a measured `0` — full screen has no title
