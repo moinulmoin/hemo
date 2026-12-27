@@ -1,5 +1,11 @@
 # Shell-agent benchmark: Hemo 718f57a vs Tauri, Electron, Flutter (Linux)
 
+> **Not like-for-like.** Hemo's larger example also implemented deletion,
+> appearance settings, draft recovery, migration and per-note storage. The
+> smaller rivals did not have that workload. Neither costs nor completion
+> rates isolate framework effects. Original observations retained below;
+> screenshot evidence at an OCR failure cannot establish an overall pass.
+
 60 attempts: 5 frozen tasks × 3 runs × 4 frameworks. Raw rows: [raw/workflow-718f57a.jsonl](raw/workflow-718f57a.jsonl).
 
 ## Read this first
