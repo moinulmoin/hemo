@@ -5284,7 +5284,9 @@ def build_markdown(
             "keyboard focus, front window and clipboard untouched. Launch to first frame starts "
             "at the app process's own OS start time (`psutil` create_time), so the cua-driver "
             "launch handshake is not counted; the handshake and placement times are recorded "
-            "separately in the JSON."
+            "separately in the JSON. First-frame polling starts after launch_app returns and "
+            "the window is placed, so apps that paint during the handshake include that "
+            "interval in launch time."
         )
         lines.append(
             "- Window fairness: each app window is moved onto a session-owned agent_display "

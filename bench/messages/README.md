@@ -143,7 +143,7 @@ and unpacked size. No clicks, typing or scrolling are sent; chat-open, peak
 memory and scroll are omitted from the report rather than printed empty.
 
 ```sh
-curl -fsSL https://cua.ai/driver/install.sh | bash   # once; permissions optional for no-input mode
+curl -fsSL https://cua.ai/driver/install.sh | bash   # once, then grant Accessibility + Screen Recording to CuaDriver.app
 python3 bench/messages/run.py --platform macos --input-backend cua-driver   --apps oneg,electron,tauri,flutter --rounds 8   --out results-macos.json --markdown report-macos.md --machine "bench-macos"
 ```
 
@@ -159,7 +159,11 @@ python3 bench/messages/run.py --platform macos --input-backend cua-driver   --ap
   the handshake and placement durations are recorded separately
   (`launch_handshake_ms`, `launch_place_ms`, `launch_driver_delay_ms`,
   `launch_start_method`, `process_start_wall`,
-  `launch_process_start_offset_ms`). cua-driver 0.86.0 `launch_app` has no
+  `launch_process_start_offset_ms`). First-frame polling starts only after
+  `launch_app` returns and `set_window_frame` places the window, so an app that
+  paints during the handshake (for example ONeg or Flutter on hosted macOS 15)
+  includes that unobservable interval in its launch time; the native path polls
+  immediately after `Popen`. cua-driver 0.86.0 `launch_app` has no
   display/position option, so each window appears on the main display briefly
   before `set_window_frame` moves it to `agent_display`.
 - Launch memory sums the whole process tree (including WebKit XPC helpers such
@@ -176,6 +180,11 @@ python3 bench/messages/run.py --platform macos --input-backend cua-driver   --ap
 - `--no-input` is macOS-only and also works with `--input-backend native` for
   validation against the native launch path; native no-input leaves the window
   at its default position without activating it.
+- No-input mode still needs the driver's Accessibility and Screen Recording
+  grants: the default daemon proxy uses `CuaDriver.app`'s grants and
+  `--cua-driver-direct` uses the calling host's. The mode sends no input, but
+  the driver refuses every tool call with `permissions_pending` until the grant
+  exists.
 - `--cua-driver-bin PATH` and `--cua-driver-socket PATH` override the binary or
   daemon socket. By default the runner proxies through the installed
   `CuaDriver.app` daemon, which uses its own Accessibility and Screen Recording
