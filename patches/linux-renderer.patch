@@ -1,6 +1,6 @@
 diff -urN a/pkg/ui/linux/text_linux.c b/pkg/ui/linux/text_linux.c
 --- a/pkg/ui/linux/text_linux.c	2026-12-27 14:39:46.110381283 +0000
-+++ b/pkg/ui/linux/text_linux.c	2026-12-27 14:40:22.406799878 +0000
++++ b/pkg/ui/linux/text_linux.c	2026-12-27 15:07:45.278206945 +0000
 @@ -11,6 +11,7 @@
  UI_LINUX_DEP_LIB("harfbuzz");
  UI_LINUX_DEP_LIB("fontconfig");
@@ -57,12 +57,13 @@ diff -urN a/pkg/ui/linux/text_linux.c b/pkg/ui/linux/text_linux.c
  } Shaped;
  
  // One cached shaped run: keyed by (font_key, fb_key, byte_len, bytes[0..byte_len]).
-@@ -94,6 +104,31 @@
+@@ -94,6 +104,40 @@
      bool     used;
  } ShapeEntry;
  
-+// One cached fallback cluster: `buf` holds the cluster's UTF-8 bytes followed by its `Shaped`
-+// glyphs (cluster offsets relative to the cluster start).
++// One cached fallback cluster: `buf` holds its `Shaped` glyphs first (so the typed array is
++// aligned like ShapeEntry's), followed by the cluster's UTF-8 bytes. Cluster offsets are relative
++// to the cluster start.
 +typedef struct {
 +    uint64_t hash;
 +    uint64_t last_use;
@@ -86,10 +87,18 @@ diff -urN a/pkg/ui/linux/text_linux.c b/pkg/ui/linux/text_linux.c
 +    bool     used;
 +} EllipsisEntry;
 +
++static inline const Shaped *fallback_entry_glyphs(const FallbackEntry *e) {
++    return (const Shaped *)e->buf;
++}
++
++static inline const uint8_t *fallback_entry_bytes(const FallbackEntry *e) {
++    return (const uint8_t *)e->buf + (size_t)e->glyph_count * sizeof(Shaped);
++}
++
  static inline const Shaped *shape_entry_glyphs(const ShapeEntry *e) {
      return (const Shaped *)e->buf;
  }
-@@ -106,7 +141,8 @@
+@@ -106,7 +150,8 @@
      FT_Library   ft;
      float        scale;
      FaceFile     faces[UI_FACE_SLOTS];
@@ -99,7 +108,7 @@ diff -urN a/pkg/ui/linux/text_linux.c b/pkg/ui/linux/text_linux.c
      SizedFont    fonts[FONT_CACHE];
      uint64_t     clock;
      GlyphEntry   glyphs[GLYPH_CAP];
-@@ -116,9 +152,12 @@
+@@ -116,9 +161,12 @@
      // Set when a glyph did not fit: ui_text_begin_frame starts the atlas over.
      bool         atlas_full;
      hb_buffer_t *buf;
@@ -112,7 +121,7 @@ diff -urN a/pkg/ui/linux/text_linux.c b/pkg/ui/linux/text_linux.c
  };
  
  static float srgb_to_lin(uint8_t c) {
-@@ -184,6 +223,14 @@
+@@ -184,6 +232,14 @@
      memset(t->shapes, 0, sizeof(t->shapes));
  }
  
@@ -127,7 +136,7 @@ diff -urN a/pkg/ui/linux/text_linux.c b/pkg/ui/linux/text_linux.c
  static void drop_font(SizedFont *f) {
      if (f->hb) hb_font_destroy(f->hb);
      if (f->ft) FT_Done_Face(f->ft);
-@@ -195,7 +242,9 @@
+@@ -195,7 +251,9 @@
      if (!t) return NULL;
      t->atlas = calloc((size_t)UI_ATLAS_DIM * UI_ATLAS_DIM, 1);
      t->buf = hb_buffer_create();
@@ -138,7 +147,7 @@ diff -urN a/pkg/ui/linux/text_linux.c b/pkg/ui/linux/text_linux.c
          ui_text_destroy(t);
          return NULL;
      }
-@@ -204,20 +253,31 @@
+@@ -204,20 +262,31 @@
      fc_find(FC_FAMILY, "monospace", FC_WEIGHT_REGULAR, false, &t->faces[UI_FACE_MONO]);
      fc_find(FC_FAMILY, "sans-serif", FC_WEIGHT_LIGHT, false, &t->faces[UI_FACE_LIGHT]);
      fc_find(FC_FAMILY, "monospace", FC_WEIGHT_REGULAR, false, &t->faces[UI_FACE_TABULAR_MONO]);
@@ -178,7 +187,7 @@ diff -urN a/pkg/ui/linux/text_linux.c b/pkg/ui/linux/text_linux.c
      return t;
  }
  
-@@ -227,10 +287,12 @@
+@@ -227,10 +296,12 @@
          if (t->fonts[i].used) drop_font(&t->fonts[i]);
      }
      if (t->buf) hb_buffer_destroy(t->buf);
@@ -191,7 +200,7 @@ diff -urN a/pkg/ui/linux/text_linux.c b/pkg/ui/linux/text_linux.c
      free(t);
  }
  
-@@ -243,6 +305,7 @@
+@@ -243,6 +314,7 @@
      }
      t->atlas_full = true;
      forget_shapes(t);
@@ -199,7 +208,7 @@ diff -urN a/pkg/ui/linux/text_linux.c b/pkg/ui/linux/text_linux.c
  }
  
  bool ui_text_begin_frame(UiText *t) {
-@@ -276,6 +339,7 @@
+@@ -276,6 +348,7 @@
      }
      t->atlas_full = true;
      forget_shapes(t);
@@ -207,7 +216,7 @@ diff -urN a/pkg/ui/linux/text_linux.c b/pkg/ui/linux/text_linux.c
      t->faces[face] = found;
      return found.set;
  }
-@@ -286,10 +350,16 @@
+@@ -286,10 +359,16 @@
      // A zero size is the invalid/non-positive sentinel: draw nothing, never clamp up to 6 pt.
      if (!t || size_milli == 0u) return NULL;
      const FaceFile *ff;
@@ -227,7 +236,7 @@ diff -urN a/pkg/ui/linux/text_linux.c b/pkg/ui/linux/text_linux.c
          ff = &t->faces[slot];
      }
      float pt = (float)size_milli / 16.0f;
-@@ -316,9 +386,34 @@
+@@ -316,9 +395,34 @@
      if (f->used) drop_font(f);
      FT_Face face = NULL;
      if (FT_New_Face(t->ft, ff->path, ff->index, &face) != 0) return NULL;
@@ -265,7 +274,7 @@ diff -urN a/pkg/ui/linux/text_linux.c b/pkg/ui/linux/text_linux.c
      }
      hb_font_t *hb = hb_ft_font_create_referenced(face);
      if (!hb) {
-@@ -328,9 +423,12 @@
+@@ -328,9 +432,12 @@
      f->key = key;
      f->ft = face;
      f->hb = hb;
@@ -281,7 +290,7 @@ diff -urN a/pkg/ui/linux/text_linux.c b/pkg/ui/linux/text_linux.c
      float cap_px = 0.0f;
      const TT_OS2 *os2 = (const TT_OS2 *)FT_Get_Sfnt_Table(face, FT_SFNT_OS2);
      if (os2 && os2->version >= 2u && os2->version != 0xFFFFu && os2->sCapHeight > 0 && face->units_per_EM > 0u) {
-@@ -338,7 +436,7 @@
+@@ -338,7 +445,7 @@
      }
      if (!(cap_px > 0.0f)) {
          FT_UInt h_gid = FT_Get_Char_Index(face, 'H');
@@ -290,7 +299,7 @@ diff -urN a/pkg/ui/linux/text_linux.c b/pkg/ui/linux/text_linux.c
              if (face->glyph->metrics.horiBearingY > 0) {
                  cap_px = (float)face->glyph->metrics.horiBearingY / 64.0f;
              } else if (face->glyph->metrics.height > 0) {
-@@ -346,7 +444,7 @@
+@@ -346,7 +453,7 @@
              }
          }
      }
@@ -299,7 +308,7 @@ diff -urN a/pkg/ui/linux/text_linux.c b/pkg/ui/linux/text_linux.c
      f->last_use = ++t->clock;
      f->used = true;
      return f;
-@@ -368,7 +466,7 @@
+@@ -368,7 +475,7 @@
  
      FT_Vector delta = { (FT_Pos)(subbin * 16u), 0 };
      FT_Set_Transform(f->ft, NULL, &delta);
@@ -308,7 +317,7 @@ diff -urN a/pkg/ui/linux/text_linux.c b/pkg/ui/linux/text_linux.c
      if (!err) err = FT_Render_Glyph(f->ft->glyph, FT_RENDER_MODE_NORMAL);
      FT_Set_Transform(f->ft, NULL, NULL);
      const FT_Bitmap *bm = &f->ft->glyph->bitmap;
-@@ -384,6 +482,49 @@
+@@ -384,6 +491,49 @@
          *e = (GlyphEntry){ .key = key, .used = true };
          return e;
      }
@@ -358,7 +367,7 @@ diff -urN a/pkg/ui/linux/text_linux.c b/pkg/ui/linux/text_linux.c
      uint32_t ax = t->shelf_x, ay = t->shelf_y, sh = t->shelf_h;
      if (ax + gw + 1u >= UI_ATLAS_DIM) {
          ax = 1u;
-@@ -392,15 +533,18 @@
+@@ -392,15 +542,18 @@
      }
      if (ay + gh + 1u >= UI_ATLAS_DIM) {
          // Never wipe here: glyphs this frame already placed name these texels.
@@ -379,7 +388,7 @@ diff -urN a/pkg/ui/linux/text_linux.c b/pkg/ui/linux/text_linux.c
      t->shelf_x = ax + gw + 1u;
      t->shelf_y = ay;
      t->shelf_h = gh > sh ? gh : sh;
-@@ -450,15 +594,151 @@
+@@ -450,15 +603,154 @@
      return need;
  }
  
@@ -401,35 +410,38 @@ diff -urN a/pkg/ui/linux/text_linux.c b/pkg/ui/linux/text_linux.c
 +static FallbackEntry *fallback_cache_slot(UiText *t, uint64_t hash, bool *found,
 +    const uint8_t *s, uint32_t len, uint32_t font_key, uint16_t size_milli, uint16_t fallback_count) {
 +    uint32_t home = (uint32_t)(hash & (FALLBACK_CACHE_CAP - 1u));
-+    FallbackEntry *empty = NULL;
++    FallbackEntry *cold = NULL;
 +    for (uint32_t probe = 0u; probe < FALLBACK_CACHE_PROBE; probe++) {
 +        FallbackEntry *e = &t->fallback_cache[(home + probe) & (FALLBACK_CACHE_CAP - 1u)];
 +        if (!e->used) {
-+            if (!empty) empty = e;
 +            *found = false;
-+            return empty;
++            return e;
 +        }
 +        if (e->hash == hash && e->font_key == font_key && e->size_milli == size_milli &&
 +            e->fallback_count == fallback_count && e->bytes_len == len &&
-+            memcmp(e->buf, s, len) == 0) {
++            memcmp(fallback_entry_bytes(e), s, len) == 0) {
 +            e->last_use = ++t->clock;
 +            *found = true;
 +            return e;
 +        }
++        if (!cold || e->last_use < cold->last_use) cold = e;
 +    }
++    // The probe window is full: replace its coldest entry in place. No pointer into a cache
++    // entry survives a lookup (glyphs are copied into t->shaped first), so freeing its buffer is safe.
 +    *found = false;
-+    return NULL;
++    return cold;
 +}
 +
 +static void fallback_cache_store(UiText *t, FallbackEntry *e, uint64_t hash,
 +    uint32_t font_key, uint16_t size_milli, uint16_t fallback_count,
 +    const uint8_t *bytes, uint16_t bytes_len, const Shaped *glyphs, uint32_t glyph_count, uint8_t fb_idx) {
 +    if (!e) return;
-+    size_t total = (size_t)bytes_len + (size_t)glyph_count * sizeof(Shaped);
++    size_t glyph_bytes = (size_t)glyph_count * sizeof(Shaped);
++    size_t total = glyph_bytes + (size_t)bytes_len;
 +    void *raw = malloc(total);
 +    if (!raw) return;
-+    memcpy(raw, bytes, bytes_len);
-+    if (glyph_count) memcpy((uint8_t *)raw + bytes_len, glyphs, (size_t)glyph_count * sizeof(Shaped));
++    if (glyph_count) memcpy(raw, glyphs, glyph_bytes);
++    memcpy((uint8_t *)raw + glyph_bytes, bytes, bytes_len);
 +    free(e->buf);
 +    *e = (FallbackEntry){
 +        .hash = hash, .last_use = ++t->clock, .font_key = font_key,
@@ -535,7 +547,7 @@ diff -urN a/pkg/ui/linux/text_linux.c b/pkg/ui/linux/text_linux.c
      bool cacheable = len <= SHAPE_CACHE_MAX_BYTES;
      uint64_t key_hash = 0uLL;
      ShapeEntry *victim = NULL;
-@@ -481,35 +761,127 @@
+@@ -481,35 +773,127 @@
              }
          }
      }
@@ -618,7 +630,7 @@ diff -urN a/pkg/ui/linux/text_linux.c b/pkg/ui/linux/text_linux.c
 +                    slot = fallback_cache_slot(t, h, &hit, s + start, clen, f->key, size_milli, (uint16_t)t->fallback_count);
 +                }
 +                if (hit && slot && slot->glyph_count > 0u) {
-+                    const Shaped *cached = (const Shaped *)((const uint8_t *)slot->buf + slot->bytes_len);
++                    const Shaped *cached = fallback_entry_glyphs(slot);
 +                    uint32_t add = slot->glyph_count;
 +                    uint32_t cap_now = ensure_shaped(t, out_n + add);
 +                    if (out_n + add > cap_now) { complete = false; break; }
@@ -688,7 +700,7 @@ diff -urN a/pkg/ui/linux/text_linux.c b/pkg/ui/linux/text_linux.c
          size_t glyph_bytes = (size_t)n * sizeof(Shaped);
          size_t total = glyph_bytes + (size_t)len;
          void *raw = malloc(total);
-@@ -572,28 +944,39 @@
+@@ -572,28 +956,39 @@
  }
  
  // Shaped glyphs [i0, i1) from pen x_px on the baseline base_px.
@@ -737,7 +749,7 @@ diff -urN a/pkg/ui/linux/text_linux.c b/pkg/ui/linux/text_linux.c
          float w = 0.0f;
          keep = 0;
          while (keep < n && w + shaped[keep].adv <= box_w - ell_adv) w += shaped[keep++].adv;
-@@ -606,16 +989,21 @@
+@@ -606,16 +1001,21 @@
      float base = ((tr->align & UI_RUN_TRIM_CAP) != 0u && f->cap_px > 0.0f)
          ? (tr->rect[1] * sc + (tr->rect[3] * sc + f->cap_px) * 0.5f)
          : (tr->rect[1] * sc + (tr->rect[3] * sc + f->ascent_px - f->descent_px) * 0.5f);
@@ -762,7 +774,7 @@ diff -urN a/pkg/ui/linux/text_linux.c b/pkg/ui/linux/text_linux.c
      float sc = t->scale;
      float box_x = tr->rect[0] * sc, box_w = tr->rect[2] * sc;
      float bottom = (tr->rect[1] + tr->rect[3]) * sc;
-@@ -628,7 +1016,7 @@
+@@ -628,7 +1028,7 @@
          while (p1 < len && s[p1] != '\n') p1++;
          float pw = 0.0f;
          const Shaped *shaped = NULL;
@@ -771,7 +783,7 @@ diff -urN a/pkg/ui/linux/text_linux.c b/pkg/ui/linux/text_linux.c
          uint32_t start = 0;
          do {
              if (base + f->descent_px > bottom + 0.5f || lines >= MAX_LINES) return;
-@@ -648,7 +1036,7 @@
+@@ -648,7 +1048,7 @@
              }
              uint32_t end = i, next = i;
              if (i < n && brk != UINT32_MAX && brk > start) { end = brk; next = brk + 1; }
@@ -780,7 +792,7 @@ diff -urN a/pkg/ui/linux/text_linux.c b/pkg/ui/linux/text_linux.c
              lines++;
              base += pitch;
              start = next;
-@@ -729,7 +1117,6 @@
+@@ -729,7 +1129,6 @@
          if (!isfinite(cx) || !isfinite(cy) || !(cw > 0.5f) || !(ch > 0.5f)) continue;
          // Every text run requires a clip slot; fail closed (drop) when the clip table is full.
          if (!clips || !clip_count || *clip_count >= clip_cap) continue;
@@ -788,7 +800,7 @@ diff -urN a/pkg/ui/linux/text_linux.c b/pkg/ui/linux/text_linux.c
          SizedFont *f = get_font(t, tr->face, tr->size_milli);
          if (!f) continue;
          uint32_t slot = (*clip_count)++;
-@@ -759,9 +1146,6 @@
+@@ -759,9 +1158,6 @@
              (_Float16)(srgb_to_lin(tr->rgba[0]) * a), (_Float16)(srgb_to_lin(tr->rgba[1]) * a),
              (_Float16)(srgb_to_lin(tr->rgba[2]) * a), (_Float16)a,
          };
@@ -798,7 +810,7 @@ diff -urN a/pkg/ui/linux/text_linux.c b/pkg/ui/linux/text_linux.c
          const uint8_t *s = text_bytes + tr->byte_off;
          em.zoom = ui_run_scale(tr);
          em.zoom_y = ui_run_scale_y(tr, em.zoom);
-@@ -774,8 +1158,8 @@
+@@ -774,8 +1170,8 @@
              em.shift_y /= em.zoom_y;
          }
          float size_pt = (float)tr->size_milli / 16.0f;
@@ -811,7 +823,7 @@ diff -urN a/pkg/ui/linux/text_linux.c b/pkg/ui/linux/text_linux.c
  }
 diff -urN a/pkg/ui/linux/ui_fallback.h b/pkg/ui/linux/ui_fallback.h
 --- a/pkg/ui/linux/ui_fallback.h	1970-01-01 00:00:00.000000000 +0000
-+++ b/pkg/ui/linux/ui_fallback.h	2026-12-27 14:40:22.406799878 +0000
++++ b/pkg/ui/linux/ui_fallback.h	2026-12-27 15:07:45.278206945 +0000
 @@ -0,0 +1,65 @@
 +// Fallback faces for ui on Linux (text_linux.c and wgpu_linux.c): the families a glyph missing
 +// from the run's own face is looked up in, in priority order. Both the painter and the measurer
@@ -880,7 +892,7 @@ diff -urN a/pkg/ui/linux/ui_fallback.h b/pkg/ui/linux/ui_fallback.h
 +}
 diff -urN a/pkg/ui/linux/wgpu_linux.c b/pkg/ui/linux/wgpu_linux.c
 --- a/pkg/ui/linux/wgpu_linux.c	2026-12-27 14:39:46.110381283 +0000
-+++ b/pkg/ui/linux/wgpu_linux.c	2026-12-27 14:40:22.406799878 +0000
++++ b/pkg/ui/linux/wgpu_linux.c	2026-12-27 15:07:45.278206945 +0000
 @@ -43,13 +43,15 @@
  #include "../ui_clips.h"
  
@@ -1247,13 +1259,12 @@ diff -urN a/pkg/ui/linux/wgpu_linux.c b/pkg/ui/linux/wgpu_linux.c
 +        if (FT_Set_Char_Size(ft_face, 0, (FT_F26Dot6)(px_q4 * 16u), 72, 72) != 0) {
 +            FT_Done_Face(ft_face);
 +            return NULL;
-         }
--        if (!selected) {
++        }
 +    } else {
 +        if (ft_face->num_fixed_sizes <= 0 || !ft_face->available_sizes) {
-             FT_Done_Face(ft_face);
-             return NULL;
-         }
++            FT_Done_Face(ft_face);
++            return NULL;
++        }
 +        // Fixed-strike faces (colour emoji) hold one large strike: pick the closest and scale it,
 +        // exactly as get_font (text_linux.c) does, so widths match what is drawn.
 +        double want_px = (double)px_q4 * 0.25;
@@ -1264,17 +1275,18 @@ diff -urN a/pkg/ui/linux/wgpu_linux.c b/pkg/ui/linux/wgpu_linux.c
 +            if (!(sp > 0.0)) sp = (double)ft_face->available_sizes[si].height;
 +            double diff = fabs(sp - want_px);
 +            if (best_diff < 0.0 || diff < best_diff) { best_diff = diff; best = si; strike_px = sp; }
-+        }
+         }
+-        if (!selected) {
 +        if (FT_Select_Size(ft_face, best) != 0) {
-+            FT_Done_Face(ft_face);
-+            return NULL;
-+        }
+             FT_Done_Face(ft_face);
+             return NULL;
+         }
 +        strike_scale = strike_px > 0.0 ? want_px / strike_px : 1.0;
 +        if (!(strike_scale > 0.0)) strike_scale = 1.0;
      }
      hb_font_t *hb = hb_ft_font_create_referenced(ft_face);
      if (!hb) {
-@@ -2423,11 +2538,132 @@
+@@ -2423,11 +2538,134 @@
      slot->px_q4 = px_q4;
      slot->ft = ft_face;
      slot->hb = hb;
@@ -1333,13 +1345,12 @@ diff -urN a/pkg/ui/linux/wgpu_linux.c b/pkg/ui/linux/wgpu_linux.c
 +static MeasureFallbackEntry *ui_measure_fb_slot_locked(const MeasureSizedFont *f, const uint8_t *bytes, uint32_t len,
 +    uint64_t hash, bool *hit) {
 +    uint32_t home = (uint32_t)(hash & (MEASURE_FALLBACK_CACHE_CAP - 1u));
-+    MeasureFallbackEntry *empty = NULL;
++    MeasureFallbackEntry *cold = NULL;
 +    for (uint32_t probe = 0u; probe < MEASURE_FALLBACK_CACHE_PROBE; probe++) {
 +        MeasureFallbackEntry *e = &g_measure.fbcache[(home + probe) & (MEASURE_FALLBACK_CACHE_CAP - 1u)];
 +        if (!e->used) {
-+            if (!empty) empty = e;
 +            *hit = false;
-+            return empty;
++            return e;
 +        }
 +        if (e->hash == hash && e->path_hash == f->path_hash && e->face_ix == f->face_ix &&
 +            e->px_q4 == f->px_q4 && e->fallback_count == g_measure.fallback_count &&
@@ -1348,9 +1359,12 @@ diff -urN a/pkg/ui/linux/wgpu_linux.c b/pkg/ui/linux/wgpu_linux.c
 +            *hit = true;
 +            return e;
 +        }
++        if (!cold || e->last_use < cold->last_use) cold = e;
 +    }
++    // The probe window is full: replace its coldest entry in place. The measured advance is read
++    // before any store, so no pointer into the table outlives the lookup.
 +    *hit = false;
-+    return NULL;
++    return cold;
 +}
 +
 +static void ui_measure_fb_store_locked(MeasureFallbackEntry *e, uint64_t hash, const MeasureSizedFont *f,
@@ -1407,7 +1421,7 @@ diff -urN a/pkg/ui/linux/wgpu_linux.c b/pkg/ui/linux/wgpu_linux.c
  static const MeasureRegFace *ui_measure_find_reg_locked(const UiText *t, uint8_t face) {
      for (uint32_t i = 0u; i < MEASURE_REG_CAP; i++) {
          if (g_measure.reg_faces[i].used &&
-@@ -2572,35 +2808,49 @@
+@@ -2572,35 +2810,49 @@
          if (!ff) ff = &g_measure.sys_faces[0];
      }
  

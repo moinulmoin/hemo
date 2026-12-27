@@ -11,6 +11,7 @@
 
 #include <ft2build.h>
 #include FT_FREETYPE_H
+#include <hb.h>
 #include "ui_linux.h"
 #include "ui_clips.h"
 
@@ -23,6 +24,15 @@ extern FT_Error __real_FT_Load_Glyph(FT_Face face, FT_UInt glyph_index, FT_Int32
 FT_Error __wrap_FT_Load_Glyph(FT_Face face, FT_UInt glyph_index, FT_Int32 load_flags) {
     ft_load_calls++;
     return __real_FT_Load_Glyph(face, glyph_index, load_flags);
+}
+
+// Count HarfBuzz shaping calls too (linked with -Wl,--wrap=hb_shape): a warm pass whose
+// fallback cache works shapes only the primary run, once.
+static unsigned long long hb_shape_calls = 0;
+extern void __real_hb_shape(hb_font_t *font, hb_buffer_t *buffer, const hb_feature_t *features, unsigned int num_features);
+void __wrap_hb_shape(hb_font_t *font, hb_buffer_t *buffer, const hb_feature_t *features, unsigned int num_features) {
+    hb_shape_calls++;
+    __real_hb_shape(font, buffer, features, num_features);
 }
 
 #define CHECK(cond, ...) do { \
@@ -331,6 +341,114 @@ static void test_bitmap_ellipsis(void) {
     }
 }
 
+// Chinese, Japanese and Korean fallback cache hits: shape and measure each long run twice. The
+// second pass reads the cached clusters; under UBSan (e.g. GCC -fsanitize=undefined) the old
+// bytes-then-Shaped cache layout reports a misaligned Shaped load here.
+static void test_cjk_cache_hits(void) {
+    UiText *t = ui_text_create(1.0f);
+    CHECK(t != NULL, "ui_text_create for CJK cache hits");
+    if (!t) return;
+    const char *units[] = { "中文文本", "日本語のテキストです。", "한국어 텍스트", NULL };
+    for (int i = 0; units[i]; i++) {
+        char buf[2048];
+        size_t n = 0;
+        while (n < 600u && n + strlen(units[i]) + 1u < sizeof(buf)) {
+            n += (size_t)snprintf(buf + n, sizeof(buf) - n, "%s", units[i]);
+        }
+        GlyphInst g1[16], g2[16];
+        uint32_t n1 = shape_in_box(t, 1.0f, buf, 16.0f, 0, 200.0f, 24.0f, g1, 16);
+        uint32_t n2 = shape_in_box(t, 1.0f, buf, 16.0f, 0, 200.0f, 24.0f, g2, 16);
+        CHECK(n1 > 0 && n2 == n1, "CJK cache hit shape \"%s\": first=%u second=%u", units[i], n1, n2);
+        if (n1 > 0 && n2 == n1) {
+            for (uint32_t k = 0; k < n1; k++) {
+                CHECK(g1[k].pos[0] == g2[k].pos[0] && g1[k].pos[1] == g2[k].pos[1] &&
+                      (double)g1[k].size[0] == (double)g2[k].size[0] && (double)g1[k].size[1] == (double)g2[k].size[1],
+                    "CJK cache hit shape \"%s\" glyph %u differs on the second pass", units[i], k);
+            }
+        }
+        float m1 = ui_text_measure(t, 1.0f, (const uint8_t *)buf, (uint32_t)n, 16.0f, 0, NULL, 0);
+        float m2 = ui_text_measure(t, 1.0f, (const uint8_t *)buf, (uint32_t)n, 16.0f, 0, NULL, 0);
+        CHECK(m1 > 0.0f && fabsf(m1 - m2) <= 0.001f, "CJK cache hit measure \"%s\": %.3f vs %.3f", units[i], (double)m1, (double)m2);
+    }
+    ui_text_destroy(t);
+}
+
+// Fill both fallback caches with unrelated Han text, then switch to a new mixed working set. The
+// first pass admits the new clusters by evicting cold entries; the next warm pass shapes only the
+// primary run (one hb_shape call for painting, one for measuring).
+static void test_cache_eviction(void) {
+    UiSurface surf = { .kind = UI_SURFACE_HEADLESS };
+    UiGpu *g = ui_gpu_create(&surf, 600, 300, 1.0f);
+    CHECK(g != NULL, "headless ui_gpu_create for painter cache eviction");
+    if (!g) return;
+    ui_gpu_set_theme(g, true);
+    char *fill = malloc(4100u * 3u + 1u);
+    if (fill) {
+        size_t fn = 0;
+        for (uint32_t i = 0; i < 4100u; i++) {
+            uint32_t cp = 0x4E00u + i;
+            fill[fn++] = (char)(0xE0u | (cp >> 12));
+            fill[fn++] = (char)(0x80u | ((cp >> 6) & 0x3Fu));
+            fill[fn++] = (char)(0x80u | (cp & 0x3Fu));
+        }
+        fill[fn] = 0;
+        TextRun tr;
+        make_run(&tr, 10.0f, 10.0f, 580.0f, 40.0f, (uint32_t)fn, 8.0f, 0);
+        uint8_t *px = render_headless(g, 600, 300, &tr, 1, fill);
+        if (px) free(px);
+        free(fill);
+
+        char mixed[4096];
+        size_t mn = 0;
+        for (int i = 0; i < 120; i++) mn += (size_t)snprintf(mixed + mn, sizeof(mixed) - mn, "A日中한🫠B ");
+        make_run(&tr, 10.0f, 10.0f, 580.0f, 280.0f, (uint32_t)mn, 8.0f, 0);
+        hb_shape_calls = 0;
+        px = render_headless(g, 600, 300, &tr, 1, mixed);
+        if (px) free(px);
+        unsigned long long admit = hb_shape_calls;
+        hb_shape_calls = 0;
+        px = render_headless(g, 600, 300, &tr, 1, mixed);
+        if (px) free(px);
+        unsigned long long warm = hb_shape_calls;
+        CHECK(admit > 0, "saturated painter cache: first mixed pass made %llu hb_shape calls", admit);
+        CHECK(warm == 1, "saturated painter cache: warm pass made %llu hb_shape calls (expected 1 primary)", warm);
+        printf("saturated_painter: admit=%llu warm=%llu\n", admit, warm);
+    }
+    ui_gpu_destroy(g);
+
+    UiText *t = ui_text_create(1.0f);
+    CHECK(t != NULL, "ui_text_create for measure cache eviction");
+    if (!t) return;
+    char *mfill = malloc(1100u * 3u + 1u);
+    if (mfill) {
+        size_t fn = 0;
+        for (uint32_t i = 0; i < 1100u; i++) {
+            uint32_t cp = 0x5E00u + i;
+            mfill[fn++] = (char)(0xE0u | (cp >> 12));
+            mfill[fn++] = (char)(0x80u | ((cp >> 6) & 0x3Fu));
+            mfill[fn++] = (char)(0x80u | (cp & 0x3Fu));
+        }
+        mfill[fn] = 0;
+        float fw = ui_text_measure(t, 1.0f, (const uint8_t *)mfill, (uint32_t)fn, 16.0f, 0, NULL, 0);
+        CHECK(fw > 0.0f, "saturated measure fill width %.3f", (double)fw);
+        free(mfill);
+
+        const char *unit = "龍漢글🫡Q ";
+        char mm[2048];
+        size_t mmn = 0;
+        for (int i = 0; i < 25; i++) mmn += (size_t)snprintf(mm + mmn, sizeof(mm) - mmn, "%s", unit);
+        float w1 = ui_text_measure(t, 1.0f, (const uint8_t *)mm, (uint32_t)mmn, 16.0f, 0, NULL, 0);
+        CHECK(w1 > 0.0f, "saturated measure new working set width %.3f", (double)w1);
+        hb_shape_calls = 0;
+        float w2 = ui_text_measure(t, 1.0f, (const uint8_t *)mm, (uint32_t)mmn, 16.0f, 0, NULL, 0);
+        unsigned long long mwarm = hb_shape_calls;
+        CHECK(fabsf(w1 - w2) <= 0.001f, "saturated measure repeat width %.3f vs %.3f", (double)w1, (double)w2);
+        CHECK(mwarm == 1, "saturated measure cache: warm pass made %llu hb_shape calls (expected 1 primary)", mwarm);
+        printf("saturated_measure: warm=%llu\n", mwarm);
+    }
+    ui_text_destroy(t);
+}
+
 static void test_bitmap_face(void) {
     UiText *t = ui_text_create(1.0f);
     CHECK(t != NULL, "ui_text_create");
@@ -513,7 +631,9 @@ int main(void) {
     test_parity();
     test_fallback_emoji();
     test_cluster_fallback();
+    test_cjk_cache_hits();
     test_warm_frame_loads();
+    test_cache_eviction();
     test_bitmap_ellipsis();
     test_bitmap_face();
     test_large_text_frame();
