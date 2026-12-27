@@ -1,8 +1,10 @@
-# Notes v2 — isolated Linux workflow (unmeasured)
+# Notes v2 — isolated Linux workflow
+
+[60 measured attempts, results and limitations](results.md) · [Raw rows](attempts.jsonl)
 
 [Behavior](SPEC.md) was written before the app changes. [Tasks](tasks.json)
-and [run, stopping, replay, blind-review and reporting rules](RULES.md)
-were frozen at `fb582e9`, against Hemo main
+and verifier were frozen at `fb582e9`; the [execution rules](RULES.md)
+include the pre-run deployment amendment at `4e7cd92`, against Hemo main
 `c791316a56850bbd05e6fdeedd69cd1de52bd02f`. This is not the v1 fixture:
 the larger shipping Notes sample does much more. Do not combine results.
 
@@ -16,7 +18,7 @@ That includes the badge and localStorage alternatives on **both** web apps.
 The Hemo private-kit edit passed, and the separate original still rejected
 the layout change and passed selection. Checked separate SDK file identities
 and actual saved objects containing only 1,000 strings under `bodies` on
-all four. No measured workers were provisioned or run.
+all four. These controls preceded the measured run.
 
 Keep the initial rows: these development controls ran across frameworks
 in parallel. Window lookup failed once each in Electron alternate priority
@@ -113,7 +115,7 @@ colored urgency. Visual checks are fallible; the blind rubric governs
 equivalent appearances. Migration allows storage flush and normal close;
 shortcut deliberately kills the process.
 
-## Worker provisioning (measured work only after approval)
+## Worker provisioning
 
 Unmeasured deployment smoke: one fresh **Medium** worker (2 CPUs, 8 GiB)
 with an explicit empty repository list had an empty workspace. Shared
