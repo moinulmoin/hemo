@@ -414,14 +414,37 @@ class _MessagesHomeState extends State<MessagesHome> {
     });
   }
 
-  void _jumpTop() {
-    if (!_scroll.hasClients) return;
-    _scroll.jumpTo(_scroll.position.maxScrollExtent);
+  // The sliver estimates the scroll extent from the rows built so far, so
+  // jumping to maxScrollExtent once can stop short of the oldest message.
+  // Repeat until the extent stops growing and the offset reaches it.
+  void _jumpTop({int tries = 16, double lastMax = -1}) {
+    if (!mounted || !_scroll.hasClients) return;
+    final pos = _scroll.position;
+    final max = pos.maxScrollExtent;
+    if ((pos.pixels - max).abs() > 0.5) _scroll.jumpTo(max);
+    final settled = (max - lastMax).abs() < 0.5 && (pos.pixels - max).abs() <= 0.5;
+    if (!settled && tries > 0) {
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _jumpTop(tries: tries - 1, lastMax: max),
+      );
+    }
   }
 
   void _jumpLatest() {
     if (!_scroll.hasClients) return;
     _scroll.jumpTo(0);
+  }
+
+  void _jumpExact(double target, {int tries = 10}) {
+    if (!mounted || !_scroll.hasClients) return;
+    final max = _scroll.position.maxScrollExtent;
+    final clamped = target.clamp(0.0, max).toDouble();
+    if ((_scroll.offset - clamped).abs() > 0.5) _scroll.jumpTo(clamped);
+    if (tries > 0 && max < target - 0.5) {
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _jumpExact(target, tries: tries - 1),
+      );
+    }
   }
 
   void _syncLayout(double winW, double winH, bool wide) {
@@ -463,7 +486,7 @@ class _MessagesHomeState extends State<MessagesHome> {
       } else {
         target = oldOffset;
       }
-      _scroll.jumpTo(target.clamp(0.0, maxExtent).toDouble());
+      _jumpExact(target.clamp(0.0, maxExtent).toDouble());
     });
   }
 
