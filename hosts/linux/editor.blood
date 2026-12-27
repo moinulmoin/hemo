@@ -23,6 +23,7 @@ struct Editor {
     shaped_width: f32 = 0.0
     dirty: bool = false
     dirty_row: u64 = 0
+    dirty_safe: u64 = 0
     fields_dirty: bool = false
     vis_from: u64 = 0
     vis_to: u64 = 0
@@ -176,6 +177,7 @@ fn rows_after_edit(mut e: Editor, at: u64, deleted_len: u64, inserted_len: u64) 
         }
         e.dirty = true
         e.dirty_row = first
+        e.dirty_safe = first + 1
         return
     }
     let region_start = e.rows[first].start
@@ -237,6 +239,7 @@ fn rows_after_edit(mut e: Editor, at: u64, deleted_len: u64, inserted_len: u64) 
     }
     e.dirty = true
     e.dirty_row = first
+    e.dirty_safe = first + new_count
     e.fields_dirty = true
 }
 fn hit_row(sh: ui.Window, text: str, row: Row, x: f32) -> u64 needs { ui.WindowHost } {
@@ -438,12 +441,21 @@ fn replace_rows(mut e: Editor, from: u64, replace_end: u64, rows: Vec<Row>) -> b
 fn rewrap(mut e: Editor, sh: ui.Window, wrap_width: f32, field_width: f32) -> bool needs { ui.WindowHost } {
     let text = e.doc.text()
     let old_width = e.width
+    let old_len = e.rows.len()
     let width_changed = old_width != field_width
-    let full = width_changed || old_width <= 8.0 || e.rows.len() == 0 || e.dirty_row >= e.rows.len()
-    let from = if full { 0u64 } else { e.dirty_row }
-    let allow_match = !width_changed && old_width > 8.0 && e.rows.len() > 0
+    let full = width_changed || old_width <= 8.0 || old_len == 0 || e.dirty_row >= old_len
+    let from = 0u64
+    let safe = old_len
+    let start = 0u64
+    if !full {
+        from = e.dirty_row
+        while from > 0 && !(e.rows[from - 1].end < text.len && text.byte(e.rows[from - 1].end) == 10u8) {
+            from -= 1
+        }
+        safe = if e.dirty_safe >= from && e.dirty_safe <= old_len { e.dirty_safe } else { old_len }
+        start = e.rows[from].start
+    }
     let computed: Vec<Row> = []
-    let start = if from < e.rows.len() { e.rows[from].start } else { text.len }
     let done = false
     let match_at: Option<u64> = .None
     while !done {
@@ -451,8 +463,8 @@ fn rewrap(mut e: Editor, sh: ui.Window, wrap_width: f32, field_width: f32) -> bo
         let next = row_next(text, row)
         let stop = row_done(text, row)
         let matched: Option<u64> = .None
-        if allow_match {
-            for k in from..e.rows.len() {
+        if !full {
+            for k in safe..old_len {
                 if e.rows[k].start == row.start && e.rows[k].end == row.end {
                     matched = .Some(k)
                     break
@@ -467,12 +479,13 @@ fn rewrap(mut e: Editor, sh: ui.Window, wrap_width: f32, field_width: f32) -> bo
             if stop { done = true } else { start = next }
         }
     }
-    let replace_end = match match_at { .Some(k) => k, .None => e.rows.len() }
+    let replace_end = match match_at { .Some(k) => k, .None => old_len }
     let changed = replace_rows(mut e, from, replace_end, computed)
     if changed { e.fields_dirty = true }
     e.width = field_width
     e.dirty = false
     e.dirty_row = 0
+    e.dirty_safe = 0
     changed || width_changed
 }
 fn refresh_fields(mut e: Editor, sh: ui.Window, width: f32, vis_from: u64, vis_to: u64) -> bool needs { ui.WindowHost } {
