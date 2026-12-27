@@ -67,7 +67,7 @@ fn on(mut s: State, msg: Msg, mut cmds: ui.Cmds<Msg>, mut out: Vec<Request>) {
     }
 }
 // No virtual list to measure; the host hands laid list rows to apps that have one.
-fn sync_measured(_s: State, _decl: ui.engine.Decl, _laid: ui.engine.Laid) -> bool { false }
+fn sync_measured(mut _s: State, _decl: ui.engine.Decl, _laid: ui.engine.Laid) -> bool { false }
 
 fn save(_s: State) -> Vec<u8> { [] }
 fn load(_bytes: [u8]) -> Option<State> { .None }

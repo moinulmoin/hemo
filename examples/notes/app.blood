@@ -29,7 +29,7 @@ fn init(launch: Launch) -> State {
 }
 
 // No virtual list to measure; the host hands laid list rows to apps that have one.
-fn sync_measured(_s: State, _decl: ui.engine.Decl, _laid: ui.engine.Laid) -> bool { false }
+fn sync_measured(mut _s: State, _decl: ui.engine.Decl, _laid: ui.engine.Laid) -> bool { false }
 
 fn draw(s: State, env: Env, mut v: ui.View<Msg>) {
     let p = paper(env.dark != s.flipped)
