@@ -35,7 +35,7 @@ def send(suffix, request):
 def exchange(request, timeout):
     send("request", request)
     result = private("n=0; while [ ! -f cache/NativeAgent.response ]; do "
-                     "n=$((n+1)); [ $n -le 600 ] || exit 1; sleep .02; done; "
+                     "n=$((n+1)); [ $n -le 1500 ] || exit 1; sleep .02; done; "
                      "cat cache/NativeAgent.response; rm cache/NativeAgent.response", timeout=timeout)
     return json.loads(result)
 
@@ -83,7 +83,8 @@ def session():
             if req["op"] == "shot":
                 respond({"png": base64.b64encode(adb("exec-out", "screencap", "-p")).decode()})
                 continue
-            result = exchange(req, 12 if initial else 4)
+            slow = req["op"] in ("tap", "type", "select", "enter", "left", "end")
+            result = exchange(req, 30 if slow else (12 if initial else 4))
             if initial and req["op"] == "see":
                 deadline = time.monotonic() + 3
                 while (not result.get("nodes") and result.get("error") in (None, "HostClosed")
