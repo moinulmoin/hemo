@@ -1,5 +1,7 @@
 name: iOS replay stress check
 on:
+  push:
+    branches: [phone-replay-and-ios-timeout]
   workflow_dispatch:
 
 permissions:
