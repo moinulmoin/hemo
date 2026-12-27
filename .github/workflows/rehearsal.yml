@@ -1,0 +1,113 @@
+name: Release rehearsal
+on:
+  workflow_dispatch:
+    inputs:
+      revision:
+        description: Commit to clone and test
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  rehearsal:
+    name: rehearsal (${{ matrix.platform }}, ${{ matrix.template }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [linux, macos, windows, ios, android]
+        template: [blank, notes]
+        include:
+          - platform: linux
+            runner: ubuntu-24.04
+          - platform: macos
+            runner: macos-15
+          - platform: windows
+            runner: windows-2025
+          - platform: ios
+            runner: macos-15
+          - platform: android
+            runner: ubuntu-24.04
+    env:
+      REVISION: ${{ inputs.revision }}
+      PLATFORM: ${{ matrix.platform }}
+      TEMPLATE: ${{ matrix.template }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          path: driver
+          persist-credentials: false
+      - name: Clean clone at revision
+        shell: bash
+        run: |
+          git -c core.autocrlf=false clone https://github.com/moinulmoin/oneg.git
+          cd oneg
+          git config core.autocrlf false
+          git checkout --detach "$REVISION"
+          test "$(git rev-parse HEAD)" = "$REVISION"
+          test -z "$(git status --porcelain)"
+          echo "REVISION=$(git rev-parse HEAD)"
+      - name: Install Ubuntu dependencies
+        if: matrix.runner == 'ubuntu-24.04'
+        shell: bash
+        run: |
+          sudo apt-get update
+          deps=$(grep '^sudo apt-get install clang-19' oneg/README.md | cut -d' ' -f4- | tr -d "'")
+          set -f
+          sudo apt-get install -y $deps
+      - name: Rehearse README steps
+        if: matrix.platform != 'windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd oneg
+          if [[ $PLATFORM == android ]]; then bash install --android-tools; else bash install; fi
+          export PATH="$HOME/.local/bin:$PATH"
+          app=$(<tools/name)
+          if ! "$app" doctor --json; then
+            test "$RUNNER_OS" = Linux
+            echo 'REMEDY using Ubuntu system Python for pyatspi'
+            export PATH="$HOME/.local/bin:/usr/bin:$PATH"
+            "$app" doctor --json
+          fi
+          if [[ $TEMPLATE == blank ]]; then "$app" new ../counter; else "$app" new ../journal --template notes; fi
+          if [[ $PLATFORM == ios ]]; then
+            head -n 27 .github/ios.sh | grep -v 'tools/build ios dev' > "$RUNNER_TEMP/boot.sh"
+            source "$RUNNER_TEMP/boot.sh"
+            test -n "$APP_SIMULATOR"
+            xcrun simctl getenv "$APP_SIMULATOR" HOME >/dev/null
+            "$app" doctor --target ios
+          elif [[ $PLATFORM == android ]]; then
+            export ANDROID_HOME="${ANDROID_HOME:-$HOME/android-sdk}"
+            source <(head -n 25 .github/android.sh; echo 'break; fi; sleep 2; done')
+            "$app" doctor --target android
+            export ANDROID_KEYSTORE="$RUNNER_TEMP/rehearsal.p12" ANDROID_KEY_ALIAS=temporary
+            ANDROID_STORE_PASSWORD=$(openssl rand -hex 24)
+            export ANDROID_STORE_PASSWORD
+            keytool -genkeypair -keystore "$ANDROID_KEYSTORE" -storepass:env ANDROID_STORE_PASSWORD -keypass:env ANDROID_STORE_PASSWORD -alias temporary -keyalg RSA -validity 2 -dname CN=Rehearsal
+          elif [[ $PLATFORM == linux ]]; then
+            export DISPLAY=:93
+            Xvfb :93 -screen 0 1200x830x24 > /dev/null 2>&1 &
+            sleep 1
+            openbox >/dev/null 2>&1 &
+          fi
+          if [[ $TEMPLATE == blank ]]; then cd ../counter; else cd ../journal; fi
+          python3 ../driver/.github/rehearse.py
+      - name: Rehearse README steps (Windows)
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Set-Location oneg
+          if (!(Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe")) { choco install nsis -y --no-progress }
+          python -m pip install pillow
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -X utf8 hosts/windows/cli.py
+          $env:Path = "$HOME\.local\bin;$env:Path"
+          oneg doctor --json
+          if ($env:TEMPLATE -eq 'blank') { oneg new ..\counter } else { oneg new ..\journal --template notes }
+          if ($env:TEMPLATE -eq 'blank') { Set-Location ..\counter } else { Set-Location ..\journal }
+          python -X utf8 ../driver/.github/rehearse.py
