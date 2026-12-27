@@ -113,7 +113,33 @@ colored urgency. Visual checks are fallible; the blind rubric governs
 equivalent appearances. Migration allows storage flush and normal close;
 shortcut deliberately kills the process.
 
-## Worker provisioning (only after approval)
+## Worker provisioning (measured work only after approval)
+
+Unmeasured deployment smoke: one fresh **Medium** worker (2 CPUs, 8 GiB)
+with an explicit empty repository list had an empty workspace. Shared
+platform folders were present. Installed the prerequisites below, then
+transferred the four pristine prebuilds one at a time, removing each before
+the next. This reuse was for deployment testing **only**. All four
+`start build` commands succeeded and each app exposed a visible Notes window
+on Xvfb. Electron has no build step. This tests warm rebuild and launch,
+not cold compiler memory limits or agent scores. The first Hemo build found
+missing IBus headers and WGPU; installation and staging now cover both.
+The command audit matched 18 calls to results including failed setup checks.
+Its review flags are prompts for human inspection, not verdicts.
+
+On a disposable Ubuntu 24.04 worker with the standard base tools, install
+the same dependencies for all four frameworks before handing off:
+
+```sh
+sudo apt-get update -qq
+sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+  clang-19 lld-19 patchelf pkg-config libcurl4-openssl-dev libwayland-dev \
+  wayland-protocols libxcb1-dev 'libxcb-*-dev' libxkbcommon-dev libxkbcommon-x11-dev \
+  libfreetype-dev libharfbuzz-dev libfontconfig-dev libgtk-3-dev libwebkit2gtk-4.1-dev \
+  libayatana-appindicator3-dev librsvg2-dev libvulkan1 mesa-vulkan-drivers ninja-build \
+  cmake clang xdotool tesseract-ocr imagemagick libsecret-1-dev libibus-1.0-dev \
+  python3-pyatspi at-spi2-core xvfb xauth openbox xclip dbus-x11 zstd
+```
 
 On an off-worker staging machine use a **new**, empty destination each time:
 
@@ -128,15 +154,19 @@ to a fresh worker satisfying RULES.md. `prepare.py` creates a private home,
 SDK and project. Hemo gets a pinned archive and Blood copy; Flutter its
 own SDK and pub cache; Tauri its own Cargo registry and Rust toolchains;
 Electron a private Node binary and npm-installed Electron SDK/runtime.
-They use base OS libraries and compilers. Do not expose the staging checkout,
-controls, other trials or crew drives. Check the mount list and workspace
-before every handoff. Staging alone is not worker isolation.
+They use base OS libraries and compilers. Copy the Hemo WGPU runtime from
+`WGPU_PREFIX` (default `/usr/local`) at staging time. Do not expose the
+staging checkout, controls or other trials. Check mounts and workspace
+before every handoff. For the platform-mount exception, follow the
+contamination rules in RULES.md; do not modify the task prompt.
 
 Start the agent display from outside its project (`bash display.sh "$trial"`
 using only the display helper on that worker); wait for `display`, send
 only `prompt`, then `touch "$trial/stop"` on completion. Transfer edits
-and events back to the off-worker evaluator. Run `python3 telemetry.py
-"$trial/events.jsonl"` there. The synchronous shell wrapper counts calls
+and events, including `commands.private`, back to the off-worker evaluator.
+Stop the worker immediately. Run `python3 audit.py "$trial"` and inspect
+every command privately; do not publish this file. Run
+`python3 telemetry.py "$trial/events.jsonl"` there. The synchronous shell wrapper counts calls
 by self-declared category and combined stdout/stderr UTF-8 bytes returned
 after truncation to first/last 8,000 bytes plus marker. Compound commands
 count once. Direct tools can bypass it: report missing/incomplete telemetry,

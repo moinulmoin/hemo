@@ -89,6 +89,11 @@ def prepare(app, task, root):
         )
         subprocess.run(["tar", "-xC", sdk], input=archive, check=True)
         copy_sdk(Path.home() / ".blood", home / ".blood")
+        wgpu = Path(os.environ.get("WGPU_PREFIX", "/usr/local"))
+        (sdk / "wgpu/lib").mkdir(parents=True)
+        shutil.copy2(wgpu / "lib/libwgpu_native.so", sdk / "wgpu/lib")
+        shutil.copytree(wgpu / "include/webgpu", sdk / "wgpu/include/webgpu")
+        env["WGPU_PREFIX"] = str(sdk / "wgpu")
         (sdk / ".hemo").mkdir()
         for file in (SDK / ".hemo").glob("*.tar.gz"):
             shutil.copyfile(file, sdk / ".hemo" / file.name)

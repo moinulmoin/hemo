@@ -17,7 +17,8 @@ incomplete rows and require a new reviewed version, not retroactive tuning.
    Stop the worker immediately after exporting candidate and private logs.
    A platform-provided shared folder may remain mounted; do not describe
    it in the prompt. Apply the audit below even when no mount was detected.
-2. Serial, one agent and one grade at a time, same machine class. Three
+2. Serial, one agent and one grade at a time, Medium Linux (2 CPUs, 8 GiB)
+   for all four, fresh worker with an explicit empty repository list. Three
    repetitions of the five tasks in JSON order. Block number `b = 5*r+t`
    (zero-based); rotate `[hemo, tauri, electron, flutter]` left by `b % 4`.
    `trial = 4*b + position`. No pilot or task feedback. Prebuild once
