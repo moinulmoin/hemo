@@ -2171,20 +2171,18 @@ class PlatformBackend:
 
     def tree_cpu_seconds(
         self, pid: int, launch_time: float, bundle_path: Optional[Path] = None
-    ) -> tuple[Optional[float], int]:
+    ) -> tuple[Optional[dict[int, float]], int]:
         procs = self.collect_tree(pid, launch_time, bundle_path)
         if not procs:
             return None, 0
-        total = 0.0
-        count = 0
+        per_pid: dict[int, float] = {}
         for proc in procs:
             try:
                 ct = proc.cpu_times()
-                total += float(ct.user) + float(ct.system)
-                count += 1
+                per_pid[proc.pid] = float(ct.user) + float(ct.system)
             except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
                 continue
-        return (total if count else None), count
+        return (per_pid if per_pid else None), len(per_pid)
 
     def terminate_tree(
         self, proc: subprocess.Popen, launch_time: float, bundle_path: Optional[Path] = None
@@ -4108,6 +4106,8 @@ def measure_run(
     errors: list[str] = row["errors"]
     notes: list[str] = row["notes"]
     unpublishable: dict[str, str] = row["unpublishable"]
+    if backend.input_backend == "cua-driver":
+        backend.cua_events.clear()
 
     def mark_unpublishable(metrics: Iterable[str], reason: str) -> None:
         for metric in metrics:
@@ -4443,11 +4443,27 @@ def measure_run(
         cpu1, count1 = backend.tree_cpu_seconds(proc.pid, launch_wall, app_paths.bundle_path)
         t_i1 = time.perf_counter()
         wall = t_i1 - t_i0
-        if cpu0 is None or cpu1 is None or wall <= 0:
+        if not cpu0 or not cpu1 or wall <= 0:
             errors.append("idle CPU unavailable: no live app processes")
         else:
-            pct = (cpu1 - cpu0) / wall * 100.0
-            row["idle_cpu_pct"] = max(0.0, pct)
+            started = sorted(set(cpu1) - set(cpu0))
+            exited = sorted(set(cpu0) - set(cpu1))
+            if started or exited:
+                reason = (
+                    "idle CPU process set changed during the sample "
+                    f"(started={started}, exited={exited})"
+                )
+                notes.append(reason)
+                mark_unpublishable(["idle_cpu_pct"], reason)
+            common = set(cpu0) & set(cpu1)
+            pct = (
+                sum(cpu1[pid] for pid in common) - sum(cpu0[pid] for pid in common)
+            ) / wall * 100.0
+            if pct < 0.0:
+                reason = f"idle CPU delta was negative ({pct:.4f}%)"
+                notes.append(reason)
+                mark_unpublishable(["idle_cpu_pct"], reason)
+            row["idle_cpu_pct"] = pct
             row["idle_cpu_window_s"] = wall
             row["idle_cpu_process_count"] = count1
         numeric_metrics = [
@@ -4763,11 +4779,27 @@ def measure_no_input_run(
         cpu1, count1 = backend.tree_cpu_seconds(proc.pid, launch_wall, app_paths.bundle_path)
         t_i1 = time.perf_counter()
         wall = t_i1 - t_i0
-        if cpu0 is None or cpu1 is None or wall <= 0:
+        if not cpu0 or not cpu1 or wall <= 0:
             errors.append("idle CPU unavailable: no live app processes")
         else:
-            pct = (cpu1 - cpu0) / wall * 100.0
-            row["idle_cpu_pct"] = max(0.0, pct)
+            started = sorted(set(cpu1) - set(cpu0))
+            exited = sorted(set(cpu0) - set(cpu1))
+            if started or exited:
+                reason = (
+                    "idle CPU process set changed during the sample "
+                    f"(started={started}, exited={exited})"
+                )
+                notes.append(reason)
+                mark_unpublishable(["idle_cpu_pct"], reason)
+            common = set(cpu0) & set(cpu1)
+            pct = (
+                sum(cpu1[pid] for pid in common) - sum(cpu0[pid] for pid in common)
+            ) / wall * 100.0
+            if pct < 0.0:
+                reason = f"idle CPU delta was negative ({pct:.4f}%)"
+                notes.append(reason)
+                mark_unpublishable(["idle_cpu_pct"], reason)
+            row["idle_cpu_pct"] = pct
             row["idle_cpu_window_s"] = wall
             row["idle_cpu_process_count"] = count1
             log(
@@ -4775,7 +4807,7 @@ def measure_no_input_run(
                 f"processes={count1} no input sent"
             )
         if backend.input_backend == "cua-driver":
-            row["idle_focus"] = "none (no input sent; background launch)"
+            row["idle_focus"] = "not checked (no input sent; background launch)"
             perms = backend.cua_permissions or {}
             if perms.get("accessibility") is True:
                 focus_ok, focus_detail = backend.cua_idle_focus_check(proc.pid, win)
@@ -4793,6 +4825,7 @@ def measure_no_input_run(
                     notes.append("idle focus check unavailable: " + focus_detail)
                     log("idle focus check unavailable: " + focus_detail)
             else:
+                row["idle_focus"] = "not checked (no input sent; accessibility permission not granted)"
                 row["idle_focus_verified"] = None
                 row["idle_focus_check"] = (
                     "accessibility permission not granted; AX focus check skipped "
@@ -4815,7 +4848,7 @@ def measure_no_input_run(
                 notes.append(reason)
                 log(reason)
         else:
-            row["idle_focus"] = "none (no input sent; no clicks or typing)"
+            row["idle_focus"] = "not checked (no input sent; no clicks or typing)"
             row["idle_focus_verified"] = None
             row["idle_focus_check"] = (
                 "no input sent; native no-input launch did not click or type"
