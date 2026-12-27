@@ -1,5 +1,5 @@
---- a/pkg/ui/linux/text_linux.c	2026-12-27 08:45:17.531531561 +0000
-+++ b/pkg/ui/linux/text_linux.c	2026-12-27 08:45:18.579534678 +0000
+--- a/pkg/ui/linux/text_linux.c
++++ b/pkg/ui/linux/text_linux.c
 @@ -42,8 +42,9 @@
  #define GLYPH_MAX_PX        (UI_ATLAS_DIM - 3u)
  // Above 128 px, keep one raster per glyph instead of four subpixel bins (matches metal_mac.m).
@@ -7,11 +7,21 @@
 -// The fallback face takes the slot after the last registrable one.
 +// Fallback faces occupy slots starting after the last registrable one.
  #define FALLBACK_SLOT UI_FACE_SLOTS
-+#define FALLBACK_MAX  6u
++#define FALLBACK_MAX  7u
  
  // Where a face slot's glyphs come from: a font file and the face inside it.
  typedef struct {
-@@ -72,12 +73,12 @@
+@@ -61,6 +62,9 @@
+     float      descent_px;
+     float      line_px;
+     float      cap_px;
++    // Fixed-strike bitmap faces (colour emoji) hold one large strike: the factor that brings its
++    // bitmap and advance down to this size. Zero for scalable faces.
++    float      bitmap_scale;
+     uint64_t   last_use;
+     bool       used;
+ } SizedFont;
+@@ -72,12 +76,12 @@
      bool     used;
  } GlyphEntry;
  
@@ -26,7 +36,7 @@
  } Shaped;
  
  // One cached shaped run: keyed by (font_key, fb_key, byte_len, bytes[0..byte_len]).
-@@ -106,7 +107,8 @@
+@@ -106,7 +110,8 @@
      FT_Library   ft;
      float        scale;
      FaceFile     faces[UI_FACE_SLOTS];
@@ -36,7 +46,7 @@
      SizedFont    fonts[FONT_CACHE];
      uint64_t     clock;
      GlyphEntry   glyphs[GLYPH_CAP];
-@@ -204,20 +206,35 @@
+@@ -204,20 +209,36 @@
      fc_find(FC_FAMILY, "monospace", FC_WEIGHT_REGULAR, false, &t->faces[UI_FACE_MONO]);
      fc_find(FC_FAMILY, "sans-serif", FC_WEIGHT_LIGHT, false, &t->faces[UI_FACE_LIGHT]);
      fc_find(FC_FAMILY, "monospace", FC_WEIGHT_REGULAR, false, &t->faces[UI_FACE_TABULAR_MONO]);
@@ -54,6 +64,7 @@
 +        { "Noto Sans Symbols2", "Noto Sans Symbols 2", NULL },
 +        { "FreeSans", NULL, NULL },
 +        { "FreeSerif", NULL, NULL },
++        { "Noto Color Emoji", NULL, NULL },
 +    };
 +    t->fallback_count = 0u;
 +    for (uint32_t g_ix = 0u; g_ix < (uint32_t)(sizeof(fb_candidates) / sizeof(fb_candidates[0])) && t->fallback_count < FALLBACK_MAX; g_ix++) {
@@ -80,7 +91,7 @@
      return t;
  }
  
-@@ -286,8 +303,8 @@
+@@ -286,8 +307,8 @@
      // A zero size is the invalid/non-positive sentinel: draw nothing, never clamp up to 6 pt.
      if (!t || size_milli == 0u) return NULL;
      const FaceFile *ff;
@@ -91,7 +102,114 @@
      } else {
          if (slot >= UI_FACE_SLOTS || !t->faces[slot].set) slot = 0;
          ff = &t->faces[slot];
-@@ -452,13 +469,13 @@
+@@ -316,18 +337,31 @@
+     if (f->used) drop_font(f);
+     FT_Face face = NULL;
+     if (FT_New_Face(t->ft, ff->path, ff->index, &face) != 0) return NULL;
+-    if (FT_Set_Char_Size(face, 0, (FT_F26Dot6)(px_q4 * 16u), 72, 72) != 0) {
+-        FT_Done_Face(face);
+-        return NULL;
++    float bitmap_scale = 0.0f;
++    bool scalable = FT_IS_SCALABLE(face) || face->num_fixed_sizes == 0;
++    if (scalable) {
++        if (FT_Set_Char_Size(face, 0, (FT_F26Dot6)(px_q4 * 16u), 72, 72) != 0) {
++            FT_Done_Face(face);
++            return NULL;
++        }
++    } else {
++        if (FT_Select_Size(face, 0) != 0) {
++            FT_Done_Face(face);
++            return NULL;
++        }
++        float strike_px = (float)face->available_sizes[0].y_ppem / 64.0f;
++        bitmap_scale = strike_px > 0.0f ? (float)px_q4 * 0.25f / strike_px : 1.0f;
++        if (!(bitmap_scale > 0.0f)) bitmap_scale = 1.0f;
+     }
+-    hb_font_t *hb = hb_ft_font_create_referenced(face);
+-    if (!hb) {
++    hb_font_t *hb = scalable ? hb_ft_font_create_referenced(face) : NULL;
++    if (scalable && !hb) {
+         FT_Done_Face(face);
+         return NULL;
+     }
+     f->key = key;
+     f->ft = face;
+     f->hb = hb;
++    f->bitmap_scale = bitmap_scale;
+     f->ascent_px = (float)face->size->metrics.ascender / 64.0f;
+     f->descent_px = -(float)face->size->metrics.descender / 64.0f;
+     f->line_px = fmaxf((float)face->size->metrics.height / 64.0f, f->ascent_px + f->descent_px);
+@@ -368,7 +402,7 @@
+ 
+     FT_Vector delta = { (FT_Pos)(subbin * 16u), 0 };
+     FT_Set_Transform(f->ft, NULL, &delta);
+-    FT_Error err = FT_Load_Glyph(f->ft, gid, FT_LOAD_DEFAULT | FT_LOAD_TARGET_LIGHT);
++    FT_Error err = FT_Load_Glyph(f->ft, gid, FT_LOAD_DEFAULT | (f->bitmap_scale > 0.0f ? 0 : FT_LOAD_TARGET_LIGHT));
+     if (!err) err = FT_Render_Glyph(f->ft->glyph, FT_RENDER_MODE_NORMAL);
+     FT_Set_Transform(f->ft, NULL, NULL);
+     const FT_Bitmap *bm = &f->ft->glyph->bitmap;
+@@ -384,6 +418,39 @@
+         *e = (GlyphEntry){ .key = key, .used = true };
+         return e;
+     }
++    // A fixed-strike bitmap face gives one oversized coverage bitmap: shrink it to this size by
++    // averaging each destination pixel's box of source pixels.
++    uint8_t *shrunk = NULL;
++    if (f->bitmap_scale > 0.0f && f->bitmap_scale < 1.0f) {
++        uint32_t ow = (uint32_t)lroundf((float)gw * f->bitmap_scale);
++        uint32_t oh = (uint32_t)lroundf((float)gh * f->bitmap_scale);
++        if (ow < 1u) ow = 1u;
++        if (oh < 1u) oh = 1u;
++        shrunk = (uint8_t *)malloc((size_t)ow * oh);
++        if (shrunk) {
++            for (uint32_t r = 0; r < oh; r++) {
++                uint32_t sy0 = r * gh / oh, sy1 = (r + 1u) * gh / oh;
++                if (sy1 <= sy0) sy1 = sy0 + 1u;
++                for (uint32_t c = 0; c < ow; c++) {
++                    uint32_t sx0 = c * gw / ow, sx1 = (c + 1u) * gw / ow;
++                    if (sx1 <= sx0) sx1 = sx0 + 1u;
++                    uint32_t sum = 0u, cnt = 0u;
++                    for (uint32_t y = sy0; y < sy1; y++) {
++                        const uint8_t *src = bm->buffer + (size_t)y * stride;
++                        for (uint32_t x = sx0; x < sx1; x++) { sum += src[x]; cnt++; }
++                    }
++                    shrunk[r * ow + c] = (uint8_t)(sum / (cnt ? cnt : 1u));
++                }
++            }
++            bl = (FT_Int)lroundf((float)bl * f->bitmap_scale);
++            bt = (FT_Int)lroundf((float)bt * f->bitmap_scale);
++            gw = ow;
++            gh = oh;
++        } else {
++            *e = (GlyphEntry){ .key = key, .used = true };
++            return e;
++        }
++    }
+     uint32_t ax = t->shelf_x, ay = t->shelf_y, sh = t->shelf_h;
+     if (ax + gw + 1u >= UI_ATLAS_DIM) {
+         ax = 1u;
+@@ -392,15 +459,18 @@
+     }
+     if (ay + gh + 1u >= UI_ATLAS_DIM) {
+         // Never wipe here: glyphs this frame already placed name these texels.
++        free(shrunk);
+         t->atlas_full = true;
+         return NULL;
+     }
+     for (uint32_t r = 0; r < gh; r++) {
+         // A negative pitch is FreeType's bottom-up flow: the buffer holds the last row first, so
+         // top row r sits (gh - 1 - r) rows of |pitch| bytes past the buffer, never before it.
+-        size_t row = (size_t)(bm->pitch >= 0 ? r : gh - 1u - r) * stride;
+-        memcpy(t->atlas + (size_t)(ay + r) * UI_ATLAS_DIM + ax, bm->buffer + row, gw);
++        const uint8_t *src = shrunk ? shrunk + (size_t)r * gw
++            : bm->buffer + (size_t)(bm->pitch >= 0 ? r : gh - 1u - r) * stride;
++        memcpy(t->atlas + (size_t)(ay + r) * UI_ATLAS_DIM + ax, src, gw);
+     }
++    free(shrunk);
+     t->shelf_x = ax + gw + 1u;
+     t->shelf_y = ay;
+     t->shelf_h = gh > sh ? gh : sh;
+@@ -452,13 +522,13 @@
  
  // Shapes 'len' bytes; a glyph 'f' lacks comes from the fallback face. Answers the glyph count
  // and, through width_px, their whole advance, and returns the glyphs in *out_glyphs.
@@ -107,7 +225,7 @@
      bool cacheable = len <= SHAPE_CACHE_MAX_BYTES;
      uint64_t key_hash = 0uLL;
      ShapeEntry *victim = NULL;
-@@ -497,12 +514,18 @@
+@@ -497,12 +567,20 @@
              .gid = info[i].codepoint, .cluster = info[i].cluster,
              .adv = (float)pos[i].x_advance / 64.0f,
              .dx = (float)pos[i].x_offset / 64.0f, .dy = (float)pos[i].y_offset / 64.0f,
@@ -124,14 +242,16 @@
 +                SizedFont *fb = get_font(t, FALLBACK_SLOT + k, size_milli);
 +                if (!fb || fb == f) continue;
 +                FT_UInt fg = FT_Get_Char_Index(fb->ft, cp);
-+                if (fg && FT_Load_Glyph(fb->ft, fg, FT_LOAD_DEFAULT | FT_LOAD_TARGET_LIGHT) == 0) {
-+                    g = (Shaped){ .gid = fg, .cluster = g.cluster, .adv = (float)fb->ft->glyph->advance.x / 64.0f, .fb_idx = (uint8_t)(k + 1u) };
++                if (fg && FT_Load_Glyph(fb->ft, fg, FT_LOAD_DEFAULT | (fb->bitmap_scale > 0.0f ? 0 : FT_LOAD_TARGET_LIGHT)) == 0) {
++                    float adv = (float)fb->ft->glyph->advance.x / 64.0f;
++                    if (fb->bitmap_scale > 0.0f) adv *= fb->bitmap_scale;
++                    g = (Shaped){ .gid = fg, .cluster = g.cluster, .adv = adv, .fb_idx = (uint8_t)(k + 1u) };
 +                    break;
 +                }
              }
          }
          t->shaped[i] = g;
-@@ -572,21 +595,26 @@
+@@ -572,21 +650,26 @@
  }
  
  // Shaped glyphs [i0, i1) from pen x_px on the baseline base_px.
@@ -162,7 +282,7 @@
      uint32_t keep = n;
      uint32_t ell = 0;
      if (tw > (tr->rect[2] + 1.0f) * sc && tr->rect[2] > 20.0f) {
-@@ -606,7 +634,7 @@
+@@ -606,7 +689,7 @@
      float base = ((tr->align & UI_RUN_TRIM_CAP) != 0u && f->cap_px > 0.0f)
          ? (tr->rect[1] * sc + (tr->rect[3] * sc + f->cap_px) * 0.5f)
          : (tr->rect[1] * sc + (tr->rect[3] * sc + f->ascent_px - f->descent_px) * 0.5f);
@@ -171,7 +291,7 @@
      if (keep < n && ell) {
          float pen = ox;
          for (uint32_t i = 0; i < keep; i++) pen += shaped[i].adv;
-@@ -615,7 +643,7 @@
+@@ -615,7 +698,7 @@
  }
  
  // A run taller than 2.2 lines: each paragraph wrapped greedily at its spaces.
@@ -180,7 +300,7 @@
      float sc = t->scale;
      float box_x = tr->rect[0] * sc, box_w = tr->rect[2] * sc;
      float bottom = (tr->rect[1] + tr->rect[3]) * sc;
-@@ -628,7 +656,7 @@
+@@ -628,7 +711,7 @@
          while (p1 < len && s[p1] != '\n') p1++;
          float pw = 0.0f;
          const Shaped *shaped = NULL;
@@ -189,7 +309,7 @@
          uint32_t start = 0;
          do {
              if (base + f->descent_px > bottom + 0.5f || lines >= MAX_LINES) return;
-@@ -648,7 +676,7 @@
+@@ -648,7 +731,7 @@
              }
              uint32_t end = i, next = i;
              if (i < n && brk != UINT32_MAX && brk > start) { end = brk; next = brk + 1; }
@@ -198,7 +318,7 @@
              lines++;
              base += pitch;
              start = next;
-@@ -729,7 +757,6 @@
+@@ -729,7 +812,6 @@
          if (!isfinite(cx) || !isfinite(cy) || !(cw > 0.5f) || !(ch > 0.5f)) continue;
          // Every text run requires a clip slot; fail closed (drop) when the clip table is full.
          if (!clips || !clip_count || *clip_count >= clip_cap) continue;
@@ -206,7 +326,7 @@
          SizedFont *f = get_font(t, tr->face, tr->size_milli);
          if (!f) continue;
          uint32_t slot = (*clip_count)++;
-@@ -759,9 +786,7 @@
+@@ -759,9 +841,7 @@
              (_Float16)(srgb_to_lin(tr->rgba[0]) * a), (_Float16)(srgb_to_lin(tr->rgba[1]) * a),
              (_Float16)(srgb_to_lin(tr->rgba[2]) * a), (_Float16)a,
          };
@@ -217,7 +337,7 @@
          const uint8_t *s = text_bytes + tr->byte_off;
          em.zoom = ui_run_scale(tr);
          em.zoom_y = ui_run_scale_y(tr, em.zoom);
-@@ -774,8 +799,8 @@
+@@ -774,8 +854,8 @@
              em.shift_y /= em.zoom_y;
          }
          float size_pt = (float)tr->size_milli / 16.0f;
@@ -228,8 +348,8 @@
      }
      return em.n - start;
  }
---- a/pkg/ui/linux/wgpu_linux.c	2026-12-26 18:20:24.000000000 +0000
-+++ b/pkg/ui/linux/wgpu_linux.c	2026-12-27 08:45:18.579534678 +0000
+--- a/pkg/ui/linux/wgpu_linux.c
++++ b/pkg/ui/linux/wgpu_linux.c
 @@ -43,13 +43,15 @@
  #include "../ui_clips.h"
  
@@ -456,18 +576,27 @@
      uint32_t gn = base_g + ov_g + base_ig + ov_ig;
      uint32_t upload_cn = cn;
      if (cn < g->prev_clip_count) {
-@@ -2265,7 +2328,9 @@
+@@ -2255,6 +2318,8 @@
+     uint32_t   px_q4;
+     FT_Face    ft;
+     hb_font_t *hb;
++    // Factor that brings a fixed-strike bitmap face (colour emoji) down to px_q4; 0 otherwise.
++    double     strike_scale;
+     uint64_t   last_use;
+     bool       used;
+ } MeasureSizedFont;
+@@ -2265,7 +2330,9 @@
      FT_Library        ft;
      hb_buffer_t      *buf;
      MeasureFaceFile   sys_faces[UI_FACE_USER];
 -    MeasureFaceFile   fallback;
-+#define MEASURE_FALLBACK_MAX 6u
++#define MEASURE_FALLBACK_MAX 7u
 +    MeasureFaceFile   fallbacks[MEASURE_FALLBACK_MAX];
 +    uint32_t          fallback_count;
      MeasureRegFace    reg_faces[MEASURE_REG_CAP];
      MeasureSizedFont  fonts[MEASURE_FONT_CAP];
      uint64_t          clock;
-@@ -2359,9 +2424,26 @@
+@@ -2359,9 +2426,27 @@
      ui_measure_fc_find(FC_FAMILY, "monospace", FC_WEIGHT_REGULAR, false, &g_measure.sys_faces[UI_FACE_MONO]);
      ui_measure_fc_find(FC_FAMILY, "sans-serif", FC_WEIGHT_LIGHT, false, &g_measure.sys_faces[UI_FACE_LIGHT]);
      ui_measure_fc_find(FC_FAMILY, "monospace", FC_WEIGHT_REGULAR, false, &g_measure.sys_faces[UI_FACE_TABULAR_MONO]);
@@ -481,6 +610,7 @@
 +        { "Noto Sans Symbols2", "Noto Sans Symbols 2", NULL },
 +        { "FreeSans", NULL, NULL },
 +        { "FreeSerif", NULL, NULL },
++        { "Noto Color Emoji", NULL, NULL },
 +    };
 +    g_measure.fallback_count = 0u;
 +    for (uint32_t g_ix = 0u; g_ix < (uint32_t)(sizeof(fb_candidates) / sizeof(fb_candidates[0])) && g_measure.fallback_count < MEASURE_FALLBACK_MAX; g_ix++) {
@@ -497,7 +627,54 @@
      }
      if (!g_measure.sys_faces[0].set) {
          g_measure.failed = true;
-@@ -2572,17 +2654,11 @@
+@@ -2395,25 +2480,24 @@
+     }
+     FT_Face ft_face = NULL;
+     if (FT_New_Face(g_measure.ft, ff->path, ff->face_ix, &ft_face) != 0) return NULL;
+-    if (FT_Set_Char_Size(ft_face, 0, (FT_F26Dot6)(px_q4 * 16u), 72, 72) != 0) {
+-        bool selected = false;
+-        if (ft_face->num_fixed_sizes > 0 && ft_face->available_sizes) {
+-            int best = 0;
+-            double want_px = (double)px_q4 * 0.25;
+-            double best_diff = fabs((double)ft_face->available_sizes[0].height - want_px);
+-            for (int si = 1; si < ft_face->num_fixed_sizes; si++) {
+-                double d = fabs((double)ft_face->available_sizes[si].height - want_px);
+-                if (d < best_diff) { best_diff = d; best = si; }
+-            }
+-            selected = FT_Select_Size(ft_face, best) == 0;
++    double strike_scale = 0.0;
++    bool scalable = FT_IS_SCALABLE(ft_face) || ft_face->num_fixed_sizes == 0;
++    if (scalable) {
++        if (FT_Set_Char_Size(ft_face, 0, (FT_F26Dot6)(px_q4 * 16u), 72, 72) != 0) {
++            FT_Done_Face(ft_face);
++            return NULL;
+         }
+-        if (!selected) {
++    } else {
++        if (FT_Select_Size(ft_face, 0) != 0 || !ft_face->available_sizes) {
+             FT_Done_Face(ft_face);
+             return NULL;
+         }
++        double strike_px = (double)ft_face->available_sizes[0].y_ppem / 64.0;
++        strike_scale = strike_px > 0.0 ? (double)px_q4 * 0.25 / strike_px : 1.0;
++        if (!(strike_scale > 0.0)) strike_scale = 1.0;
+     }
+-    hb_font_t *hb = hb_ft_font_create_referenced(ft_face);
+-    if (!hb) {
++    hb_font_t *hb = scalable ? hb_ft_font_create_referenced(ft_face) : NULL;
++    if (scalable && !hb) {
+         FT_Done_Face(ft_face);
+         return NULL;
+     }
+@@ -2423,6 +2507,7 @@
+     slot->px_q4 = px_q4;
+     slot->ft = ft_face;
+     slot->hb = hb;
++    slot->strike_scale = strike_scale;
+     slot->last_use = ++g_measure.clock;
+     slot->used = true;
+     return slot;
+@@ -2572,17 +2657,11 @@
          if (!ff) ff = &g_measure.sys_faces[0];
      }
  
@@ -515,7 +692,7 @@
  
      hb_buffer_clear_contents(g_measure.buf);
      hb_buffer_add_utf8(g_measure.buf, (const char *)text, (int)text_len, 0, (int)text_len);
-@@ -2593,12 +2669,20 @@
+@@ -2593,12 +2672,22 @@
      const hb_glyph_position_t *pos = hb_buffer_get_glyph_positions(g_measure.buf, &count);
      double w_px = 0.0;
      for (unsigned int i = 0; i < count; i++) {
@@ -531,8 +708,10 @@
 +                MeasureSizedFont *fb = ui_measure_get_sized_locked(&g_measure.fallbacks[k], px_q4);
 +                if (!fb || fb == f || !fb->used) continue;
 +                FT_UInt fg = FT_Get_Char_Index(fb->ft, cp);
-+                if (fg != 0u && FT_Load_Glyph(fb->ft, fg, FT_LOAD_DEFAULT | FT_LOAD_TARGET_LIGHT) == 0) {
-+                    w_px += (double)fb->ft->glyph->advance.x / 64.0;
++                if (fg != 0u && FT_Load_Glyph(fb->ft, fg, FT_LOAD_DEFAULT | (fb->strike_scale > 0.0 ? 0 : FT_LOAD_TARGET_LIGHT)) == 0) {
++                    double adv = (double)fb->ft->glyph->advance.x / 64.0;
++                    if (fb->strike_scale > 0.0) adv *= fb->strike_scale;
++                    w_px += adv;
 +                    found_fb = true;
 +                    break;
 +                }
