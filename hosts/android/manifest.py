@@ -34,7 +34,7 @@ if os.environ["APP_MODE"] == "dev":
     fn draft(mut bytes: [u8]) -> u64 = "android_agent_draft";
     fn publish(frame: [u8]) = "android_agent_write";
     fn preview(amount:''').replace("if a == 1 {", """if a == 43 {
-            Bridge.publish(std.bytes.of_str(std.json.encode(inspect_android(h.surface.inner.window, h.app, "ticks=${h.ticks} steps=${h.steps} measured=${h.measured_hits} frames=${h.surface.inner.window.frames} decl=${h.surface.inner.window.slab.v.decl.len()} laid=${h.surface.inner.window.slab.laid.target.len()} laidlen=${h.surface.inner.window.slab.laid.len()}"))))
+            Bridge.publish(std.bytes.of_str(std.json.encode(inspect_android(h.surface.inner.window, h.app, "ticks=${h.ticks} steps=${h.steps} measured=${h.measured_hits} frames=${h.surface.inner.window.frames} decl=${h.surface.inner.window.slab.v.decl.len()} laid=${h.surface.inner.window.slab.laid.target.len()} laidlen=${h.surface.inner.window.slab.laid.target.len}"))))
         }
         if a == 44 {
             Bridge.publish(std.bytes.of_str(std.json.encode(AndroidDraft { snapshot: draft_bytes(h.app.state) })))
