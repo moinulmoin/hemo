@@ -17,7 +17,10 @@ struct Editor {
     doc: ui.doc.Document
     selection: ui.FieldSelection
     rows: Vec<Row> = []
+    fields: Vec<ui.TextField> = []
     width: f32 = 0.0
+    shaped_host: u64 = 0
+    shaped_width: f32 = 0.0
     drag: Option<(u64, ui.DragEvent)> = .None
     pending: Option<(u64, Motion)> = .None
 }
@@ -123,23 +126,22 @@ fn show_editor(e: Editor, mut v: ui.View<Msg>, key: str, label: str) {
     v.scroll(key, ui.Box { h: .Fill }) { mut v =>
         for i in 0..e.rows.len() {
             let row = e.rows[i]
-            let f = ui.TextField {
-                value: e.doc.text()[row.start..row.end].clone()
-                rev: e.doc.rev() + 1
-                selection: ui.FieldSelection {
-                    anchor: local_offset(row, e.selection.anchor)
-                    caret: local_offset(row, e.selection.caret)
-                }
+            let text = e.doc.text()[row.start..row.end]
+            let f = if i < e.fields.len() && e.fields[i].value == text {
+                e.fields[i].clone()
+            } else {
+                ui.TextField { value: text.clone() }
+            }
+            f.rev = e.doc.rev() + 1
+            f.selection = ui.FieldSelection {
+                anchor: local_offset(row, e.selection.anchor)
+                caret: local_offset(row, e.selection.caret)
             }
             let style = kit_editor_style(mut v)
-            if !f.selection.empty() && i != active_row(e) {
-                let root = v.decl.style_of(v.open[0].to_u64())
-                style = v.style(ui.Style {
-                    color: root.color, bg: .Some(ui.Color.srgb(88u8, 132u8, 255u8, 0.23))
-                    pad: ui.Insets.xy(0.0, 6.0)
-                })
+            let spec = ui.FieldSpec {
+                blank_hint: e.doc.len() > 0, style, font: .Some(ui.Font.sized(16.0, 32u8))
+                show_unfocused_selection: true
             }
-            let spec = ui.FieldSpec { blank_hint: e.doc.len() > 0, style, font: .Some(ui.Font.sized(16.0, 32u8)) }
             v.text_field("line${i}", label, f, spec, |move change| editor_message(index, .Line(index, rev, i, move change)))
             v.on_drag(|ev| .Some(editor_message(index, .Drag(i, ev))))
             v.on_key(.Enter, ui.Mods {}, editor_message(index, .Key(i, .Break)))
@@ -259,6 +261,38 @@ fn apply_edit(mut e: Editor, change: Edit, mut cmds: ui.Cmds<Msg>) -> bool {
         }
     }
 }
+fn refresh_fields(mut e: Editor, sh: ui.Window, width: f32) -> bool needs { ui.WindowHost } {
+    let host = sh.host_handle()
+    let font = ui.FieldFont { size: 16.0, face: 32u8 }
+    let changed = e.fields.len() != e.rows.len() || e.shaped_host != host || e.shaped_width != width
+    if e.fields.len() != e.rows.len() {
+        e.fields.clear()
+        for _ in 0..e.rows.len() { e.fields.push(ui.TextField {}) }
+    }
+    e.shaped_host = host
+    e.shaped_width = width
+    let text = e.doc.text()
+    for i in 0..e.rows.len() {
+        let row = e.rows[i]
+        let row_text = text[row.start..row.end]
+        let sel = ui.FieldSelection {
+            anchor: local_offset(row, e.selection.anchor)
+            caret: local_offset(row, e.selection.caret)
+        }
+        if e.fields[i].value != row_text {
+            e.fields[i] = ui.TextField { value: row_text.clone(), selection: sel }
+            e.fields[i].layout(host, font, width)
+            changed = true
+        } else {
+            if e.fields[i].selection.anchor != sel.anchor || e.fields[i].selection.caret != sel.caret {
+                e.fields[i].selection = sel
+                changed = true
+            }
+            e.fields[i].layout(host, font, width)
+        }
+    }
+    changed
+}
 fn sync_editor(mut rt: ui.app.Runner<ui.app.Main, Msg>, mut r: Runtime) needs { ui.WindowHost, LinuxEditor } {
     if r.env.platform is .Linux {
         let dark = LinuxEditor.dark() != 0
@@ -289,6 +323,8 @@ fn sync_editor(mut rt: ui.app.Runner<ui.app.Main, Msg>, mut r: Runtime) needs { 
         let focused = slot.session.scene.focused()
         let pending = e.pending
         let action: Option<Edit> = .None
+        let field_width = if e.width > 8.0 { e.width } else if bounds is .Some(rect) && rect.w > 8.0 { rect.w } else { 600.0 }
+        let fields_changed = if r.env.platform is .Linux { refresh_fields(mut e, slot.sh, field_width) } else { false }
         if e.drag is .Some((i, ev)) && i < e.rows.len() && r.env.platform is .Linux {
             let start = hit_row(slot.sh, e.doc.text(), e.rows[i], ev.start_x - ev.rect.x)
             let j = i
@@ -342,6 +378,11 @@ fn sync_editor(mut rt: ui.app.Runner<ui.app.Main, Msg>, mut r: Runtime) needs { 
                 }
         }
         rt.restore_slot(ix, move slot)
+        if fields_changed {
+            set_field_editor(mut r.state, index, e)
+            rt.invalidate_all()
+            rt.wake_now()
+        }
         if action is .Some(a) {
             let _ = rt.send(mut r, ui.app.MAIN, editor_message(index, a.clone()), update)
         }
