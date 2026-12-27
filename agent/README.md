@@ -86,7 +86,7 @@ Use stderr for diagnostics; stdout has one UTF-8 JSON line per request:
 
 * Input `{op,uid,id,x,y,text}`. `uid` is a lossless unsigned 64-bit integer;
   x/y are the visible center. The host owns coordinate conversions.
-* `see`: `{nodes,text,status,pending}`; nodes have `id,uid,name,role,x,y,focused`.
+* `see`: `{nodes,text,status,pending}`; nodes have `id,uid,name,role,x,y,w,h,focused`.
   Role may be a string or numeric 5 heading, 6 label, 7 button, 8 editor.
 * `tap`, `type`, `left`, `end`, `enter`, `activate`, `back`: `{"ok":true}`
   after native input. Activate is an accessibility action, not a pointer tap.

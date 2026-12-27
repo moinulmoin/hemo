@@ -104,8 +104,11 @@ def capture(host, out, name, timeout=15.0, **checks):
 def above_composer(frame, message, composer):
     body = label(frame, message)
     field = control(frame, composer, "editor")
-    if not body["y"] < field["y"] - 30:
-        raise VerifyError(f"{message[:32]!r} at y={body['y']:.0f} is not above the composer at y={field['y']:.0f}")
+    body_bottom = body["y"] + body["h"] / 2.0
+    field_top = field["y"] - field["h"] / 2.0
+    if body_bottom > field_top + 0.5:
+        raise VerifyError(
+            f"{message[:32]!r} bottom at y={body_bottom:.0f} is not above the composer at y={field_top:.0f}")
     return True
 
 

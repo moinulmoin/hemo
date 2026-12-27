@@ -11,7 +11,7 @@ struct Action { op: str, text: str, x: f32, y: f32, uid: u64 }
 @derive(std.Json)
 struct AgentDraft { snapshot: Vec<u8> }
 @derive(std.Json)
-struct Node { id: str, uid: u64, name: str, role: u8, x: f32, y: f32, focused: bool }
+struct Node { id: str, uid: u64, name: str, role: u8, x: f32, y: f32, w: f32, h: f32, focused: bool }
 @derive(std.Json)
 struct Frame { nodes: Vec<Node>, text: str, status: str, pending: u64 }
 fn inspect_scene(w: ui.Scene<Msg>, r: Runtime) -> Frame {
@@ -24,7 +24,7 @@ fn inspect_scene(w: ui.Scene<Msg>, r: Runtime) -> Frame {
         let name = std.text.from_utf8_lossy(raw[at..at + n.label_len.to_u64()])
         let id = agent_resolve(r.state, ui.Id { bits: n.id })
         items.push(Node { id: id.clone(), uid: n.id, name: move name, role: n.role,
-            x: n.x + n.w / 2.0, y: n.y + n.h / 2.0, focused: w.focused().bits == n.id })
+            x: n.x + n.w / 2.0, y: n.y + n.h / 2.0, w: n.w, h: n.h, focused: w.focused().bits == n.id })
     }
     Frame { nodes: move items, text: app_text(r.state), status: app_status(r.state), pending: pending_count(r) }
 }

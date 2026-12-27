@@ -1,5 +1,5 @@
 @derive(std.Json)
-struct WinNode { id: str, uid: u64, name: str, role: u8, x: f32, y: f32, focused: bool }
+struct WinNode { id: str, uid: u64, name: str, role: u8, x: f32, y: f32, w: f32, h: f32, focused: bool }
 @derive(std.Json)
 struct WinFrame { nodes: Vec<WinNode>, text: str, status: str, pending: u64 }
 extern service DevPipe {
@@ -23,7 +23,7 @@ fn win_frame(mut rt: ui.app.Runner<ui.app.Main, Msg>, r: Runtime) needs { Native
         let name = std.text.from_utf8_lossy(bytes[at..at+n.label_len.to_u64()])
         let id = agent_resolve(r.state, ui.Id { bits: n.id })
         items.push(WinNode { id: id.clone(), uid: n.id, name: move name, role: n.role,
-            x: n.x + n.w / 2.0, y: n.y + n.h / 2.0, focused: focused == n.id })
+            x: n.x + n.w / 2.0, y: n.y + n.h / 2.0, w: n.w, h: n.h, focused: focused == n.id })
     }
     rt.restore_slot(ix, move slot)
     let frame = WinFrame { nodes: move items, text: app_text(r.state), status: app_status(r.state), pending: pending_count(r) }
