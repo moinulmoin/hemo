@@ -63,15 +63,16 @@ or `HeadingKind`.
 
 `env.safe_top` is the height of the macOS title bar area measured from
 `NSWindow.contentLayoutRect`. In full screen it is a real `0` (it is `0` on
-the other targets). Apps that opt out of drawing under the title bar get a
-top padding of `env.safe_top` added to the root declaration by the runtime,
-so content starts below the traffic-light buttons. An app that wants the
-old edge-to-edge layout sets `underTitlebar` in app.json and applies the
-inset itself where needed, as `kit_sidebar` does for its rail:
+the other targets). By default the runtime adds a top padding of
+`env.safe_top` to the root declaration, so content starts below the
+traffic-light buttons. An app that wants the old edge-to-edge layout sets
+`underTitlebar` in app.json and applies the inset itself where needed, as
+`kit_sidebar` does for its rail:
 
 ```blood
 fn rail_inset(env: Env) -> f32 {
-    if env.platform is .MacOS && under_titlebar() { env.safe_top } else { 16.0 }
+    let edge = 16.0
+    if env.platform is .MacOS && under_titlebar() { std.f32.max(env.safe_top, edge) } else { edge }
 }
 ```
 
