@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""One synchronous shell result per call. Never log commands or output."""
+"""One synchronous shell result per call, with a separate private audit ledger."""
 
 import json
 import os
@@ -30,6 +30,11 @@ if __name__ == "__main__":
     ):
         sys.exit("Unknown tool category")
     start = time.monotonic_ns()
+    fd = os.open(
+        ROOT / "commands.private", os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600
+    )
+    with os.fdopen(fd, "a") as ledger:
+        ledger.write(json.dumps({"call": str(start), "command": command}) + "\n")
     result = subprocess.run(
         ["bash", "-c", 'source "$1/env" && eval "$2"', "tool", ROOT, command],
         check=False,

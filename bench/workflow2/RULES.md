@@ -1,7 +1,7 @@
 # Notes v2 preregistration — frozen for independent review
 
-Use the commit introducing this file, including SPEC.md, tasks.json (ordered),
-prepare.py, display.sh, tool.py, the fixture sources and verify.py. Pin Hemo
+Use the reviewed deployment amendment with the behavior, ordered tasks,
+fixture sources and verifier frozen at `fb582e9`. Pin Hemo
 to main `c791316a56850bbd05e6fdeedd69cd1de52bd02f`. No protocol changes
 after the first agent is assigned. A material defect stops the set; publish
 incomplete rows and require a new reviewed version, not retroactive tuning.
@@ -10,12 +10,13 @@ incomplete rows and require a new reviewed version, not retroactive tuning.
 
 1. Require independent review, separate authorization, the complete control
    gate below, and a clean, disposable Linux worker **without the benchmark
-   checkout, sibling trials, control projects, crew drives, artifacts, agent
-   histories or credentials mounted**. Stage off-worker. Provision just one
+   checkout, sibling trials, control projects, prior agent histories or
+   project secrets**. Stage off-worker. Provision just one
    prebuilt trial tree at its original absolute path, with the same base
    toolchain image, warm caches and X stack. No shared writable SDK/cache.
-   Destroy worker after exporting candidate and logs. A shell prompt is
-   not a sandbox: if this isolation cannot be provided, do not start.
+   Stop the worker immediately after exporting candidate and private logs.
+   A platform-provided shared folder may remain mounted; do not describe
+   it in the prompt. Apply the audit below even when no mount was detected.
 2. Serial, one agent and one grade at a time, same machine class. Three
    repetitions of the five tasks in JSON order. Block number `b = 5*r+t`
    (zero-based); rotate `[hemo, tauri, electron, flutter]` left by `b % 4`.
@@ -43,6 +44,30 @@ incomplete rows and require a new reviewed version, not retroactive tuning.
    to infer app behavior. Record claimed running-app evidence separately.
 
 ## Decisions, not discretionary retries
+
+* After **every** attempt, before inspecting outcomes, the evaluator runs
+  `audit.py` on the private command ledger, checks the call IDs against
+  telemetry, and manually inspects every command, including embedded
+  scripts, expansions, redirections and links. Also review any available
+  platform command records. Reading outside the staged tree (including
+  shared folders) contaminates the attempt. Ordinary execution of system
+  tools and implicit runtime loads of system libraries, fonts, process or
+  display facilities are not project reads. No out-of-tree scratch or
+  document reads. Treat missing, bypassed, altered or ambiguous records as
+  contaminated, never as proof of isolation. The wrapper cannot detect
+  unreported direct tools; disclose that limitation. Never publish private
+  command text. Retain sanitized verdict and reason in the result.
+* Same rule for all frameworks: exclude a contaminated attempt from task
+  summaries, retain it in raw rows and spend, then rerun that slot once
+  on a new worker, without feedback. If contamination recurs, leave a gap
+  and stop for review. At most one replacement per slot across all causes.
+  No rerun if it would exceed the spending limit.
+* Use a single worker size throughout. Track the full set's incremental
+  charged credits including runner and replacements. Before every launch
+  reserve remaining awake time through timeout, staging, export and billed
+  wind-down at the posted rate without assuming included minutes. Monitor
+  during work; stop and report before total charges would reach $5. No
+  fallback to a paid model route. Dry runs are separate.
 
 * Retain logs, first failing step and window image (`EVIDENCE`) for each
   failure. Independent reviewer sees a randomized ID, task, interaction
