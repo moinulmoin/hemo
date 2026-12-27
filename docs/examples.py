@@ -57,6 +57,13 @@ for query, expected in {
     "loading": "ui.kit.spinner", "full width": "ui.Box", "copy text": "DeviceAction.WriteClipboard",
     "save data": "DeviceAction.WriteFile", "http request": "DeviceAction.Get",
     "slider": "ui.kit.slider", "tabs": "ui.kit.tabs", "checkbox": "ui.kit.checkbox",
+    "queue a command": "ui.Cmds.new", "send a command": "ui.Cmds.send",
+    "send command to a timer": "ui.Cmds.after", "control a slider": "ui.kit.slider",
+    "focused keyboard shortcut": "ui.View.on_key", "keyboard shortcut enter": "ui.View.on_key",
+    "make text red": "ui.View.style", "text size": "type_style", "number input": "ui.View.field",
+    "confirm delete": "kit_dialog", "wait two seconds": "ui.Cmds.after", "read a web page": "DeviceAction.Get",
+    "remember a value": "DeviceAction.SetSetting", "vertical space": "ui.View.spacer",
+    "go to previous screen": "can_back", "follow system theme": "paper", "open file": "DeviceAction.ReadFile",
 }.items():
     result = search(query)[0]
     assert result["title"] == expected and result["example"], query

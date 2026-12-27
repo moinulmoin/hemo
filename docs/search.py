@@ -145,10 +145,9 @@ def search(query):
         result = describe(next(item for item in declarations if item["title"] == name))
         result["note"] = reason + " " + result["note"]
         return [result]
-    tokens = set(words(query))
-    terms = tokens - {"the", "a", "of", "how", "to", "in", "or", "and"}
-    if "shortcut" in terms or (terms & {"ctrl", "cmd", "command", "control", "hotkey"}
-                               and any(len(term) == 1 for term in tokens)):
+    tokens = words(query)
+    terms = set(tokens) - {"the", "a", "of", "how", "to", "in", "or", "and"}
+    if len(tokens) >= 2 and tokens[-2] in {"ctrl", "cmd", "command", "control", "shift", "alt", "opt", "hotkey"} and len(tokens[-1]) == 1:
         key = "ui.view.key"
     key = re.sub(r"^v\.", "ui.view.", key)
     key = re.sub(r"^(view|cmds)\.", r"ui.\1.", key)
