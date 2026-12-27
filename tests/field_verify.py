@@ -68,26 +68,40 @@ def wait(host, what, check, timeout=60.0):
     raise VerifyError(f"timed out waiting for {what}: {last}")
 
 
-def diff_width(base, current):
+def diff_width(base, current, skip_top=0.0):
     if base.width != current.width or base.height != current.height:
         raise VerifyError("screenshots changed size between selection states")
     bpp = base.bpp
-    min_x = None
-    max_x = None
-    for y in range(0, base.height, 2):
+    rows = []
+    for y in range(int(base.height * skip_top), base.height, 2):
         left = base.rows[y]
         right = current.rows[y]
         if left == right:
             continue
+        low = None
+        high = None
         for x in range(0, base.width, 2):
             i = x * bpp
             delta = abs(left[i] - right[i]) + abs(left[i + 1] - right[i + 1]) + abs(left[i + 2] - right[i + 2])
             if delta > 30:
-                if min_x is None or x < min_x:
-                    min_x = x
-                if max_x is None or x > max_x:
-                    max_x = x
-    if min_x is None or max_x is None or max_x <= min_x:
+                if low is None or x < low:
+                    low = x
+                if high is None or x > high:
+                    high = x
+        if low is not None:
+            rows.append((y, low, high))
+    bands = []
+    for row in rows:
+        if not bands or row[0] - bands[-1][-1][0] > 6:
+            bands.append([row])
+        else:
+            bands[-1].append(row)
+    band = next((b for b in bands if b[-1][0] - b[0][0] >= 6), bands[0] if bands else None)
+    if band is None:
+        raise VerifyError("selection did not change any pixels")
+    min_x = min(row[1] for row in band)
+    max_x = max(row[2] for row in band)
+    if max_x <= min_x:
         raise VerifyError("selection did not change any pixels")
     return max_x - min_x
 
@@ -113,15 +127,14 @@ def verify(host, target, app, out):
     if not ready(frame):
         raise VerifyError(f"{target}/{app}: missing {field_part} editor")
 
-    node = find(frame, field_part, "editor")
-    left = node["x"] - node["w"] / 2.0
-    text_left = left + pad
-    y = node["y"]
-    host.action("tap", uid(node))
-    host.action("type", uid(node), CONTENT)
-
     def current(f):
         return find(f, field_part, "editor")
+
+    node = current(frame)
+    host.action("tap", uid(node))
+    frame = wait(host, "focused field", lambda f: (current(f) or {}).get("focused"), timeout=12.0)
+    node = current(frame)
+    host.action("type", uid(node), CONTENT)
 
     def has_content(f):
         got = current(f)
@@ -152,8 +165,9 @@ def verify(host, target, app, out):
         if out:
             (out / f"{target}-{app}-select-{k}.png").write_bytes(data)
         shots[k] = Shot(data)
-    narrow = diff_width(shots[7], shots[8])
-    wide = diff_width(shots[8], shots[9])
+    skip_top = 0.04 if target in ("ios", "android") else 0.0
+    narrow = diff_width(shots[7], shots[8], skip_top)
+    wide = diff_width(shots[8], shots[9], skip_top)
     if not (narrow > 0 and wide > narrow * 1.5):
         raise VerifyError(f"{target}/{app}: selection not shaped: narrow={narrow}, wide={wide}")
 
@@ -162,6 +176,9 @@ def verify(host, target, app, out):
     point["x"] = text_left + 10.0
     point["y"] = y
     host.action("tap", point)
+    time.sleep(0.3)
+    frame = wait(host, "focused field", lambda f: (current(f) or {}).get("focused"), timeout=12.0)
+    node = current(frame)
     host.action("type", uid(node), "x")
 
     def inserted(f):
