@@ -3460,10 +3460,14 @@ def measure_run(
         hx, hy = client_point(win, 150.0, 32.0)
         backend.click(hx, hy)
         row["idle_focus"] = "none (clicked sidebar header)"
-        try:
-            backend.move_pointer(park_x, park_y)
-        except Exception:
-            pass
+        if platform == "macos":
+            # Move off the titlebar so a hover menu cannot open during the
+            # idle window; on Linux/Windows moving the pointer away can make
+            # Flutter keep repainting hover state during the idle sample.
+            try:
+                backend.move_pointer(park_x, park_y)
+            except Exception:
+                pass
         time.sleep(3.0)
         cpu0, count0 = backend.tree_cpu_seconds(proc.pid, launch_wall, app_paths.bundle_path)
         t_i0 = time.perf_counter()
