@@ -243,7 +243,7 @@ class Session:
             argv.append("--no-sandbox")
         t0 = time.perf_counter()
         self.proc = subprocess.Popen(argv, **kwargs)
-        self.win, _, _ = R.wait_for_first_frame(
+        self.win, _, _, _ = R.wait_for_first_frame(
             self.backend, self.proc, t0, baseline, time.time(), self.log_path
         )
         self.win = self.backend.place_window(self.win, self.proc.pid)
@@ -671,17 +671,21 @@ def run_app(
         list_region = (12.0, g["row_tops"][0], 276.0, 220.0)
         hash_green = vhash.count_colour(list_region, GREEN, tol=16, step=2)
         hash_text = vhash.text_count(list_region, thresh=90, step=2)
-        hash_ok = hash_green == 0 and hash_text > 20
-        session.check(
-            "search_no_hash_shortcut",
-            hash_ok,
-            f"green_px={hash_green} text_px={hash_text} (empty state shown)",
-        )
         session.press_key("backspace", times=2, settle=0.02)
         session.type_text("zzzz")
         time.sleep(0.35)
         vempty = session.view()
         session.shot("search_empty", vempty)
+        hash_vs_empty = R.mean_abs_diff(
+            vhash.crop(list_region), vempty.crop(list_region), step=2
+        )
+        hash_ok = hash_green == 0 and hash_text > 20 and hash_vs_empty < 3.0
+        session.check(
+            "search_no_hash_shortcut",
+            hash_ok,
+            f"green_px={hash_green} text_px={hash_text} diff_vs_empty={hash_vs_empty:.2f} "
+            "(empty state shown)",
+        )
         empty_region = (12.0, g["row_tops"][0], 276.0, 250.0)
         empty_green = vempty.count_colour(empty_region, GREEN, tol=16, step=2)
         empty_accent = vempty.count_colour(empty_region, ACCENT, tol=16, step=2)
@@ -830,7 +834,7 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
 def main(argv: Optional[list[str]] = None) -> int:
     args = parse_args(argv)
     repo_root = HERE.parents[1]
-    apps_dir = args.apps_dir or repo_root
+    apps_dir = (args.apps_dir or repo_root).expanduser().resolve()
     if args.platform == "linux" and not os.environ.get("DISPLAY"):
         sys.stderr.write("Error: DISPLAY is not set; run under Xvfb (see README).\n")
         return 2
@@ -849,17 +853,34 @@ def main(argv: Optional[list[str]] = None) -> int:
         sys.stderr.write(f"Error: {exc}\n")
         return 2
 
+    build_failures: dict[str, str] = {}
     if args.build:
         for app in args.apps:
             ap = R.resolve_app_paths(app, args.platform, apps_dir, repo_root)
             try:
                 R.run_build(ap)
             except Exception as exc:
+                build_failures[app] = f"{type(exc).__name__}: {exc}"
                 sys.stderr.write(f"[build] {app} failed: {exc}\n")
 
     apps_out = []
     for app in args.apps:
         print(f"\n=== behaviour: {app} ({args.platform}) ===", flush=True)
+        if app in build_failures:
+            apps_out.append(
+                {
+                    "app": app,
+                    "checks": [
+                        {
+                            "check": "build",
+                            "status": "fail",
+                            "detail": build_failures[app],
+                        }
+                    ],
+                    "shots": [],
+                }
+            )
+            continue
         try:
             apps_out.append(
                 run_app(backend, app, args.platform, repo_root, apps_dir, shots_dir, log_dir)

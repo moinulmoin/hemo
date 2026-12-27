@@ -26,18 +26,26 @@ The four apps are:
 |---|---|---|
 | ONeg | Linux `.oneg/linux/release/messages/Messages`<br>macOS `.oneg/macos/release/messages/Messages.app/Contents/MacOS/Messages`<br>Windows `.oneg/windows/release/messages/Messages.exe` | `bash tools/build <linux\|macos\|windows> release examples/messages` |
 | Electron | Linux `bench/messages/electron/dist/Messages-linux-x64/Messages`<br>macOS `bench/messages/electron/dist/Messages-darwin-arm64/Messages.app/Contents/MacOS/Messages` (also accepts `Messages-darwin-x64`)<br>Windows `bench/messages/electron/dist/Messages-win32-x64/Messages.exe` | `cd bench/messages/electron && npm ci && npm run build` |
-| Tauri | Linux/macOS/Windows `bench/messages/tauri/target/release/messages` (`.exe` on Windows) | `cd bench/messages/tauri && cargo build --release --locked` |
-| Flutter | Linux `bench/messages/flutter/generated/build/linux/x64/release/bundle/messages`<br>macOS `bench/messages/flutter/generated/build/macos/Build/Products/Release/messages.app/Contents/MacOS/messages`<br>Windows `bench/messages/flutter/generated/build/windows/x64/runner/Release/messages.exe` | `cd bench/messages/flutter && python3 prepare.py && cd generated && flutter build <linux\|macos\|windows> --release` |
+| Tauri | Linux/Windows `bench/messages/tauri/target/release/messages` (`.exe` on Windows)<br>macOS `bench/messages/tauri/target/release/bundle/macos/Messages.app/Contents/MacOS/messages` | Linux/Windows `cd bench/messages/tauri && cargo build --release --locked`<br>macOS `cd bench/messages/tauri && npx --yes @tauri-apps/cli@2.13.1 build --bundles app --ci --no-sign` |
+| Flutter | Linux `bench/messages/flutter/generated/build/linux/x64/release/bundle/messages`<br>macOS `bench/messages/flutter/generated/build/macos/Build/Products/Release/messages.app/Contents/MacOS/messages`<br>Windows `bench/messages/flutter/generated/build/windows/x64/runner/Release/messages.exe` | `cd bench/messages/flutter && python3 prepare.py && cd generated && flutter build <linux\|macos\|windows> --release` (macOS: `FLUTTER_MACOS_ARM64_ONLY=true`) |
 
 Tauri is built as a production bundle: `bench/messages/tauri/Cargo.toml` enables the
 `custom-protocol` feature by default (as `tauri build` does) and sets
-`opt-level = "z"`, matching ONeg's `--opt z` release build, so a plain
-`cargo build --release --locked` embeds the frontend and optimises for size.
-Flutter uses `ListView.builder(reverse: true)` with `itemExtentBuilder` giving
-each row its exact `TextPainter`-measured height (no estimates, no Fenwick
-tree), and handles one wheel event as a 200 px jump; on macOS `prepare.py`
-gives its window a transparent hidden title bar with full-size content view so
-it draws under the traffic lights like the other three apps.
+`opt-level = "z"`, matching ONeg's `--opt z` release build. On macOS it is
+packaged as a real `Messages.app` through Tauri's own bundler (`tauri build
+--bundles app --ci --no-sign`, with the generated `.icns`/`.ico` icons in
+`tauri/icons/`), and that app bundle is what the runner launches and measures
+for launch, memory and size. On Linux/Windows it is built with
+`cargo build --release --locked`.
+Flutter uses `SuperListView.builder(reverse: true)` from `super_sliver_list`
+— an indexed variable-height sliver list with a `ListController` for exact Top
+jumps and native platform scrolling — and rows are laid out and measured by
+Flutter with the platform text scaler; on macOS `prepare.py` gives its window
+a transparent hidden title bar with full-size content view so it draws under
+the traffic lights like the other three apps. On Apple Silicon all four macOS
+apps are arm64-only: Flutter release builds are forced with
+`FLUTTER_MACOS_ARM64_ONLY=true` so its size is not inflated by a universal
+binary.
 
 For `.app` bundles the runner spawns the inner binary directly (not `open`), so
 the root PID and its descendants can be tracked and terminated. Tauri, Flutter
@@ -46,11 +54,12 @@ on macOS that includes WKWebView XPC helpers (WebContent, Networking, GPU)
 matched to the app by responsible pid and creation time, so Tauri's web view is
 counted and another app's helpers are not.
 
-Electron, Tauri and Flutter normalise one wheel event to a 200 pt jump
-(`bench/messages/web/messages.js`, `flutter/lib/main.dart`); ONeg's Linux X11
-host maps one notch to 24 pt, so the runner calibrates pixels per wheel event
-per app and scales wheel events per 60 Hz step to make every app travel 200 pt
-per step (see the scroll metric below).
+Every app scrolls the way its framework normally does (native wheel/trackpad
+scrolling; no app-side wheel handlers or disabled scroll physics). ONeg's
+Linux X11 host maps one notch to 24 pt while the web/Flutter apps map a notch
+differently, so the runner calibrates pixels per wheel event per app and
+scales wheel events per 60 Hz step to make every app travel 200 pt per step
+(see the scroll metric below).
 
 Download size for ONeg on macOS is the `Messages.app` bundle. The release
 folder also contains `Messages.dmg` and generated sources, which are not part
@@ -66,11 +75,13 @@ The runner needs **Python 3.11+** and **psutil**:
 python3 -m pip install psutil mss
 ```
 
-`mss` is strongly recommended for fast screenshots. If it is unavailable the
-runner falls back to ImageMagick `import` on Linux, `screencapture -t bmp` on
-macOS, and GDI `BitBlt` on Windows, which is slower and may make scroll FPS
-approximate. No other Python packages are required (no Pillow, no pynput, no
-cliclick).
+`mss` is required on macOS: it captures at nominal resolution (1x logical
+points), so row profiles and wheel calibration stay in points, and the runner
+exits with an error instead of falling back to `screencapture`. On Linux and
+Windows `mss` is strongly recommended; if it is unavailable the runner falls
+back to ImageMagick `import` on Linux and GDI `BitBlt` on Windows, which is
+slower and may make scroll FPS approximate. No other Python packages are
+required (no Pillow, no pynput, no cliclick).
 
 ### Linux
 
@@ -113,7 +124,7 @@ python3 -m pip install psutil mss pyobjc-framework-Quartz
 - Grant **Accessibility** and **Screen Recording** permissions to the terminal
   application running the benchmark (System Settings → Privacy & Security).
   Accessibility is required for Quartz `CGEvent` clicks/keys and System Events
-  window bounds; Screen Recording is required for `mss`/`screencapture`.
+  window bounds; Screen Recording is required for `mss` (the required macOS screenshot backend).
 - `cliclick` is **not** needed: clicks, wheel scroll (`CGEventCreateScrollWheelEvent2`
   in pixel units, -200 per step), and keyboard input (US keycodes + Unicode
   key events) use Quartz `CGEvent` via ctypes.
@@ -169,7 +180,9 @@ python3 bench/messages/run.py --platform macos --rounds 8 \
 Defaults: 8 rounds, 1 warm-up launch per app, 1 retry per failed round. On a
 virtualised or software-rendered host (for example a CI VM with llvmpipe) the
 report omits scroll FPS and blank % and says why; run on real hardware for
-those two numbers.
+those two numbers. On a Linux software-GPU host the report also marks launch
+memory, peak memory and idle CPU as not publishable (WebKitGTK's DMABuf
+renderer without a GPU distorts Tauri's memory and idle CPU).
 
 ### Shared behaviour test
 
@@ -378,8 +391,9 @@ interval exceeds 150 ms a note is added to the row.
 ### 5. `idle_cpu_pct`
 
 After the send + 1 s settle (and the peak sampler stops), the runner clicks a
-neutral spot on the thread header so no text input has focus — a blinking
-caret is then excluded for every app — waits 3 s, and samples process-tree CPU
+neutral spot in the sidebar header (the "Messages" title) so no text input has
+focus — a blinking caret is then excluded for every app — waits 3 s, and
+samples process-tree CPU
 time (`user + system` for every live process) at the start and end of
 `--idle-seconds` (default 5 s): `(delta_cpu_seconds / wall_seconds) * 100`,
 where 100% is one full core. `idle_focus` is recorded on the row.
@@ -398,9 +412,12 @@ cross-correlation (`scroll_px_per_notch`). It then sends fractional wheel
 events per 60 Hz step (`scroll_notches_per_step = 200 / px_per_notch`) so every
 app travels `scroll_expected_px_per_step` ≈ 200 px per step: 120 steps over 2 s
 from a dedicated sender thread while capturing the thread crop at ~60 Hz on a
-deadline schedule. `scroll_settle_ms` records how long one wheel event kept
-repainting after it moved (a jump settles in about one frame; an animated
-scroll shows 100+ ms).
+deadline schedule. The shift is in logical points: on macOS `mss` captures at
+nominal resolution (1x points) and is required. `scroll_settle_ms` records how
+long one wheel event kept repainting after it moved (native framework
+scrolling may animate for 100+ ms). If calibration fails, the raw FPS/blank
+values are kept in the row as `scroll_fps_uncalibrated`/
+`scroll_blank_pct_uncalibrated` and excluded from the summary.
 
 - **Linux**: `XTestFakeButtonEvent` button 5 press/release, repeated per step
   (fallback `xdotool click 5`).
@@ -429,7 +446,7 @@ Sizes are measured once per app after build:
   `.oneg/windows/release/messages`; macOS the `Messages.app` bundle
   (`.oneg/macos/release/messages/Messages.app`), not the folder with the DMG.
 - **Electron**: `bench/messages/electron/dist/Messages-<platform>-<arch>` (nothing excluded).
-- **Tauri**: the single release binary.
+- **Tauri**: the macOS `Messages.app` bundle; the single release binary on Linux/Windows.
 - **Flutter**: the release bundle directory (`bundle`, `Release`, or `messages.app` on macOS).
 
 `download_size_mb` is the compressed payload: `tar -C <parent> -cJf` (xz
@@ -443,20 +460,33 @@ excludes the OS web engine, Electron bundles Chromium and Flutter bundles its
 engine. Build leftovers inside the measured folder (e.g. ONeg's generated
 sources in the Linux release directory, about 22 KB compressed) are included.
 
-## Copying prebuilt apps from CI and running with `--prebuilt`
+## Running prebuilt apps with `--prebuilt`
 
 The `.github/workflows/messages-rivals.yml` workflow builds all four apps and
-uploads a tarball per platform (`messages-<platform>-prebuilt`) containing the
-built app paths **relative to the repository root**:
+uploads the behaviour test results and screenshots; it does **not** upload
+release tarballs. To measure on another machine, build the apps there (or make
+your own archive from a build with the paths below) and point `--apps-dir` at
+the extracted tree. The built app paths relative to the repository root are:
 
 ```
 .oneg/<platform>/release/messages/...                    # oneg
 bench/messages/electron/dist/...                         # electron
-bench/messages/tauri/target/release/messages[.exe]       # tauri
+bench/messages/tauri/target/release/messages[.exe]       # tauri (Linux/Windows)
+bench/messages/tauri/target/release/bundle/macos/Messages.app  # tauri (macOS app bundle)
 bench/messages/flutter/generated/build/...               # flutter
 ```
 
-On another machine with the **same OS and CPU architecture**:
+For example, after building on Linux (or in CI) from the repository root:
+
+```sh
+tar -cf ~/messages-linux-prebuilt.tar \
+  .oneg/linux/release/messages \
+  bench/messages/electron/dist/Messages-linux-x64 \
+  bench/messages/tauri/target/release/messages \
+  bench/messages/flutter/generated/build/linux/x64/release/bundle
+```
+
+Then on a machine with the **same OS and CPU architecture**:
 
 ```sh
 mkdir -p ~/messages-prebuilt
@@ -470,15 +500,16 @@ python3 bench/messages/run.py \
   --out results.json --markdown report.md
 ```
 
-`--apps-dir` is prepended to the documented relative paths, so an artifact
-extracted with its repo-relative layout works directly. `--prebuilt` checks
-every requested executable up front and exits 2 with the missing path and its
-build command if anything is absent. Executable bits must survive the copy
-(tar preserves them). The target machine still needs the platform runtime
-dependencies (Mesa/Vulkan and fonts on Linux, etc.); the runner's Python
-dependencies (`psutil`, ideally `mss`) are still required. Build the artifact
-for the matching platform/arch (e.g. do not copy a `Messages-darwin-arm64`
-Electron build to an Intel Mac).
+`--apps-dir` is resolved to an absolute path and prepended to the documented
+relative paths, so an archive extracted with its repo-relative layout works
+directly. `--prebuilt` checks every requested executable up front and exits 2
+with the missing path and its build command if anything is absent. Executable
+bits must survive the copy (tar preserves them). The target machine still needs
+the platform runtime dependencies (Mesa/Vulkan and fonts on Linux, etc.) and
+the runner's Python dependencies (`psutil`; `mss` is required on macOS, where
+the runner refuses to fall back to `screencapture`). Build for the matching
+platform/arch: on Apple Silicon all four macOS apps are arm64-only, including
+Flutter (`FLUTTER_MACOS_ARM64_ONLY=true`).
 
 ## Linux Xvfb example used for local verification
 

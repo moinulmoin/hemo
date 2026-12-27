@@ -1,10 +1,8 @@
 import 'dart:convert';
 import 'dart:io' show Platform;
-import 'dart:math' as math;
 
-import 'package:flutter/gestures.dart' show GestureBinding, PointerScrollEvent;
-import 'package:flutter/rendering.dart' show SliverLayoutDimensions, TextPainter;
 import 'package:material_ui/material_ui.dart';
+import 'package:super_sliver_list/super_sliver_list.dart';
 
 import 'dataset.dart';
 
@@ -126,7 +124,7 @@ class ChatData {
   final int endM;
   final List<String> lines;
   String draft = '';
-  int clockMin = 0;
+  int clockMin;
   ChatView? view;
 
   ChatData({
@@ -141,7 +139,7 @@ class ChatData {
     required this.endH,
     required this.endM,
     required this.lines,
-  });
+  }) : clockMin = endH * 60 + endM;
 }
 
 class MessagesData {
@@ -174,24 +172,6 @@ class MessagesData {
     return MessagesData(rules: rules, chats: chats);
   }
 
-  /// Exact height of one message row laid out by ListView at [rowWidth]:
-  /// 4+4 row padding + 9+9 bubble padding + 14 meta + 3 gap + measured text.
-  double measureRowH(String body, double rowWidth) {
-    final bubbleW = math.min(480.0, math.max(1.0, rowWidth));
-    final textW = math.max(1.0, bubbleW - 28.0);
-    final tp = TextPainter(
-      text: TextSpan(
-        text: body,
-        style: const TextStyle(fontSize: 14.0, height: 20.0 / 14.0),
-      ),
-      textDirection: TextDirection.ltr,
-      maxLines: null,
-    )..layout(maxWidth: textW);
-    final h = 43.0 + tp.height;
-    tp.dispose();
-    return h;
-  }
-
   String authorFor(ChatData chat, int i, bool fromMe) {
     if (fromMe) return 'You';
     final direct = rules.directAuthors[chat.id];
@@ -200,14 +180,12 @@ class MessagesData {
   }
 }
 
-/// Per-chat messages plus cached row heights for the reversed ListView.
-/// Index 0 is the newest message (bottom of the list); the list opens at
-/// offset 0, which is the latest message, with no height estimates.
+/// Per-chat messages for the reversed indexed list. Row heights are measured
+/// by SuperListView from the laid-out widgets, not estimated here.
 class ChatView {
   final MessagesData data;
   final ChatData chat;
   late List<MsgData> msgs;
-  final Map<String, double> _extents = {};
 
   ChatView(this.data, this.chat) {
     _load();
@@ -232,37 +210,6 @@ class ChatView {
   int get len => msgs.length;
 
   MsgData msgAt(int index) => msgs[len - 1 - index];
-
-  double extentFor(int index, double rowWidth) {
-    final m = msgAt(index);
-    final key = '${m.id}@${rowWidth.toStringAsFixed(1)}';
-    final cached = _extents[key];
-    if (cached != null) return cached;
-    final h = data.measureRowH(m.body, rowWidth);
-    _extents[key] = h;
-    return h;
-  }
-
-  /// Row at the top of the viewport for a reverse list at [offset] from the
-  /// bottom: the first row whose top edge reaches the viewport top, plus how
-  /// far below the viewport top that edge sits.
-  ({int row, double within}) anchorAt(double offset, double viewH, double rowWidth) {
-    var cum = 0.0;
-    final top = offset + viewH;
-    for (var j = 0; j < len; j++) {
-      cum += extentFor(j, rowWidth);
-      if (cum >= top) return (row: j, within: cum - top);
-    }
-    return (row: math.max(0, len - 1), within: 0.0);
-  }
-
-  double offsetForAnchor(int row, double within, double viewH, double rowWidth) {
-    var cum = 0.0;
-    for (var k = 0; k <= row && k < len; k++) {
-      cum += extentFor(k, rowWidth);
-    }
-    return cum - within - viewH;
-  }
 
   void push(MsgData m) {
     msgs.add(m);
@@ -314,6 +261,7 @@ class _MessagesHomeState extends State<MessagesHome> {
   final TextEditingController _search = TextEditingController();
   final TextEditingController _composer = TextEditingController();
   final ScrollController _scroll = ScrollController(keepScrollOffset: false);
+  final ListController _list = ListController();
   List<bool> _matched = [];
   int _matchCount = 0;
   int _current = 0;
@@ -321,8 +269,6 @@ class _MessagesHomeState extends State<MessagesHome> {
   double _viewH = 474.0;
   double _threadW = 599.0;
   int _nextMsgId = 20000;
-
-  double get _rowW => math.max(1.0, _threadW - 32.0);
 
   @override
   void initState() {
@@ -337,6 +283,7 @@ class _MessagesHomeState extends State<MessagesHome> {
     _search.dispose();
     _composer.dispose();
     _scroll.dispose();
+    _list.dispose();
     super.dispose();
   }
 
@@ -396,7 +343,6 @@ class _MessagesHomeState extends State<MessagesHome> {
     _ensureLoaded(chat);
     final view = chat.view!;
     final rules = data.rules;
-    if (chat.clockMin == 0) chat.clockMin = chat.endH * 60 + chat.endM;
     chat.clockMin = (chat.clockMin + 1) % 1440;
     final time = '${_pad2(chat.clockMin ~/ 60)}:${_pad2(chat.clockMin % 60)}';
     _nextMsgId += 1;
@@ -414,37 +360,20 @@ class _MessagesHomeState extends State<MessagesHome> {
     });
   }
 
-  // The sliver estimates the scroll extent from the rows built so far, so
-  // jumping to maxScrollExtent once can stop short of the oldest message.
-  // Repeat until the extent stops growing and the offset reaches it.
-  void _jumpTop({int tries = 16, double lastMax = -1}) {
-    if (!mounted || !_scroll.hasClients) return;
-    final pos = _scroll.position;
-    final max = pos.maxScrollExtent;
-    if ((pos.pixels - max).abs() > 0.5) _scroll.jumpTo(max);
-    final settled = (max - lastMax).abs() < 0.5 && (pos.pixels - max).abs() <= 0.5;
-    if (!settled && tries > 0) {
-      WidgetsBinding.instance.addPostFrameCallback(
-        (_) => _jumpTop(tries: tries - 1, lastMax: max),
-      );
-    }
+  void _jumpTop() {
+    if (!mounted || !_scroll.hasClients || !_list.isAttached) return;
+    final view = _view;
+    if (view == null || view.len == 0) return;
+    _list.jumpToItem(
+      index: view.len - 1,
+      scrollController: _scroll,
+      alignment: 1.0,
+    );
   }
 
   void _jumpLatest() {
     if (!_scroll.hasClients) return;
     _scroll.jumpTo(0);
-  }
-
-  void _jumpExact(double target, {int tries = 10}) {
-    if (!mounted || !_scroll.hasClients) return;
-    final max = _scroll.position.maxScrollExtent;
-    final clamped = target.clamp(0.0, max).toDouble();
-    if ((_scroll.offset - clamped).abs() > 0.5) _scroll.jumpTo(clamped);
-    if (tries > 0 && max < target - 0.5) {
-      WidgetsBinding.instance.addPostFrameCallback(
-        (_) => _jumpExact(target, tries: tries - 1),
-      );
-    }
   }
 
   void _syncLayout(double winW, double winH, bool wide) {
@@ -454,39 +383,31 @@ class _MessagesHomeState extends State<MessagesHome> {
     final widthChanged = (threadW - _threadW).abs() > 0.001;
     if (!heightChanged && !widthChanged) return;
     final oldViewH = _viewH;
-    final oldThreadW = _threadW;
-    final view = _view;
-    var atTail = true;
-    var haveAnchor = false;
-    var anchorRow = 0;
-    var anchorWithin = 0.0;
-    var oldOffset = 0.0;
-    if (_scroll.hasClients && view != null && view.len > 0) {
-      oldOffset = _scroll.offset;
-      atTail = oldOffset <= 0.5;
-      if (!atTail) {
-        final a = view.anchorAt(oldOffset, oldViewH, math.max(1.0, oldThreadW - 32.0));
-        anchorRow = a.row;
-        anchorWithin = a.within;
-        haveAnchor = true;
-      }
+    final oldOffset = _scroll.hasClients ? _scroll.offset : 0.0;
+    final atTail = oldOffset <= 0.5;
+    int? anchorIndex;
+    if (widthChanged && _list.isAttached) {
+      final range = _list.visibleRange;
+      if (range != null) anchorIndex = range.$2;
     }
     _viewH = viewH;
     _threadW = threadW;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_scroll.hasClients || view == null) return;
-      final maxExtent = _scroll.position.maxScrollExtent;
-      double target;
-      if (atTail) {
-        target = 0.0;
-      } else if (widthChanged && haveAnchor) {
-        target = view.offsetForAnchor(anchorRow, anchorWithin, _viewH, _rowW);
+      if (!mounted || !_scroll.hasClients) return;
+      if (widthChanged && anchorIndex != null && _list.isAttached) {
+        _list.jumpToItem(
+          index: anchorIndex,
+          scrollController: _scroll,
+          alignment: 1.0,
+        );
+      } else if (atTail) {
+        _scroll.jumpTo(0);
       } else if (heightChanged) {
-        target = oldOffset + (oldViewH - _viewH);
-      } else {
-        target = oldOffset;
+        final target = (oldOffset + oldViewH - _viewH)
+            .clamp(0.0, _scroll.position.maxScrollExtent)
+            .toDouble();
+        _scroll.jumpTo(target);
       }
-      _jumpExact(target.clamp(0.0, maxExtent).toDouble());
     });
   }
 
@@ -787,30 +708,13 @@ class _MessagesHomeState extends State<MessagesHome> {
     return Container(
       color: p.bg,
       padding: const EdgeInsets.symmetric(horizontal: 16),
-      child: Listener(
-        onPointerSignal: (event) {
-          if (event is PointerScrollEvent) {
-            GestureBinding.instance.pointerSignalResolver.register(event, (e) {
-              final pe = e as PointerScrollEvent;
-              if (!_scroll.hasClients) return;
-              final dy = pe.scrollDelta.dy;
-              final dir = dy > 0 ? -1.0 : (dy < 0 ? 1.0 : 0.0);
-              if (dir == 0.0) return;
-              final maxExtent = _scroll.position.maxScrollExtent;
-              final target = (_scroll.offset + dir * 200.0).clamp(0.0, maxExtent).toDouble();
-              _scroll.jumpTo(target);
-            });
-          }
-        },
-        child: ListView.builder(
-          controller: _scroll,
-          reverse: true,
-          physics: const NeverScrollableScrollPhysics(),
-          itemCount: view.len,
-          itemExtentBuilder: (int index, SliverLayoutDimensions dimensions) =>
-              view.extentFor(index, dimensions.crossAxisExtent),
-          itemBuilder: (context, index) => _buildMessageRow(view.msgAt(index)),
-        ),
+      child: SuperListView.builder(
+        controller: _scroll,
+        listController: _list,
+        reverse: true,
+        itemCount: view.len,
+        extentEstimation: (int? index, double crossAxisExtent) => 63.0,
+        itemBuilder: (context, index) => _buildMessageRow(view.msgAt(index)),
       ),
     );
   }
@@ -836,6 +740,7 @@ class _MessagesHomeState extends State<MessagesHome> {
     final bubbleColor = m.fromMe ? p.outgoing : p.incoming;
     return Semantics(
       container: true,
+      identifier: 'msg-${m.id}',
       label: '${m.author}: ${m.body}',
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 4),

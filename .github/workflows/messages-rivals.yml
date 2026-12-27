@@ -183,17 +183,33 @@ jobs:
         continue-on-error: true
         run: cd bench/messages/electron && npm ci && npm run build
 
-      - name: Build tauri
+      - name: Build tauri (macOS app bundle)
         continue-on-error: true
-        run: cd bench/messages/tauri && cargo build --release --locked
+        run: cd bench/messages/tauri && npx --yes @tauri-apps/cli@2.13.1 build --bundles app --ci --no-sign
 
       - name: Build flutter
         continue-on-error: true
+        env:
+          FLUTTER_MACOS_ARM64_ONLY: "true"
         run: |
           cd bench/messages/flutter
           python3 prepare.py
           cd generated
           flutter build macos --release
+
+      - name: Check macOS app architectures
+        run: |
+          for app in \
+            ".oneg/macos/release/messages/Messages.app/Contents/MacOS/Messages" \
+            "bench/messages/electron/dist/Messages-darwin-arm64/Messages.app/Contents/MacOS/Messages" \
+            "bench/messages/tauri/target/release/bundle/macos/Messages.app/Contents/MacOS/messages" \
+            "bench/messages/flutter/generated/build/macos/Build/Products/Release/messages.app/Contents/MacOS/messages"; do
+            if [ -f "$app" ]; then
+              echo "$app: $(lipo -archs "$app")"
+            else
+              echo "$app: missing"
+            fi
+          done
 
       - name: Run shared behaviour test
         env:

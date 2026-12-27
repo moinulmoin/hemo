@@ -84,29 +84,34 @@
       while (cap < heights.length + 8) cap *= 2;
       this.cap = cap;
       this.t = new Float64Array(cap + 1);
+      this.vals = heights.slice();
       this.n = heights.length;
       for (let i = 0; i < heights.length; i++) this._add(i, heights[i]);
     }
     _add(i, d) {
       for (let k = i + 1; k <= this.cap; k += k & -k) this.t[k] += d;
     }
+    _rebuild() {
+      this.t = new Float64Array(this.cap + 1);
+      for (let i = 0; i < this.n; i++) this._add(i, this.vals[i]);
+    }
     grow(i) {
       if (i < this.cap) return;
       let cap = this.cap;
       while (cap <= i) cap *= 2;
-      const t = new Float64Array(cap + 1);
-      for (let k = 1; k <= this.cap; k++) t[k] = this.t[k];
       this.cap = cap;
-      this.t = t;
+      this._rebuild();
     }
     push(h) {
       this.grow(this.n);
+      this.vals.push(h);
       this._add(this.n, h);
       this.n += 1;
     }
     set(i, h) {
-      const old = this.top(i + 1) - this.top(i);
+      const old = this.vals[i];
       if (Math.abs(old - h) < 0.005) return false;
+      this.vals[i] = h;
       this._add(i, h - old);
       return true;
     }
@@ -233,7 +238,7 @@
     chats: D.chats.map((c) => ({
       id: c.id, name: c.name, initials: c.initials, accent: c.accent,
       unread: c.unread, time: c.time, count: c.count, preview: c.preview,
-      end: c.end, lines: c.lines, draft: '', clockMin: 0, view: null,
+      end: c.end, lines: c.lines, draft: '', clockMin: c.end[0] * 60 + c.end[1], view: null,
     })),
     current: 0,
     browsing: false,
@@ -475,7 +480,6 @@
     const chat = state.chats[idx];
     ensureLoaded(chat);
     const v = chat.view;
-    if (chat.clockMin === 0) chat.clockMin = chat.end[0] * 60 + chat.end[1];
     chat.clockMin = (chat.clockMin + 1) % 1440;
     const time = fmtTime(chat.clockMin);
     v.push(chat, text, time);
@@ -561,19 +565,6 @@
       scheduleRender();
     }
   });
-  // One wheel event is one 200 px jump (SPEC: 200 pt per step, no easing).
-  // The runner sends one event per step on macOS/Windows and one X11 notch per
-  // step on Linux; normalising here makes Electron and Tauri move identically
-  // and jump instead of animating a notch over ~100-200 ms.
-  timeline.addEventListener('wheel', (e) => {
-    const v = cur();
-    if (!v) return;
-    e.preventDefault();
-    const dir = e.deltaY > 0 ? 1 : (e.deltaY < 0 ? -1 : 0);
-    if (!dir) return;
-    v.scrollTo(v.offset() + dir * 200);
-    render();
-  }, { passive: false });
   window.addEventListener('resize', onResize);
 
   // ---------- init ----------

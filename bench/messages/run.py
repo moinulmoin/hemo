@@ -124,6 +124,18 @@ SUMMARY_METRICS = [
     "unpacked_bytes",
 ]
 
+# Metrics produced by a launch/run itself. App sizes are measured before any
+# launch and must never turn a failed launch into a partial run.
+RUN_METRICS = [
+    "launch_to_first_frame_ms",
+    "launch_memory_mb",
+    "open_10k_chat_ms",
+    "peak_memory_mb",
+    "idle_cpu_pct",
+    "scroll_fps",
+    "scroll_blank_pct",
+]
+
 SOFTWARE_GPU_RE = re.compile(
     r"llvmpipe|lavapipe|softpipe|swiftshader|swrast|software rasterizer|"
     r"microsoft basic render|basic display adapter|\bwarp\b|virgl|"
@@ -453,17 +465,20 @@ class ScreenshotBackend:
 
             self._mss = mss.MSS()
             self.backend = "mss"
-            if platform == "macos":
-                logical = macos_logical_screen()
-                mon = self._mss.monitors[0]
-                if logical and logical[0] > 0 and mon["width"] > logical[0]:
-                    self.scale = round(mon["width"] / logical[0], 3)
+            # mss on macOS captures with kCGWindowImageNominalResolution (1x
+            # points), so frames and row profiles are already in logical points.
+            self.scale = 1.0
             mon = self._mss.monitors[0]
             self.origin_x = float(mon.get("left", 0)) / self.scale
             self.origin_y = float(mon.get("top", 0)) / self.scale
             return
         except Exception:
             self._mss = None
+        if platform == "macos":
+            raise MetricError(
+                "mss is required on macOS for screenshots (install psutil mss "
+                "pyobjc-framework-Quartz); the screencapture fallback is not used"
+            )
         # Fallbacks when mss is not installed/usable.
         if platform == "linux":
             if shutil.which("import"):
@@ -2510,11 +2525,42 @@ def resolve_app_paths(
         )
 
     if app == "tauri":
+        tauri_dir = repo_root / "bench/messages/tauri"
+        if platform == "macos":
+            exe_rel = (
+                "bench/messages/tauri/target/release/bundle/macos/Messages.app"
+                "/Contents/MacOS/messages"
+            )
+            size_rel = "bench/messages/tauri/target/release/bundle/macos/Messages.app"
+            bundle = under(size_rel)
+            build_command = (
+                "cd bench/messages/tauri && npx --yes @tauri-apps/cli@2.13.1 "
+                "build --bundles app --ci --no-sign"
+            )
+            build_steps = [
+                (
+                    tauri_dir,
+                    [
+                        "npx", "--yes", "@tauri-apps/cli@2.13.1", "build",
+                        "--bundles", "app", "--ci", "--no-sign",
+                    ],
+                )
+            ]
+            return AppPaths(
+                app=app,
+                executable=under(exe_rel),
+                executable_rel=exe_rel,
+                size_target=under(size_rel),
+                size_target_rel=size_rel,
+                is_dir_size=True,
+                bundle_path=bundle,
+                build_command=build_command,
+                build_steps=build_steps,
+            )
         if platform == "windows":
             exe_rel = "bench/messages/tauri/target/release/messages.exe"
         else:
             exe_rel = "bench/messages/tauri/target/release/messages"
-        tauri_dir = repo_root / "bench/messages/tauri"
         build_command = "cd bench/messages/tauri && cargo build --release --locked"
         build_steps = [(tauri_dir, ["cargo", "build", "--release", "--locked"])]
         return AppPaths(
@@ -2585,7 +2631,12 @@ def run_build(app_paths: AppPaths) -> None:
             raise BuildError("bash is required to build oneg")
         if cmd[0] == "python3" and not shutil.which("python3"):
             cmd[0] = sys.executable
-        res = subprocess.run(cmd, cwd=str(cwd))
+        env = os.environ.copy()
+        if app_paths.app == "flutter" and app_paths.flutter_target == "macos":
+            # Build the same single architecture as ONeg, Electron and Tauri
+            # on Apple Silicon (Flutter release builds default to universal).
+            env["FLUTTER_MACOS_ARM64_ONLY"] = "true"
+        res = subprocess.run(cmd, cwd=str(cwd), env=env)
         if res.returncode != 0:
             raise BuildError(
                 f"build step failed ({res.returncode}): {' '.join(argv)} (cwd {cwd})"
@@ -2728,10 +2779,12 @@ def wait_for_first_frame(
     baseline_screen: Frame,
     launch_wall: float,
     log_path: Path,
-) -> tuple[WindowInfo, float, Frame]:
+) -> tuple[WindowInfo, float, Frame, dict[str, Optional[float]]]:
     deadline = time.perf_counter() + FIRST_FRAME_TIMEOUT
     baseline_crop_cache: dict[tuple[int, int, int, int], Frame] = {}
     poll = backend._macos_poll_interval if backend.platform == "macos" else 0.005
+    t_window: Optional[float] = None
+    t_sidebar: Optional[float] = None
     while time.perf_counter() < deadline:
         if proc.poll() is not None:
             tail = read_file_tail(log_path)
@@ -2741,6 +2794,8 @@ def wait_for_first_frame(
         pids = backend.descendant_pids(proc.pid)
         win = backend.find_window(proc.pid, pids)
         if win is not None and win.client_w >= 250 and win.client_h >= 180:
+            if t_window is None:
+                t_window = time.perf_counter()
             key = (
                 int(round(win.client_x)),
                 int(round(win.client_y)),
@@ -2767,10 +2822,22 @@ def wait_for_first_frame(
                 diff > FIRST_FRAME_BASELINE_DIFF
                 and nonblank
                 and sidebar_nonuniform
+                and t_sidebar is None
+            ):
+                t_sidebar = time.perf_counter()
+            if (
+                diff > FIRST_FRAME_BASELINE_DIFF
+                and nonblank
+                and sidebar_nonuniform
                 and thread_nonuniform
             ):
                 t_first = time.perf_counter()
-                return win, t_first, frame
+                milestones = {
+                    "window_ms": ((t_window - t0) * 1000.0) if t_window is not None else None,
+                    "sidebar_ms": ((t_sidebar - t0) * 1000.0) if t_sidebar is not None else None,
+                    "first_frame_ms": (t_first - t0) * 1000.0,
+                }
+                return win, t_first, frame, milestones
         time.sleep(poll)
     tail = read_file_tail(log_path)
     raise MetricError(
@@ -2954,21 +3021,29 @@ def measure_scroll(
         backend.wheel_step()
     except Exception as exc:
         calib["error"] = f"{type(exc).__name__}: {exc}"
-    cal_deadline = time.perf_counter() + 0.8
+    cal_deadline = time.perf_counter() + 2.0
     prev_cal = frame_top
     moved_at: Optional[float] = None
+    last_change: Optional[float] = None
     frame_cal: Optional[Frame] = None
     while time.perf_counter() < cal_deadline:
         time.sleep(0.004)
         fr = grab_thread(backend, win)
-        if moved_at is None and mean_abs_diff(frame_top, fr, step=8) > SCROLL_DIFF_THRESHOLD:
-            moved_at = time.perf_counter()
-        if moved_at is not None and mean_abs_diff(prev_cal, fr, step=8) <= SETTLE_DIFF:
-            frame_cal = fr
-            break
-        prev_cal = fr
-    if frame_cal is not None and moved_at is not None:
-        settle_ms = (time.perf_counter() - moved_at) * 1000.0
+        now = time.perf_counter()
+        if moved_at is None:
+            if mean_abs_diff(frame_top, fr, step=8) > SCROLL_DIFF_THRESHOLD:
+                moved_at = now
+                last_change = now
+                prev_cal = fr
+        else:
+            if mean_abs_diff(prev_cal, fr, step=8) > SETTLE_DIFF:
+                last_change = now
+                prev_cal = fr
+            elif last_change is not None and now - last_change >= 0.10:
+                frame_cal = fr
+                break
+    if frame_cal is not None and moved_at is not None and last_change is not None:
+        settle_ms = (last_change - moved_at) * 1000.0
         shift, err = estimate_vertical_shift(row_profile(frame_top), row_profile(frame_cal))
         calib["settle_ms"] = settle_ms
         calib["corr_err"] = err
@@ -3077,6 +3152,8 @@ def measure_run(
         "app": app,
         "order_index": order_index,
         "launch_to_first_frame_ms": None,
+        "launch_window_ms": None,
+        "launch_first_paint_ms": None,
         "launch_memory_mb": None,
         "open_10k_chat_ms": None,
         "peak_memory_mb": None,
@@ -3085,6 +3162,8 @@ def measure_run(
         "idle_cpu_pct": None,
         "scroll_fps": None,
         "scroll_blank_pct": None,
+        "scroll_fps_uncalibrated": None,
+        "scroll_blank_pct_uncalibrated": None,
         "download_size_mb": sizes.get("download_size_mb"),
         "download_bytes": sizes.get("download_bytes"),
         "unpacked_bytes": sizes.get("unpacked_bytes"),
@@ -3165,10 +3244,12 @@ def measure_run(
         )
         sampler.start()
 
-        win, t_first, first_frame = wait_for_first_frame(
+        win, t_first, first_frame, launch_milestones = wait_for_first_frame(
             backend, proc, t0, baseline_screen, launch_wall, log_path
         )
         row["launch_to_first_frame_ms"] = (t_first - t0) * 1000.0
+        row["launch_window_ms"] = launch_milestones.get("window_ms")
+        row["launch_first_paint_ms"] = launch_milestones.get("sidebar_ms")
         row["screenshots"]["launch"] = save_debug_png(
             backend, debug_dir, debug_dir / f"r{round_no}_{app}_launch.png" if debug_dir else Path()
         )
@@ -3247,8 +3328,6 @@ def measure_run(
         scroll_result: dict[str, Any] = {}
         if not args.skip_scroll:
             scroll_result = measure_scroll(backend, win, debug_dir, round_no, app)
-            row["scroll_fps"] = scroll_result.get("scroll_fps")
-            row["scroll_blank_pct"] = scroll_result.get("scroll_blank_pct")
             row["scroll_fps_approximate"] = scroll_result.get("scroll_fps_approximate")
             row["scroll_frames"] = scroll_result.get("scroll_frames")
             row["scroll_distinct_frames"] = scroll_result.get("scroll_distinct_frames")
@@ -3265,25 +3344,30 @@ def measure_run(
             row["scroll_settle_ms"] = scroll_result.get("scroll_settle_ms")
             row["scroll_calibration_ok"] = scroll_result.get("scroll_calibration_ok")
             if not scroll_result.get("scroll_calibration_ok"):
+                row["scroll_fps_uncalibrated"] = scroll_result.get("scroll_fps")
+                row["scroll_blank_pct_uncalibrated"] = scroll_result.get("scroll_blank_pct")
                 errors.append(
                     "scroll calibration failed: one wheel step did not move the thread "
-                    "measurably; fell back to one step per wheel event"
+                    "measurably; uncalibrated FPS/blank excluded from the summary"
                 )
-            elif scroll_result.get("scroll_settle_ms") and scroll_result["scroll_settle_ms"] > SCROLL_SETTLE_TARGET_MS:
-                notes.append(
-                    f"scroll step settled after {scroll_result['scroll_settle_ms']:.0f} ms "
-                    f"(jump target {SCROLL_SETTLE_TARGET_MS:.0f} ms)"
-                )
+            else:
+                row["scroll_fps"] = scroll_result.get("scroll_fps")
+                row["scroll_blank_pct"] = scroll_result.get("scroll_blank_pct")
+                if scroll_result.get("scroll_settle_ms") and scroll_result["scroll_settle_ms"] > SCROLL_SETTLE_TARGET_MS:
+                    notes.append(
+                        f"scroll step settled after {scroll_result['scroll_settle_ms']:.0f} ms "
+                        f"(target {SCROLL_SETTLE_TARGET_MS:.0f} ms; native scrolling may animate)"
+                    )
+                if scroll_result.get("scroll_fps") is None:
+                    errors.append("scroll measurement produced no frames")
+                elif scroll_result.get("scroll_fps_approximate"):
+                    notes.append(
+                        f"scroll fps approximate: capture {scroll_result.get('scroll_capture_hz', 0):.1f} Hz "
+                        f"(target {SCROLL_CAPTURE_TARGET_HZ:.0f} Hz)"
+                    )
             if scroll_result.get("scroll_send_errors"):
                 notes.append(
                     "wheel send errors: " + "; ".join(scroll_result["scroll_send_errors"])
-                )
-            if scroll_result.get("scroll_fps") is None:
-                errors.append("scroll measurement produced no frames")
-            elif scroll_result.get("scroll_fps_approximate"):
-                notes.append(
-                    f"scroll fps approximate: capture {scroll_result.get('scroll_capture_hz', 0):.1f} Hz "
-                    f"(target {SCROLL_CAPTURE_TARGET_HZ:.0f} Hz)"
                 )
             # Return to the latest message so the sent message is visible.
             latest_x, latest_y = client_point(win, *geo["latest_button"])
@@ -3359,12 +3443,13 @@ def measure_run(
             else:
                 errors.append("peak memory unavailable: sampler collected no samples")
 
-        # Idle CPU: click a neutral header spot so no text input has focus (a
-        # blinking caret would be counted for apps that blink and not for ONeg),
-        # 3 s settle, then sum process-tree CPU over --idle-seconds.
+        # Idle CPU: click the sidebar header (the "Messages" title) so no text
+        # input has focus (a blinking caret would be counted for apps that blink
+        # and not for ONeg), 3 s settle, then sum process-tree CPU over
+        # --idle-seconds.
         hx, hy = client_point(win, 150.0, 32.0)
         backend.click(hx, hy)
-        row["idle_focus"] = "none (clicked thread header)"
+        row["idle_focus"] = "none (clicked sidebar header)"
         time.sleep(3.0)
         cpu0, count0 = backend.tree_cpu_seconds(proc.pid, launch_wall, app_paths.bundle_path)
         t_i0 = time.perf_counter()
@@ -3382,7 +3467,7 @@ def measure_run(
 
         numeric_metrics = [
             row[k]
-            for k in SUMMARY_METRICS
+            for k in RUN_METRICS
             if safe_float(row.get(k)) is not None
         ]
         if errors and numeric_metrics:
@@ -3399,7 +3484,7 @@ def measure_run(
     finally:
         if row["status"] not in ("ok", "partial"):
             partial_metrics = [
-                row[k] for k in SUMMARY_METRICS if safe_float(row.get(k)) is not None
+                row[k] for k in RUN_METRICS if safe_float(row.get(k)) is not None
             ]
             row["status"] = "partial" if partial_metrics else "failed"
         if sampler is not None:
@@ -3426,10 +3511,10 @@ def measure_run(
                     log_path.unlink()
                 except OSError:
                     pass
-        # A run without any numeric metric is failed.
+        # A run without any runtime metric is failed (app sizes do not count).
         if row["status"] != "failed":
             numeric_metrics = [
-                row[k] for k in SUMMARY_METRICS if safe_float(row.get(k)) is not None
+                row[k] for k in RUN_METRICS if safe_float(row.get(k)) is not None
             ]
             if not numeric_metrics:
                 row["status"] = "failed"
@@ -3580,6 +3665,7 @@ def build_markdown(
         gpu = f"{gpu} (software)"
     virt = meta.get("virtualized") or "unknown"
     scroll_omitted = bool(summary.get("scroll_omitted_reason"))
+    linux_soft = meta.get("platform") == "linux" and meta.get("software_gpu") is True
     min_n = summary.get("min_n") or min_required_n(meta.get("rounds") or 1)
     rounds = meta.get("rounds")
     lines = [
@@ -3604,9 +3690,18 @@ def build_markdown(
         lines.append("")
     elif meta.get("software_gpu") is True or meta.get("virtualized") not in (None, "none", "0"):
         lines.append("")
+    if linux_soft:
+        lines.append(
+            "> **Not publishable on this host:** Linux launch memory, peak memory and "
+            "idle CPU are marked † and must not be published. WebKitGTK's DMABuf "
+            "renderer without a GPU distorts Tauri's memory and idle CPU; run on real "
+            "hardware before publishing these columns. Raw values stay in the JSON."
+        )
+        lines.append("")
+    mem_mark = "†" if linux_soft else ""
     lines.append(
-        "| App | Launch to first frame (ms) | Launch memory (MB) | Open 10k chat (ms) | "
-        "Peak memory (MB) | Idle CPU (%) | Scroll FPS | Scroll blank (%) | "
+        f"| App | Launch to first frame (ms) | Launch memory (MB){mem_mark} | Open 10k chat (ms) | "
+        f"Peak memory (MB){mem_mark} | Idle CPU (%){mem_mark} | Scroll FPS | Scroll blank (%) | "
         "Download (MB) | Unpacked (MB) | Runs ok/part/fail |"
     )
     lines.append("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
@@ -3710,9 +3805,14 @@ def build_markdown(
             "`chrome-sandbox` helper is not setuid on CI)."
         )
     lines.append(
-        "- Idle CPU is measured with no text input focused (the thread header is clicked "
+        "- Idle CPU is measured with no text input focused (the sidebar header is clicked "
         "first) so a blinking caret does not count for some apps and not others."
     )
+    if linux_soft:
+        lines.append(
+            "- † Not publishable: Linux memory and idle CPU on a software-GPU host are "
+            "distorted by WebKitGTK's DMABuf renderer without a GPU."
+        )
     lines.append(
         "- Launch to first frame requires the sidebar and the thread pane to be painted. "
         "Open 10k chat is timed from the click press being delivered to the first settled "
@@ -4017,6 +4117,8 @@ def main(argv: Optional[list[str]] = None) -> int:
                 "app": app,
                 "order_index": order_index,
                 "launch_to_first_frame_ms": None,
+                "launch_window_ms": None,
+                "launch_first_paint_ms": None,
                 "launch_memory_mb": None,
                 "open_10k_chat_ms": None,
                 "peak_memory_mb": None,
@@ -4044,7 +4146,7 @@ def main(argv: Optional[list[str]] = None) -> int:
 
     def status_rank(r: dict[str, Any]) -> tuple[int, int]:
         rank = {"ok": 2, "partial": 1}.get(r.get("status"), 0)
-        numeric = sum(1 for k in SUMMARY_METRICS if safe_float(r.get(k)) is not None)
+        numeric = sum(1 for k in RUN_METRICS if safe_float(r.get(k)) is not None)
         return (rank, numeric)
 
     rows: list[dict[str, Any]] = []
@@ -4099,6 +4201,16 @@ def main(argv: Optional[list[str]] = None) -> int:
     meta = collect_metadata(args, backend, repo_root, app_paths_map, app_meta)
     meta["round_orders"] = orders
     summary = summarize(rows, args.apps, min_required_n(args.rounds))
+    if meta.get("platform") == "linux" and meta.get("software_gpu") is True:
+        meta["unpublishable_metrics"] = [
+            "launch_memory_mb",
+            "peak_memory_mb",
+            "idle_cpu_pct",
+        ]
+        meta["unpublishable_reason"] = (
+            "Linux software GPU: WebKitGTK's DMABuf renderer without a GPU distorts "
+            "Tauri's memory and idle CPU"
+        )
     scroll_omitted, reasons = is_vm_or_software(meta)
     meta["scroll_reliable"] = not scroll_omitted
     if scroll_omitted:
@@ -4130,8 +4242,15 @@ def main(argv: Optional[list[str]] = None) -> int:
     if args.markdown:
         print(f"Markdown report written to {args.markdown}")
 
-    if summary["ok_runs"] == 0 and summary["partial_runs"] == 0:
-        sys.stderr.write("No app produced a successful run.\n")
+    failed_apps = [
+        app
+        for app in args.apps
+        if summary["apps"][app]["ok_runs"] + summary["apps"][app]["partial_runs"] == 0
+    ]
+    if failed_apps:
+        sys.stderr.write(
+            "No usable runs for: " + ", ".join(failed_apps) + "\n"
+        )
         return 1
     return 0
 
