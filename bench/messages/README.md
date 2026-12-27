@@ -133,62 +133,54 @@ python3 -m pip install psutil mss pyobjc-framework-Quartz
   Electron, a stable Rust toolchain for Tauri, CocoaPods for Flutter macOS, and
   `bash install` + `bash tools/build macos release examples/messages` for ONeg.
 
-#### Background macOS input through cua-driver
+#### Background macOS no-input mode through cua-driver
 
 On a Mac someone is using, the default Quartz path would move the real pointer
-and could take keyboard focus. Pass `--input-backend cua-driver` to use the
-installed [cua-driver](https://cua.ai/docs/cua-driver) 0.86.0 background path
-instead; the default stays `native` for hosted runners:
+and could take keyboard focus. Pass `--input-backend cua-driver` (or `--no-input`
+with `native` for validation) to measure only what needs no input: launch to
+first painted frame, launch memory after launch settles, idle CPU, download size
+and unpacked size. No clicks, typing or scrolling are sent; chat-open, peak
+memory and scroll are omitted from the report rather than printed empty.
 
 ```sh
-curl -fsSL https://cua.ai/driver/install.sh | bash   # once; grant Accessibility + Screen Recording
-python3 bench/messages/run.py --platform macos --input-backend cua-driver \
-  --apps oneg,electron,tauri,flutter --rounds 8 \
-  --out results-macos.json --markdown report-macos.md --machine "bench-macos"
+curl -fsSL https://cua.ai/driver/install.sh | bash   # once; permissions optional for no-input mode
+python3 bench/messages/run.py --platform macos --input-backend cua-driver   --apps oneg,electron,tauri,flutter --rounds 8   --out results-macos.json --markdown report-macos.md --machine "bench-macos"
 ```
 
-- `--input-backend cua-driver` launches each `.app` with `launch_app` (no
-  foreground activation), moves its window with `set_window_frame` onto a
-  session-owned `agent_display` virtual display so it stays uncovered, and
-  sends click, pixel-targeted `type_text`, `press_key` and scroll through the
-  driver's background tools. The runner never moves the user's pointer or takes
-  focus/clipboard; it ends only its own cua-driver session when done.
-- **Not publishable for now:** every cua-driver runtime metric (launch, launch
-  memory, open 10k chat, peak memory, idle CPU and scroll) is marked `‡` pending
-  the BLOO-33 fairness dry run, because driver delay and input routes differ by
-  app; raw values stay in JSON. Idle CPU is sampled before any accessibility
-  tree read (focus verification runs after the idle sample). cua-driver 0.86.0
-  `launch_app` has no display/position argument, so each window appears on the
-  main display briefly before `set_window_frame` moves it to `agent_display`.
-- Click, type, enter and scroll latency timers start at the driver's delivery
-  acknowledgement, not when the command was issued; the command-to-delivery
-  time is recorded as `*_driver_delay_ms` and in `input_events`. Launch-to-first-
-  frame covers the background `launch_app` handshake, window move onto the
-  virtual display and first painted frame. A pid watcher starts peak-memory
-  sampling as soon as the new bundle process appears during `launch_app`
-  (falling back to the `launch_app` reply if it cannot be matched).
-- Delivery is verified visually and per-app: the 10k chat identity (Engineering,
-  10000 messages — selected sidebar row 1 plus header title/subtitle ink
-  widths), send bubble, focus move after the sidebar-header idle click, and
-  scroll calibration. The runner checks cua-driver `list_windows` `is_on_screen` /
-  `on_current_space` / virtual-display bounds and scroll capture gaps; metrics
-  affected by throttled or unverified frames are marked `‡` (not publishable)
-  instead of being published.
-- Background scroll is refused by cua-driver for Electron/Chromium windows,
-  and a 60 Hz wheel cadence may not be achievable through a background driver.
-  If scroll is refused, fails calibration, or delivers fewer than 45 notches/s,
-  `scroll_fps` / `scroll_blank_pct` are marked `‡` for that app. When any app
-  cannot complete the scroll workload (refused, failed calibration, or fewer
-  than 120 notches delivered), or any app's send cannot be verified, peak
-  memory is marked `‡` for every app so the workload stays comparable; an
-  unverified send also marks idle CPU `‡` for every app. If an app bundle is already
-  running, the round fails before launch instead of attaching to or closing
-  that instance.
+- `--input-backend cua-driver` implies `--no-input`: it launches each `.app` with
+  `launch_app` (no foreground activation), moves its window with
+  `set_window_frame` onto a session-owned `agent_display` virtual display so it
+  stays uncovered, and sends no input. The runner never moves the user's pointer
+  or takes focus/clipboard; it ends only its own cua-driver session when done.
+  If an app bundle is already running, the round fails before launch instead of
+  attaching to or closing that instance.
+- Launch to first frame starts at the app process's own OS start time
+  (`psutil.Process.create_time`), so the `launch_app` handshake is not counted;
+  the handshake and placement durations are recorded separately
+  (`launch_handshake_ms`, `launch_place_ms`, `launch_driver_delay_ms`,
+  `launch_start_method`, `process_start_wall`,
+  `launch_process_start_offset_ms`). cua-driver 0.86.0 `launch_app` has no
+  display/position option, so each window appears on the main display briefly
+  before `set_window_frame` moves it to `agent_display`.
+- Launch memory sums the whole process tree (including WebKit XPC helpers such
+  as `com.apple.WebKit.GPU`) after a 3 s settle. Idle CPU samples the same
+  process tree after a further 3 s settle with no input sent; nothing is focused
+  by the runner. The optional accessibility-tree focus check runs only after the
+  idle sample when Accessibility permission is granted; without permission it is
+  skipped and recorded in `idle_focus_check`. Both are sampled before any AX
+  read.
+- The runner checks cua-driver `list_windows` `is_on_screen` /
+  `on_current_space` / virtual-display bounds at placement and after idle;
+  metrics affected by throttled or missing window state are marked `‡` and
+  excluded.
+- `--no-input` is macOS-only and also works with `--input-backend native` for
+  validation against the native launch path; native no-input leaves the window
+  at its default position without activating it.
 - `--cua-driver-bin PATH` and `--cua-driver-socket PATH` override the binary or
   daemon socket. cua-driver is macOS-only here. On GitHub's hosted macOS runner
-  cua-driver installs and `launch_app`/`agent_display` work, but the runner has
-  no Accessibility or Screen Recording grants for it, so background input and
-  driver capture cannot be verified there; use a real Mac with permissions.
+  cua-driver installs and `launch_app`/`agent_display` work; no-input mode does
+  not require Accessibility or Screen Recording permissions, so it can be
+  validated there against the native path.
 
 ### Windows
 
@@ -235,12 +227,14 @@ python3 bench/messages/run.py --platform macos --rounds 8 \
   --out results-macos.json --markdown report-macos.md --machine "bench-macos"
 ```
 
-Defaults: 8 rounds, 1 warm-up launch per app, 1 retry per failed round. On a
-virtualised or software-rendered host (for example a CI VM with llvmpipe) the
-report omits scroll FPS and blank % and says why; run on real hardware for
-those two numbers. On a Linux software-GPU host the report also marks launch
-memory, peak memory and idle CPU as not publishable (WebKitGTK's DMABuf
-renderer without a GPU distorts Tauri's memory and idle CPU).
+Defaults: 8 rounds, 1 warm-up launch per app, 1 retry per failed round. Rounds
+below 4 are allowed for smoke tests and are labelled `SMOKE TEST (not for
+publication)` in JSON and Markdown; do not publish them. On a virtualised or
+software-rendered host (for example a CI VM with llvmpipe) the report omits
+scroll FPS and blank % and says why; run on real hardware for those two
+numbers. On a Linux software-GPU host the report also marks launch memory, peak
+memory and idle CPU as not publishable (WebKitGTK's DMABuf renderer without a
+GPU distorts Tauri's memory and idle CPU).
 
 ### Shared behaviour test
 
@@ -289,7 +283,7 @@ CLI options:
 |---|---|
 | `--platform {linux,macos,windows}` | Required. Refuses other values. |
 | `--apps a,b,...` | Any subset of `oneg,electron,tauri,flutter`; default all four. Unknown names are refused. |
-| `--rounds N` | Default 8 (two full rotations for four apps); minimum 4. One fresh process per app per round. A count that is not a multiple of the app count is flagged as unbalanced. |
+| `--rounds N` | Default 8 (two full rotations for four apps); minimum 1. Values below 4 are allowed only as a labelled smoke test (`smoke_test: true`, `SMOKE TEST (not for publication)` in Markdown) and must not be published. One fresh process per app per round. A count that is not a multiple of the app count is flagged as unbalanced. |
 | `--warmup N` | Unmeasured warm-up launches per app before round 1 (default 1, `0` disables). |
 | `--retries N` | Retries for a round whose status is not `ok` (default 1, `0` disables). |
 | `--out FILE` | Required results JSON. |
@@ -299,10 +293,11 @@ CLI options:
 | `--build` | Run each app's documented build command before measuring. |
 | `--prebuilt` | Require existing release executables; fail with the missing path and build command. Without `--build`, this check always runs. |
 | `--apps-dir DIR` | Base directory for app paths (default repo root). Use with an extracted prebuilt artifact. |
-| `--idle-seconds S` | Idle CPU window after a 3 s settle (default 5 s). |
+| `--idle-seconds S` | Idle CPU window after a 3 s settle (default 5 s); in no-input mode the settle also follows the launch-memory sample. |
 | `--skip-scroll` | Skip the fast-scroll FPS/blank measurement (`scroll_fps` and `scroll_blank_pct` become `null`). |
-| `--debug-dir DIR` | Save debug screenshots (launch, placed, 10k, before/after send), app logs and `cua-driver.log`. |
-| `--input-backend {native,cua-driver}` | macOS only; default `native` (Quartz/launch). `cua-driver` uses background launch/click/type/scroll on an `agent_display` virtual display without moving the pointer or taking focus. |
+| `--debug-dir DIR` | Save window-only debug screenshots (content crops, never the desktop; launch, placed, 10k, before/after send, scroll_start), real app/runner logs and `cua-driver.log`. |
+| `--input-backend {native,cua-driver}` | macOS only; default `native` (Quartz/launch). `cua-driver` is the background no-input path: launch_app + set_window_frame on an `agent_display` virtual display, no clicks/typing/scrolling, no pointer or focus changes. |
+| `--no-input` | macOS only. Measure only launch to first frame, launch memory, idle CPU and package sizes; send no clicks, typing or scrolling. Implied by `--input-backend cua-driver`; with `native` it is for validation. |
 | `--cua-driver-bin PATH` | cua-driver executable (default `cua-driver` on PATH). |
 | `--cua-driver-socket PATH` | Optional explicit daemon socket passed to `mcp --socket`. |
 
@@ -328,19 +323,28 @@ Top-level keys: `runner_version`, `metadata`, `rows`, `summary`.
   `process_count_at_peak`, `idle_cpu_pct`, `scroll_fps`, `scroll_blank_pct`,
   `scroll_fps_approximate`, `scroll_capture_hz`, `scroll_send_hz`,
   `download_size_mb`, `download_bytes`, `unpacked_bytes`, `unpacked_mb`,
-  `status`, `notes`, `errors` (and extra scroll/screenshot fields). In
-  `cua-driver` mode rows also carry `input_backend`, `*_driver_delay_ms`,
-  `input_events`, `window_state_checks`, `throttled_frames`,
-  `frame_throttle_reasons` and `unpublishable` (metric → reason).
+  `status`, `notes`, `errors` (and extra scroll/screenshot fields). No-input
+  rows carry `no_input: true`, `launch_start_method`, `process_start_wall`,
+  `launch_process_start_offset_ms`, `idle_settle_s`, `idle_focus`,
+  `idle_focus_check`, `window_client_size` and null omitted metrics. In
+  `cua-driver` mode rows also carry `input_backend`, `launch_handshake_ms`,
+  `launch_place_ms`, `launch_driver_delay_ms`, `cua_launch_state`,
+  `cua_launch_self_activation_suppressed`, `window_state_checks`,
+  `throttled_frames`, `frame_throttle_reasons` and `unpublishable`
+  (metric → reason); `input_events` contains only the launch_app call.
 - `summary.apps[app].metrics[metric]` has `median`, `min`, `max`, `n` and
   `sufficient` over every run that produced a non-null value; `ok_runs`,
   `partial_runs`, `failed_runs` and `retried_runs` count runs per app.
   `summary.min_n` is the minimum n for a metric to be reported
-  (`ceil(0.75 * rounds)`, at least 3); metrics below it keep their raw stats
-  with `sufficient: false` and show `— (n=X)` in Markdown. On a virtualised or
+  (`ceil(0.75 * rounds)`, at least 3; for a smoke test below 4 rounds it is all
+  requested rounds); metrics below it keep their raw stats with
+  `sufficient: false` and show `— (n=X)` in Markdown. On a virtualised or
   software-rendered host, `summary.scroll_omitted_reason` is set and the scroll
-  metrics carry `omitted` (raw row values stay in the JSON). In `cua-driver`
-  mode, `metadata.unpublishable_by_app` and per-metric `omitted` /
+  metrics carry `omitted` (raw row values stay in the JSON). In no-input mode,
+  `metadata.no_input`, `no_input_metrics` and `no_input_omitted` list the
+  measured and omitted metrics; omitted metrics carry `omitted` in the summary
+  and are left out of the Markdown table instead of printed empty. In
+  `cua-driver` mode, `metadata.unpublishable_by_app` and per-metric `omitted` /
   `unpublishable_reason` mark metrics that could not be measured fairly in the
   background path; Markdown shows `— ‡` and a “Not publishable” list. Missing
   values are always `null` plus a reason in `errors` — the runner never
@@ -604,4 +608,6 @@ xvfb-run -a -s '-screen 0 1280x800x24' dbus-run-session -- bash -c '
 
 With `--debug-dir`, inspect `r1_oneg_10k.png` (Engineering, 10000 messages) and
 `r1_oneg_after_send.png` (10001 messages, sidebar preview `bench ping`) to
-confirm the real clicks and typing landed.
+confirm the real clicks and typing landed. Debug PNGs are window content crops
+only, never full-desktop captures; `r*.log` and `cua-driver.log` contain real
+runner/app/driver lines rather than empty files.

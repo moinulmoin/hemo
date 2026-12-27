@@ -1582,15 +1582,16 @@ class PlatformBackend:
             self.cua_driver_bin, session, self.cua_driver_socket, log_path
         )
         try:
-            client.call(
-                "start_session",
-                {"session": session, "cursor_badge": {"show_session_label": False}},
-                timeout=10.0,
-            )
-            try:
-                client.call("set_agent_cursor", {"session": session, "enabled": False}, timeout=5.0)
-            except CuaDriverError:
-                pass
+            if not self.no_input:
+                client.call(
+                    "start_session",
+                    {"session": session, "cursor_badge": {"show_session_label": False}},
+                    timeout=10.0,
+                )
+                try:
+                    client.call("set_agent_cursor", {"session": session, "enabled": False}, timeout=5.0)
+                except CuaDriverError:
+                    pass
             try:
                 health = client.call(
                     "health_report", {"include": ["binary_version"]}, timeout=10.0
