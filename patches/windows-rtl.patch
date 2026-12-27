@@ -72,3 +72,29 @@
                          t->sh_advs, t->sh_offs
                      );
                      if (FAILED(hrp)) { complete = false; continue; }
+@@ -1605,8 +1645,14 @@
+                     // clusters (for example, decomposed base + combining mark).
+                     uint32_t prev_cl = rstart;
+                     for (uint32_t gi = 0u; gi < ng; gi++) {
+-                        uint32_t cl = glyph_cl[gi] != UINT32_MAX ? glyph_cl[gi] : prev_cl;
+-                        prev_cl = cl;
++                        if (glyph_cl[gi] == UINT32_MAX) glyph_cl[gi] = prev_cl;
++                        prev_cl = glyph_cl[gi];
++                    }
++                    // DirectWrite returns right-to-left runs in logical order with positive
++                    // advances, so emit those glyphs back to front to get visual order.
++                    for (uint32_t vi = 0u; vi < ng; vi++) {
++                        uint32_t gi = rtl ? (ng - 1u - vi) : vi;
++                        uint32_t cl = glyph_cl[gi];
+                         uint32_t cl_tagged = (cl & ~UI_CLUSTER_FLAGS)
+                             | (wstr[cl] == L' ' ? UI_CLUSTER_SPACE : 0u)
+                             | ((run_is_symbol || cp_is_pua_icon(wstr, cl, wlen)) ? UI_CLUSTER_ICON : 0u);
+@@ -1617,7 +1663,7 @@
+                             .em_q4 = run_em_q4,
+                             .u16_cluster = cl_tagged,
+                             .adv = t->sh_advs[gi],
+-                            .dx = t->sh_offs[gi].advanceOffset,
++                            .dx = rtl ? -t->sh_offs[gi].advanceOffset : t->sh_offs[gi].advanceOffset,
+                             .dy = t->sh_offs[gi].ascenderOffset,
+                         };
+                         total_w += t->sh_advs[gi];
