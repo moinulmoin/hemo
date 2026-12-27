@@ -33,6 +33,22 @@ Selection's seeded mutation is not in these starting sizes.
 
 ## Control gate
 
+[Control observations](controls.jsonl), harness `8497df5`: all 20 correct
+controls passed and all 20 untouched controls failed at the expected
+assertion. No measured agents. All four baseline smoke tests passed, one
+on retry: the first Tauri read returned “Mountai” instead of “Mountain”
+under concurrent load. That failed observation is retained; the cause
+was not isolated. Run controls serially and treat lost input as a grading
+gap, not a model result. During development, a tight crop clipped Flutter
+rows and parallel OCR sometimes timed out. This version uses nearly the
+full row and one OCR thread. These checks still depend on the renderer,
+fonts and timing.
+
+Wrapper smoke: four shell calls including a UTF-8 string, truncated output,
+a nonzero exit and an Electron build returned 16,018 bytes in total,
+matching the captured stream. A separate Hemo build logged 11.81 s of
+wait and zero returned bytes. These are instrumentation checks, not scores.
+
 Ubuntu 24.04, Linux X11 1× software graphics, Python 3.12, Pillow 10.2,
 ImageMagick 6, English Tesseract 5.3.4, xclip, xdotool, Xvfb, xauth,
 Openbox, D-Bus. Use repo Linux build prerequisites, Blood 0.0.24,
