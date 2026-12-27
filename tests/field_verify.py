@@ -202,8 +202,8 @@ def verify(host, target, app, out):
     frame = wait(host, "click insertion", inserted, timeout=12.0)
     got = current(frame)["value"]
     index = got.index("x")
-    expected = (2, 3) if target == "android" else (3,)
-    if index not in expected:
+    expected = (2 if app == "notes" else 3) if target == "android" else 3
+    if index != expected:
         raise VerifyError(f"{target}/{app}: click at 10 pt inserted at {index}, expected {expected} (value {got!r})")
     print(f"passed {target}/{app}: selection advances narrow={narrow}, wide={wide}, click insertion {index}", flush=True)
 
