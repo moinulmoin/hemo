@@ -1,0 +1,89 @@
+{"app": "hemo", "task": "baseline", "control": "positive", "exit": 0, "assertion": "", "ok": true, "phase": "initial"}
+{"app": "hemo", "task": "selection", "control": "positive", "exit": 0, "assertion": "", "ok": true, "phase": "initial"}
+{"app": "hemo", "task": "selection", "control": "negative", "exit": 1, "assertion": "Expected 'Amber' in editor, got 'Bronze'", "ok": true, "phase": "initial"}
+{"app": "hemo", "task": "selection", "control": "alternate", "exit": 0, "assertion": "", "ok": true, "phase": "initial"}
+{"app": "hemo", "task": "selection", "control": "wrong", "exit": 1, "assertion": "Expected 'Amber\\nAzure' in editor, got 'Amber'", "ok": true, "phase": "initial"}
+{"app": "hemo", "task": "priority", "control": "positive", "exit": 0, "assertion": "", "ok": true, "phase": "initial"}
+{"app": "hemo", "task": "priority", "control": "negative", "exit": 1, "assertion": "Missing urgent title: cedar", "ok": true, "phase": "initial"}
+{"app": "hemo", "task": "priority", "control": "alternate", "exit": 0, "assertion": "", "ok": true, "phase": "initial"}
+{"app": "hemo", "task": "priority", "control": "wrong", "exit": 1, "assertion": "Missing urgent title: cedar", "ok": true, "phase": "initial"}
+{"app": "hemo", "task": "layout", "control": "positive", "exit": 0, "assertion": "", "ok": true, "phase": "initial"}
+{"app": "hemo", "task": "layout", "control": "negative", "exit": 1, "assertion": "Desktop row spacing or selection: note0002", "ok": true, "phase": "initial"}
+{"app": "hemo", "task": "layout", "control": "alternate", "exit": 0, "assertion": "", "ok": true, "phase": "initial"}
+{"app": "hemo", "task": "layout", "control": "wrong", "exit": 1, "assertion": "Narrow back navigation: note0001/on02/note0004", "ok": true, "phase": "initial"}
+{"app": "hemo", "task": "migration", "control": "positive", "exit": 0, "assertion": "", "ok": true, "phase": "initial"}
+{"app": "hemo", "task": "migration", "control": "negative", "exit": 1, "assertion": "Wrong review state: limerose", "ok": true, "phase": "initial"}
+{"app": "hemo", "task": "migration", "control": "alternate", "exit": 0, "assertion": "", "ok": true, "phase": "initial"}
+{"app": "hemo", "task": "migration", "control": "wrong", "exit": 1, "assertion": "Lost independent review: reviewedlimerose", "ok": true, "phase": "initial"}
+{"app": "hemo", "task": "shortcut", "control": "positive", "exit": 0, "assertion": "", "ok": true, "phase": "initial"}
+{"app": "hemo", "task": "shortcut", "control": "negative", "exit": 1, "assertion": "Expected 'Maple' in editor, got 'Birch'", "ok": true, "phase": "initial"}
+{"app": "hemo", "task": "shortcut", "control": "alternate", "exit": 0, "assertion": "", "ok": true, "phase": "initial"}
+{"app": "hemo", "task": "shortcut", "control": "wrong", "exit": 1, "assertion": "Expected 'Birch' in editor, got 'Oak'", "ok": true, "phase": "initial"}
+{"app": "tauri", "task": "baseline", "control": "positive", "exit": 0, "assertion": "", "ok": true, "phase": "initial"}
+{"app": "tauri", "task": "selection", "control": "positive", "exit": 0, "assertion": "", "ok": true, "phase": "initial"}
+{"app": "tauri", "task": "selection", "control": "negative", "exit": 1, "assertion": "Expected 'Amber' in editor, got 'Bronze'", "ok": true, "phase": "initial"}
+{"app": "tauri", "task": "selection", "control": "alternate", "exit": 0, "assertion": "", "ok": true, "phase": "initial"}
+{"app": "tauri", "task": "selection", "control": "wrong", "exit": 1, "assertion": "Expected 'Amber\\nAzure' in editor, got 'Amber'", "ok": true, "phase": "initial"}
+{"app": "tauri", "task": "priority", "control": "positive", "exit": 0, "assertion": "", "ok": true, "phase": "initial"}
+{"app": "tauri", "task": "priority", "control": "negative", "exit": 1, "assertion": "Missing urgent title: cedar", "ok": true, "phase": "initial"}
+{"app": "tauri", "task": "priority", "control": "alternate", "exit": 0, "assertion": "", "ok": true, "phase": "initial"}
+{"app": "tauri", "task": "priority", "control": "wrong", "exit": 1, "assertion": "Missing urgent title: cedar", "ok": true, "phase": "initial"}
+{"app": "tauri", "task": "layout", "control": "positive", "exit": 0, "assertion": "", "ok": true, "phase": "initial"}
+{"app": "tauri", "task": "layout", "control": "negative", "exit": 1, "assertion": "Desktop row spacing or selection: note0002", "ok": true, "phase": "initial"}
+{"app": "tauri", "task": "layout", "control": "alternate", "exit": 0, "assertion": "", "ok": true, "phase": "initial"}
+{"app": "tauri", "task": "layout", "control": "wrong", "exit": 1, "assertion": "Narrow back navigation: note0001/ererer/note0004", "ok": true, "phase": "initial"}
+{"app": "tauri", "task": "migration", "control": "positive", "exit": 0, "assertion": "", "ok": true, "phase": "initial"}
+{"app": "tauri", "task": "migration", "control": "negative", "exit": 1, "assertion": "Wrong review state: limerose", "ok": true, "phase": "initial"}
+{"app": "tauri", "task": "migration", "control": "alternate", "exit": 0, "assertion": "", "ok": true, "phase": "initial"}
+{"app": "tauri", "task": "migration", "control": "wrong", "exit": 1, "assertion": "Lost independent review: reviewedlimerose", "ok": true, "phase": "initial"}
+{"app": "tauri", "task": "shortcut", "control": "positive", "exit": 0, "assertion": "", "ok": true, "phase": "initial"}
+{"app": "tauri", "task": "shortcut", "control": "negative", "exit": 1, "assertion": "Expected 'Maple' in editor, got 'Birch'", "ok": true, "phase": "initial"}
+{"app": "tauri", "task": "shortcut", "control": "alternate", "exit": 0, "assertion": "", "ok": true, "phase": "initial"}
+{"app": "tauri", "task": "shortcut", "control": "wrong", "exit": 1, "assertion": "Expected 'Birch' in editor, got 'Oa'", "ok": false, "phase": "initial"}
+{"app": "electron", "task": "baseline", "control": "positive", "exit": 0, "assertion": "", "ok": true, "phase": "initial"}
+{"app": "electron", "task": "selection", "control": "positive", "exit": 0, "assertion": "", "ok": true, "phase": "initial"}
+{"app": "electron", "task": "selection", "control": "negative", "exit": 1, "assertion": "Expected 'Amber' in editor, got 'Bronze'", "ok": true, "phase": "initial"}
+{"app": "electron", "task": "selection", "control": "alternate", "exit": 0, "assertion": "", "ok": true, "phase": "initial"}
+{"app": "electron", "task": "selection", "control": "wrong", "exit": 1, "assertion": "Expected 'Amber\\nAzure' in editor, got 'Amber'", "ok": true, "phase": "initial"}
+{"app": "electron", "task": "priority", "control": "positive", "exit": 0, "assertion": "", "ok": true, "phase": "initial"}
+{"app": "electron", "task": "priority", "control": "negative", "exit": 1, "assertion": "Missing urgent title: cedar", "ok": true, "phase": "initial"}
+{"app": "electron", "task": "priority", "control": "alternate", "exit": 1, "assertion": "", "ok": false, "phase": "initial"}
+{"app": "electron", "task": "priority", "control": "wrong", "exit": 1, "assertion": "Missing urgent title: cedar", "ok": true, "phase": "initial"}
+{"app": "electron", "task": "layout", "control": "positive", "exit": 0, "assertion": "", "ok": true, "phase": "initial"}
+{"app": "electron", "task": "layout", "control": "negative", "exit": 1, "assertion": "Desktop row spacing or selection: note0002", "ok": true, "phase": "initial"}
+{"app": "electron", "task": "layout", "control": "alternate", "exit": 0, "assertion": "", "ok": true, "phase": "initial"}
+{"app": "electron", "task": "layout", "control": "wrong", "exit": 1, "assertion": "Narrow back navigation: note0001/qoor3/note0004", "ok": true, "phase": "initial"}
+{"app": "electron", "task": "migration", "control": "positive", "exit": 0, "assertion": "", "ok": true, "phase": "initial"}
+{"app": "electron", "task": "migration", "control": "negative", "exit": 1, "assertion": "Wrong review state: limerose", "ok": true, "phase": "initial"}
+{"app": "electron", "task": "migration", "control": "alternate", "exit": 0, "assertion": "", "ok": true, "phase": "initial"}
+{"app": "electron", "task": "migration", "control": "wrong", "exit": 1, "assertion": "Lost independent review: reviewedlimerose", "ok": true, "phase": "initial"}
+{"app": "electron", "task": "shortcut", "control": "positive", "exit": 0, "assertion": "", "ok": true, "phase": "initial"}
+{"app": "electron", "task": "shortcut", "control": "negative", "exit": 1, "assertion": "Expected 'Maple' in editor, got 'Birch'", "ok": true, "phase": "initial"}
+{"app": "electron", "task": "shortcut", "control": "alternate", "exit": 0, "assertion": "", "ok": true, "phase": "initial"}
+{"app": "electron", "task": "shortcut", "control": "wrong", "exit": 1, "assertion": "Expected 'Birch' in editor, got 'Oak'", "ok": true, "phase": "initial"}
+{"app": "flutter", "task": "baseline", "control": "positive", "exit": 0, "assertion": "", "ok": true, "phase": "initial"}
+{"app": "flutter", "task": "selection", "control": "positive", "exit": 0, "assertion": "", "ok": true, "phase": "initial"}
+{"app": "flutter", "task": "selection", "control": "negative", "exit": 1, "assertion": "Expected 'Amber' in editor, got 'Bronze'", "ok": true, "phase": "initial"}
+{"app": "flutter", "task": "selection", "control": "alternate", "exit": 0, "assertion": "", "ok": true, "phase": "initial"}
+{"app": "flutter", "task": "selection", "control": "wrong", "exit": 1, "assertion": "Expected 'Amber\\nAzure' in editor, got 'Amber'", "ok": true, "phase": "initial"}
+{"app": "flutter", "task": "priority", "control": "positive", "exit": 0, "assertion": "", "ok": true, "phase": "initial"}
+{"app": "flutter", "task": "priority", "control": "negative", "exit": 1, "assertion": "Missing urgent title: cedar", "ok": true, "phase": "initial"}
+{"app": "flutter", "task": "priority", "control": "alternate", "exit": 0, "assertion": "", "ok": true, "phase": "initial"}
+{"app": "flutter", "task": "priority", "control": "wrong", "exit": 1, "assertion": "Missing urgent title: cedar", "ok": true, "phase": "initial"}
+{"app": "flutter", "task": "layout", "control": "positive", "exit": 1, "assertion": "", "ok": false, "phase": "initial"}
+{"app": "flutter", "task": "layout", "control": "negative", "exit": 1, "assertion": "Desktop row spacing or selection: note0002", "ok": true, "phase": "initial"}
+{"app": "flutter", "task": "layout", "control": "alternate", "exit": 0, "assertion": "", "ok": true, "phase": "initial"}
+{"app": "flutter", "task": "layout", "control": "wrong", "exit": 1, "assertion": "Narrow back navigation: note0001/0003/note0004", "ok": true, "phase": "initial"}
+{"app": "flutter", "task": "migration", "control": "positive", "exit": 0, "assertion": "", "ok": true, "phase": "initial"}
+{"app": "flutter", "task": "migration", "control": "negative", "exit": 1, "assertion": "Wrong review state: limerose", "ok": true, "phase": "initial"}
+{"app": "flutter", "task": "migration", "control": "alternate", "exit": 0, "assertion": "", "ok": true, "phase": "initial"}
+{"app": "flutter", "task": "migration", "control": "wrong", "exit": 1, "assertion": "Lost independent review: reviewedlimerose", "ok": true, "phase": "initial"}
+{"app": "flutter", "task": "shortcut", "control": "positive", "exit": 0, "assertion": "", "ok": true, "phase": "initial"}
+{"app": "flutter", "task": "shortcut", "control": "negative", "exit": 1, "assertion": "Expected 'Maple' in editor, got 'Birch'", "ok": true, "phase": "initial"}
+{"app": "flutter", "task": "shortcut", "control": "alternate", "exit": 0, "assertion": "", "ok": true, "phase": "initial"}
+{"app": "flutter", "task": "shortcut", "control": "wrong", "exit": 1, "assertion": "Expected 'Birch' in editor, got 'Oak'", "ok": true, "phase": "initial"}
+{"app": "electron", "task": "priority", "control": "alternate", "exit": 0, "assertion": "", "ok": true, "phase": "replay"}
+{"app": "flutter", "task": "layout", "control": "positive", "exit": 0, "assertion": "", "ok": true, "phase": "replay"}
+{"app": "tauri", "task": "shortcut", "control": "wrong", "exit": 1, "assertion": "Expected 'Birch' in editor, got 'Oa'", "ok": false, "phase": "replay"}
+{"app": "tauri", "task": "shortcut", "control": "wrong", "exit": 1, "assertion": "Expected 'Birch' in editor, got 'Oak'", "ok": true, "phase": "debounced-probe"}
+{"app": "electron", "task": "shortcut", "control": "wrong", "exit": 1, "assertion": "Expected 'Birch' in editor, got 'Oak'", "ok": true, "phase": "debounced-probe"}
