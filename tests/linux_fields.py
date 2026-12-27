@@ -10,8 +10,8 @@ import pyatspi
 
 shots = Path(sys.argv[1]).resolve()
 shots.mkdir(parents=True, exist_ok=True)
-notes_exe = Path(sys.argv[2] if len(sys.argv) > 2 else ".hemo/linux/release/notes/Notes").resolve()
-messages_exe = Path(sys.argv[3] if len(sys.argv) > 3 else ".hemo/linux/release/messages/Messages").resolve()
+notes_exe = Path(sys.argv[2] if len(sys.argv) > 2 else ".oneg/linux/release/notes/Notes").resolve()
+messages_exe = Path(sys.argv[3] if len(sys.argv) > 3 else ".oneg/linux/release/messages/Messages").resolve()
 theme = "org.gnome.desktop.interface"
 
 CASES = [
