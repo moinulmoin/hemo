@@ -4106,8 +4106,6 @@ def measure_run(
     errors: list[str] = row["errors"]
     notes: list[str] = row["notes"]
     unpublishable: dict[str, str] = row["unpublishable"]
-    if backend.input_backend == "cua-driver":
-        backend.cua_events.clear()
 
     def mark_unpublishable(metrics: Iterable[str], reason: str) -> None:
         for metric in metrics:
@@ -4585,6 +4583,8 @@ def measure_no_input_run(
     errors: list[str] = row["errors"]
     notes: list[str] = row["notes"]
     unpublishable: dict[str, str] = row["unpublishable"]
+    if backend.input_backend == "cua-driver":
+        backend.cua_events.clear()
 
     def mark_unpublishable(metrics: Iterable[str], reason: str) -> None:
         for metric in metrics:
