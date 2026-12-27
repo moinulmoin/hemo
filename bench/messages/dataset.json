@@ -1,0 +1,309 @@
+{
+  "version": 1,
+  "palette": {
+    "bg": "#111318",
+    "rail": "#171a21",
+    "surface": "#1e222b",
+    "line": "#282d3a",
+    "incoming": "#232834",
+    "outgoing": "#2563eb",
+    "ink": "#f1f3f7",
+    "muted": "#8d96a8",
+    "accent": "#3b82f6",
+    "selected": "#232a3b",
+    "outgoingMeta": "#dbeafe",
+    "white": "#ffffff"
+  },
+  "rules": {
+    "shortStepMinutes": 4,
+    "longStepMinutes": 2,
+    "longThreshold": 200,
+    "previewGraphemes": 38,
+    "groupAuthors": [
+      "Alex",
+      "Maya",
+      "Yuki",
+      "Omar",
+      "Sara"
+    ],
+    "fromMeModulo": 3,
+    "engineeringTemplates": 16
+  },
+  "chats": [
+    {
+      "id": 0,
+      "name": "Alex Chen",
+      "initials": "AC",
+      "accent": "#3b82f6",
+      "unread": 0,
+      "time": "09:42",
+      "count": 20,
+      "end": [
+        9,
+        42
+      ],
+      "direct": "Alex",
+      "script": [
+        "Hey, are we still on for coffee at 10?",
+        "Yes! Just wrapping up a quick PR review.",
+        "No rush, I'll grab us a table near the window.",
+        "Want me to pick up anything from the bakery?",
+        "An almond croissant would be amazing, thank you.",
+        "See you at the corner café in 10 mins."
+      ]
+    },
+    {
+      "id": 1,
+      "name": "Engineering",
+      "initials": "EN",
+      "accent": "#10b981",
+      "unread": 3,
+      "time": "09:41",
+      "count": 10000,
+      "end": [
+        9,
+        41
+      ],
+      "direct": null,
+      "script": null
+    },
+    {
+      "id": 2,
+      "name": "Maya Patel",
+      "initials": "MP",
+      "accent": "#f59e0b",
+      "unread": 1,
+      "time": "09:18",
+      "count": 48,
+      "end": [
+        9,
+        18
+      ],
+      "direct": "Maya",
+      "script": [
+        "Did the typography tokens land in the main library?",
+        "Just merged them five minutes ago.",
+        "Checking the spacing on the settings drawer now.",
+        "Heads up, the sidebar badge looks a tiny bit tight at 14px.",
+        "Good catch — I'll bump the horizontal padding by 2px.",
+        "Looks clean now, pushed the updated icons."
+      ]
+    },
+    {
+      "id": 3,
+      "name": "Design Review",
+      "initials": "DR",
+      "accent": "#ec4899",
+      "unread": 0,
+      "time": "08:55",
+      "count": 64,
+      "end": [
+        8,
+        55
+      ],
+      "direct": null,
+      "script": [
+        "Agenda for today: onboarding flow and empty states.",
+        "Uploading the revised Figma frames now.",
+        "Love the calmer palette on the dark theme.",
+        "Let's trim the copy on step 2 so it fits cleanly on one line.",
+        "Agreed, shorter headline reads much better.",
+        "Updated mockups are ready for tomorrow's sync."
+      ]
+    },
+    {
+      "id": 4,
+      "name": "Tokyo Trip 2027",
+      "initials": "TT",
+      "accent": "#8b5cf6",
+      "unread": 2,
+      "time": "Yesterday",
+      "count": 36,
+      "end": [
+        21,
+        14
+      ],
+      "direct": null,
+      "script": [
+        "Are we staying in Shibuya or Shinjuku?",
+        "Shinjuku is super convenient for the Narita Express.",
+        "Also found a quiet boutique hotel near Yanaka.",
+        "Should we book the TeamLab tickets this week?",
+        "Yes, weekend slots sell out a month ahead.",
+        "Booked the flight into Haneda for May 12."
+      ]
+    },
+    {
+      "id": 5,
+      "name": "Sara Lindqvist",
+      "initials": "SL",
+      "accent": "#06b6d4",
+      "unread": 0,
+      "time": "Yesterday",
+      "count": 18,
+      "end": [
+        18,
+        30
+      ],
+      "direct": "Sara",
+      "script": [
+        "Thanks for hopping on the call earlier!",
+        "Of course — glad we sorted out the schedule.",
+        "I'll send the signed PDF over this afternoon.",
+        "Sounds great, let me know when it hits your inbox.",
+        "Also tell Henrik hello from Stockholm!",
+        "Sending the draft contract after lunch."
+      ]
+    },
+    {
+      "id": 6,
+      "name": "Release Ops",
+      "initials": "RO",
+      "accent": "#f97316",
+      "unread": 0,
+      "time": "Mon",
+      "count": 120,
+      "end": [
+        8,
+        15
+      ],
+      "direct": null,
+      "script": [
+        "Starting the eu-west canary rollout.",
+        "Error rates steady at 0.01%.",
+        "Latency p95 looks flat across all three AZs.",
+        "Promoting to 50% traffic now.",
+        "No alerts fired during the bake window.",
+        "EU canary finished rolling at 08:15."
+      ]
+    },
+    {
+      "id": 7,
+      "name": "Yuki Tanaka",
+      "initials": "YT",
+      "accent": "#14b8a6",
+      "unread": 0,
+      "time": "Mon",
+      "count": 24,
+      "end": [
+        14,
+        50
+      ],
+      "direct": "Yuki",
+      "script": [
+        "Have you tried the new ramen spot near the station?",
+        "Not yet, is the broth yuzu-based?",
+        "Yes! Light shio with yuzu peel.",
+        "Let's go Thursday after standup.",
+        "Perfect, I'll check when they open.",
+        "おはよう！来週のミーティング楽しみにしています。"
+      ]
+    },
+    {
+      "id": 8,
+      "name": "Omar Hassan",
+      "initials": "OH",
+      "accent": "#6366f1",
+      "unread": 0,
+      "time": "Sun",
+      "count": 15,
+      "end": [
+        16,
+        22
+      ],
+      "direct": "Omar",
+      "script": [
+        "Are you joining the workshop next Tuesday?",
+        "Definitely, already blocked the morning.",
+        "I'll bring printed copies of the architecture sketch.",
+        "Awesome, let's grab tea beforehand.",
+        "Room 4B is reserved from 9:30 to noon.",
+        "أهلاً! وصلت ملفات المشروع كاملة."
+      ]
+    },
+    {
+      "id": 9,
+      "name": "Book Club",
+      "initials": "BC",
+      "accent": "#84cc16",
+      "unread": 0,
+      "time": "Dec 22",
+      "count": 32,
+      "end": [
+        20,
+        5
+      ],
+      "direct": null,
+      "script": [
+        "Halfway through Piranesi and completely hooked.",
+        "Wait until you get to part four.",
+        "The atmosphere in those halls is unforgettable.",
+        "Any votes for our January pick yet?",
+        "Maybe something shorter for the holidays.",
+        "Finished Piranesi — what are we reading next?"
+      ]
+    },
+    {
+      "id": 10,
+      "name": "Hemo Core",
+      "initials": "HC",
+      "accent": "#e11d48",
+      "unread": 0,
+      "time": "Dec 21",
+      "count": 80,
+      "end": [
+        17,
+        40
+      ],
+      "direct": null,
+      "script": [
+        "Triaged the incoming bug reports from the beta.",
+        "Most of the noise came from one stale cache key.",
+        "Adding a regression case before we close it.",
+        "Let's pair on the migration script tomorrow morning.",
+        "Sounds like a plan — 10:30 works for me.",
+        "Release notes are drafted for next week."
+      ]
+    },
+    {
+      "id": 11,
+      "name": "Family",
+      "initials": "FM",
+      "accent": "#a855f7",
+      "unread": 0,
+      "time": "Dec 19",
+      "count": 40,
+      "end": [
+        19,
+        10
+      ],
+      "direct": null,
+      "script": [
+        "Anyone bringing dessert on Sunday?",
+        "We'll bake the lemon olive oil cake!",
+        "Mom says dinner is at 6 sharp.",
+        "I can pick up sparkling water and figs.",
+        "Don't forget the board games this time.",
+        "Dinner on Sunday at 6?"
+      ]
+    }
+  ],
+  "engineering": [
+    "Sounds good 👍",
+    "Can you check the staging deploy before lunch?",
+    "Shipped the fix 🚀 All checks are green.",
+    "Split the sidebar cache out of the main worker so switching channels feels immediate even with a long history.",
+    "東京オフィスのみんなへ：明日の朝礼は10時に変更になりました。",
+    "مرحبا! الاجتماع اليوم الساعة الثالثة بتوقيت الرياض.",
+    "안녕하세요! 배포 일정은 금요일 오전으로 확정되었습니다.",
+    "Привет! Новая сборка уже доступна для команды.",
+    "Met at Café de Flore — notes are in the shared doc for Chloé and André.",
+    "Quick update: retry storm is gone after bumping the connection pool cap. Will keep an eye on the dashboards through evening.",
+    "🎉🔥✨ Ready for review!",
+    "On my way — 5 mins.",
+    "Let's keep the layout calm: plenty of breathing room, subtle dividers, and clear timestamps on every thread.",
+    "Are we cutting the 2.4 tag today or waiting on the localization pass from Zurich?",
+    "Verified on both desktop and mobile ✅",
+    "Quick recap from standup: billing retries are healthy again, the search index finished backfilling overnight, and mobile push notifications are queued for QA this afternoon."
+  ]
+}
