@@ -26,10 +26,27 @@ windows or uses a 264-point rail at Regular size. `kit_detail` pads the
 editor area. Pass `short` to both to reduce spacing in low windows.
 These builders keep the supplied key without adding another container.
 
-`kit_heading(mut v, "title", title, p, .Section)` includes heading semantics;
-use `.Page` for a larger title. `kit_stripe` draws a decorative accent.
-See `draw`, `sidebar` and `detail` in `examples/notes/app.blood`.
+`kit_heading` includes heading semantics. This weather dashboard shows
+the location rail only when both panes fit:
 
-Upgrade note: kit declarations share your app namespace. Rename any local
-`kit_page`, `kit_sidebar`, `kit_detail`, `kit_heading`, `kit_stripe` or
-`HeadingKind` declarations that would collide.
+```blood
+fn forecast(env: Env, mut v: ui.View<Msg>) {
+    let p = paper(env.dark)
+    let short = env.height > 0.0 && env.height < 220.0
+    kit_page(mut v, "weather", p) { mut v =>
+        if env.size is .Regular {
+            kit_sidebar(mut v, "places", p, env, short) { mut v =>
+                kit_heading(mut v, "city", "Lisbon", p, .Page)
+            }
+        }
+        kit_detail(mut v, "today", env, short) { mut v =>
+            kit_heading(mut v, "outlook", "Sunny, 24°C", p, .Section)
+        }
+    }
+}
+```
+
+Upgrade note: the kit shares the namespace of every app, even those that
+don't use Paper. Rename local declarations that collide with the new
+reserved names `kit_page`, `kit_sidebar`, `kit_detail`, `kit_heading`
+or `HeadingKind`.

@@ -46,7 +46,7 @@ fn draw(s: State, env: Env, mut v: ui.View<Msg>) {
             }
         } else {
             kit_navigation(mut v, wide, s.browsing || s.book.rows.len() == 0,
-                |mut v| sidebar(s, mut v, p, env, field, short), |mut v| detail(s, mut v, p, wide, short))
+                |mut v| sidebar(s, mut v, p, env, field, short), |mut v| detail(s, mut v, p, env, short))
             let mods = ui.Mods { cmd: true }
             v.key(.Char { ch: 115 }, mods, .Save)
             v.key(.Char { ch: 110 }, mods, .New(field))
@@ -161,13 +161,13 @@ fn sidebar(s: State, mut v: ui.View<Msg>, p: Paper, env: Env, field: ui.Id, shor
     }
 }
 
-fn detail(s: State, mut v: ui.View<Msg>, p: Paper, wide: bool, short: bool) {
-    kit_detail(mut v, "detail", wide, short) { mut v =>
+fn detail(s: State, mut v: ui.View<Msg>, p: Paper, env: Env, short: bool) {
+    kit_detail(mut v, "detail", env, short) { mut v =>
         if s.book.rows.len() == 0 {
             notice(mut v, "empty", "No notes yet", "Choose New to start writing.", p, false)
         } else {
             v.row("actions", ui.Box { gap: 6.0, align: .Center }) { mut v =>
-                if !wide { kit_button(mut v, "back", "‹ Notes", .Browse, p, .Ghost) }
+                if env.size is .Compact { kit_button(mut v, "back", "‹ Notes", .Browse, p, .Ghost) }
                 let st = type_style(mut v, p.quiet, 13.0, ui.FACE_MEDIUM)
                 v.text_box("status", s.status, .Fill, .Hug, st)
                 kit_button(mut v, "delete", "Delete", .Delete, p, .Danger)
@@ -177,7 +177,9 @@ fn detail(s: State, mut v: ui.View<Msg>, p: Paper, wide: bool, short: bool) {
                 ui.kit.divider_h(mut v, "rule", p.theme)
                 let row = s.book.rows[s.book.current]
                 v.row("meta", ui.Box { align: .Center, h: .Fixed(34.0), gap: 10.0 }) { mut v =>
-                    kit_stripe(mut v, "stripe", p)
+                    let stripe = v.style(ui.Style { bg: .Some(p.accent), radius: 2.0 })
+                    v.rect("stripe", ui.Box { w: .Fixed(4.0), h: .Fixed(22.0), style: stripe })
+                    v.decorative()
                     kit_heading(mut v, "title", note_title(row), p, .Section)
                     let count = if row.body.len == 0 { 0u64 } else { std.text.count(row.body, "\n") + 1 }
                     let info = type_style(mut v, p.quiet, 13.0, ui.FACE_REGULAR)
