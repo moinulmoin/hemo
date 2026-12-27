@@ -29,9 +29,34 @@ The four apps are:
 | Tauri | Linux/macOS/Windows `bench/messages/tauri/target/release/messages` (`.exe` on Windows) | `cd bench/messages/tauri && cargo build --release --locked` |
 | Flutter | Linux `bench/messages/flutter/generated/build/linux/x64/release/bundle/messages`<br>macOS `bench/messages/flutter/generated/build/macos/Build/Products/Release/messages.app/Contents/MacOS/messages`<br>Windows `bench/messages/flutter/generated/build/windows/x64/runner/Release/messages.exe` | `cd bench/messages/flutter && python3 prepare.py && cd generated && flutter build <linux\|macos\|windows> --release` |
 
+Tauri is built as a production bundle: `bench/messages/tauri/Cargo.toml` enables the
+`custom-protocol` feature by default (as `tauri build` does) and sets
+`opt-level = "z"`, matching Hemo's `--opt z` release build, so a plain
+`cargo build --release --locked` embeds the frontend and optimises for size.
+Flutter uses `ListView.builder(reverse: true)` with `itemExtentBuilder` giving
+each row its exact `TextPainter`-measured height (no estimates, no Fenwick
+tree), and handles one wheel event as a 200 px jump; on macOS `prepare.py`
+gives its window a transparent hidden title bar with full-size content view so
+it draws under the traffic lights like the other three apps.
+
 For `.app` bundles the runner spawns the inner binary directly (not `open`), so
 the root PID and its descendants can be tracked and terminated. Tauri, Flutter
-and Electron helper processes are included by summing the whole process tree.
+and Electron helper processes are included by summing the whole process tree;
+on macOS that includes WKWebView XPC helpers (WebContent, Networking, GPU)
+matched to the app by responsible pid and creation time, so Tauri's web view is
+counted and another app's helpers are not.
+
+Electron, Tauri and Flutter normalise one wheel event to a 200 pt jump
+(`bench/messages/web/messages.js`, `flutter/lib/main.dart`); Hemo's Linux X11
+host maps one notch to 24 pt, so the runner calibrates pixels per wheel event
+per app and scales wheel events per 60 Hz step to make every app travel 200 pt
+per step (see the scroll metric below).
+
+Download size for Hemo on macOS is the `Messages.app` bundle. The release
+folder also contains `Messages.dmg` and generated sources, which are not part
+of the installed app and are not counted. On Linux the Hemo release output
+folder is measured as built (it includes the generated sources, about 22 KB
+compressed).
 
 ## Prerequisites
 
@@ -126,7 +151,7 @@ xvfb-run -a -s '-screen 0 1280x800x24' dbus-run-session -- bash -c '
   python3 bench/messages/run.py \
     --platform linux \
     --apps hemo,electron,tauri,flutter \
-    --rounds 5 \
+    --rounds 8 \
     --idle-seconds 5 \
     --out results-linux.json \
     --markdown report-linux.md \
@@ -137,9 +162,14 @@ xvfb-run -a -s '-screen 0 1280x800x24' dbus-run-session -- bash -c '
 On macOS or Windows with a real desktop session:
 
 ```sh
-python3 bench/messages/run.py --platform macos --rounds 5 \
+python3 bench/messages/run.py --platform macos --rounds 8 \
   --out results-macos.json --markdown report-macos.md --machine "bench-macos"
 ```
+
+Defaults: 8 rounds, 1 warm-up launch per app, 1 retry per failed round. On a
+virtualised or software-rendered host (for example a CI VM with llvmpipe) the
+report omits scroll FPS and blank % and says why; run on real hardware for
+those two numbers.
 
 ### Shared behaviour test
 
@@ -188,7 +218,9 @@ CLI options:
 |---|---|
 | `--platform {linux,macos,windows}` | Required. Refuses other values. |
 | `--apps a,b,...` | Any subset of `hemo,electron,tauri,flutter`; default all four. Unknown names are refused. |
-| `--rounds N` | Default 5. One fresh process per app per round. |
+| `--rounds N` | Default 8 (two full rotations for four apps); minimum 4. One fresh process per app per round. A count that is not a multiple of the app count is flagged as unbalanced. |
+| `--warmup N` | Unmeasured warm-up launches per app before round 1 (default 1, `0` disables). |
+| `--retries N` | Retries for a round whose status is not `ok` (default 1, `0` disables). |
 | `--out FILE` | Required results JSON. |
 | `--markdown FILE` | Optional Markdown table + caveats line. |
 | `--machine NAME` | Label recorded in metadata and reports (default hostname). |
@@ -221,22 +253,50 @@ Top-level keys: `runner_version`, `metadata`, `rows`, `summary`.
   `scroll_fps_approximate`, `scroll_capture_hz`, `scroll_send_hz`,
   `download_size_mb`, `download_bytes`, `unpacked_bytes`, `unpacked_mb`,
   `status`, `notes`, `errors` (and extra scroll/screenshot fields).
-- `summary.apps[app].metrics[metric]` has `median`, `min`, `max`, `n` over
-  successful runs with a non-null value; `successful_runs`/`failed_runs` count
-  runs per app. Missing values are always `null` plus a reason in `errors` —
-  the runner never synthesises numbers.
+- `summary.apps[app].metrics[metric]` has `median`, `min`, `max`, `n` and
+  `sufficient` over every run that produced a non-null value; `ok_runs`,
+  `partial_runs`, `failed_runs` and `retried_runs` count runs per app.
+  `summary.min_n` is the minimum n for a metric to be reported
+  (`ceil(0.75 * rounds)`, at least 3); metrics below it keep their raw stats
+  with `sufficient: false` and show `— (n=X)` in Markdown. On a virtualised or
+  software-rendered host, `summary.scroll_omitted_reason` is set and the scroll
+  metrics carry `omitted` (raw row values stay in the JSON). Missing values are
+  always `null` plus a reason in `errors` — the runner never synthesises numbers.
 
 All MB values use **MB = 1,000,000 bytes** (decimal), including memory, download
 size and unpacked size.
+
+## Run rules
+
+- **Warm-up**: one unmeasured launch per app before round 1 (default), so cold
+  start-up cost does not land on whichever app runs first.
+- **Order**: seeded base permutation rotated each round; 8 rounds = two full
+  rotations for four apps, so every app occupies every position twice.
+- **Retries**: a round whose status is not `ok` is retried once (same app,
+  same round/order slot). The better attempt is kept; the first attempt's
+  errors and the retry attempt are recorded on the row (`retried`, `attempts`,
+  `first_attempt_errors` / `retry_errors`).
+- **Partial runs**: a round that fails after measuring some metrics keeps those
+  metrics with `status: "partial"`; a failed round with no metric is
+  `"failed"`. Every metric's `n` is its own count of runs with a value.
+- **Minimum n**: a metric is reported only when `n >= ceil(0.75 * rounds)`
+  (at least 3). Otherwise the table shows `— (n=X)`.
+- **Medians**: median with min–max over every run with a value; no outlier
+  trimming and no substitution of failed runs.
+- **Failures**: listed per app and round in the Markdown `## Errors` section
+  and in each row's `errors`.
 
 ## What each metric measures and known limits
 
 All memory and CPU metrics sum the entire app process tree: the root process,
 `psutil.children(recursive=True)`, and (Unix) any process in the app's fresh
 session/process group. On macOS, processes whose executable or command line
-contains the `.app` bundle path are also included. Processes are terminated as a
-tree between runs (`SIGTERM` → process group `SIGKILL` on Unix; `taskkill /T /F`
-on Windows), so processes are never reused.
+contains the `.app` bundle path are also included, plus WebKit XPC helpers
+(`com.apple.WebKit.*`) whose `responsibility_get_pid_responsible_for_pid` equals
+the app's and whose creation time is at/after launch (so Safari's helpers are
+never matched). Processes are terminated as a tree between runs (`SIGTERM` →
+process group `SIGKILL` on Unix; `taskkill /T /F` on Windows), so processes are
+never reused.
 
 ### 1. `launch_to_first_frame_ms`
 
@@ -248,49 +308,58 @@ top-level window (`xdotool search --pid` / `--name '^Messages$'` filtered by
 - the window-region screenshot differs from a pre-launch full-screen baseline
   (mean abs RGB diff > 0.5 on a subsampled grid);
 - the window region is non-blank (channel range > 6);
-- the sidebar top-left crop `(8, 8, 284, 172)` is not uniform (channel range > 12).
+- the sidebar top-left crop `(8, 8, 284, 172)` is not uniform (channel range > 12);
+- the thread pane crop is not uniform (channel range > 8), so the default chat
+  is painted, not just the sidebar.
 
-Limits: polling adds ~5–10 ms quantization on Linux (each poll spawns
-`xdotool`); macOS with `osascript` fallback polls at ~60 ms and is slower;
-first-frame timing happens at the app's default launch size before the runner
-moves/resizes to the platform content size (`900×600` on Linux and Windows,
-`820×580` on macOS). The detection method actually used is recorded in
-`metadata.first_frame_detection`.
+Limits: polling adds ~5–10 ms quantization on Linux; macOS with `osascript`
+fallback polls at ~60 ms and is slower; first-frame timing happens at the app's
+default launch size before the runner moves/resizes to the platform content
+size (`900×600` on Linux and Windows, `820×580` on macOS). The detection method
+actually used is recorded in `metadata.first_frame_detection`.
 
 ### 2. `launch_memory_mb`
 
 After the first frame, the runner moves the window to `(0, 0)` and resizes the
-**client** area to the platform content size, then waits until 3 s after first frame and measures
-the process tree before opening the 10k chat.
+**client** area to the platform content size, then waits until 3 s after first
+frame and measures the process tree before opening the 10k chat.
 
 - **Linux**: `Pss:` from `/proc/<pid>/smaps_rollup` (fallback psutil `pss`).
-- **macOS**: `footprint -p <pid>` parsing `phys_footprint`/`Footprint` bytes
-  (fallback psutil `uss`).
+- **macOS**: `proc_pid_rusage(pid, RUSAGE_INFO_V4)` `ri_phys_footprint` per
+  process (fast, no subprocess); fallback `footprint -p <pid>` parsing
+  `phys_footprint`, then psutil `uss`.
 - **Windows**: psutil `memory_full_info().uss` (private working set).
 
 Per-process breakdowns and the method per process are stored in
-`launch_memory_breakdown`. Limits: on macOS, WKWebView XPC helper processes
-launched by `launchd` may not be descendants, share the process group, or carry
-the app bundle path in their command line; for Tauri (a plain binary with no
-`.app` bundle) those helpers may be undercounted. Hemo/Electron/Flutter `.app`
-helpers are matched by bundle path where possible. Linux/Windows values include
-all descendant helper processes.
+`launch_memory_breakdown`. Limits: on macOS the WebKit XPC helpers are matched
+by responsible pid + creation time (requires `responsibility_get_pid_responsible_for_pid`
+to be available; the method string in metadata says what ran); a helper that
+is reparented and has a different responsible process would be missed.
 
 ### 3. `open_10k_chat_ms`
 
 The pointer is moved to the Engineering row — content-relative `(150, 193)` on
 Linux/Windows, `(150, 209)` on macOS — offset by the **measured** client origin.
-The click is sent through the real input path (`xdotool` XTEST, Quartz
-`CGEvent`, `mouse_event`). The timer starts immediately before the click; the
-runner polls the thread crop `(316, 80, 748, 560)` every ~5 ms until its mean
-abs RGB diff from the pre-click crop exceeds 2.0. It then verifies that the
-header subtitle crop changed (diff > 0.3 within 0.6 s) and the thread crop is
-non-blank, and saves the 10k screenshot when `--debug-dir` is set. If
-verification fails, `open_10k_chat_ms` is `null` with an error.
+The click is sent through the real input path (in-process XTest via libXtst on
+Linux, Quartz `CGEvent` on macOS, `mouse_event` on Windows), and the timer
+starts when the press event is delivered to the OS (not when an input helper
+process starts). The runner then polls the thread crop `(316, 80, 568, 443)`
+every ~4 ms until:
 
-Limits: ~5–10 ms polling quantization; the screenshot-based check measures the
-first visually changed frame, not the exact compositor timestamp. The Linux
-`xdotool` click process spawn adds a few ms to the measured wall time.
+1. the crop differs from the pre-click crop (mean abs RGB diff > 2.0) — this
+   marks the first change (`open_10k_first_change_ms`), and
+2. the crop is **settled**: the first non-blank frame (no unpainted background
+   band ≥ 20% of the pane) followed by another non-blank frame within 1.0 diff.
+
+`open_10k_chat_ms` is measured from click delivery to the settled frame, with
+the same rule for every app, so a transitional empty pane (for example
+Flutter's first changed frame) is skipped rather than failing or winning. The
+runner then verifies that the header subtitle crop changed (diff > 0.3 within
+0.6 s), saves the 10k screenshot when `--debug-dir` is set, and fails the round
+with `open_10k_chat_ms: null` if no settled painted frame appears within 6 s.
+
+Limits: ~4–5 ms polling quantization; the screenshot-based check measures
+visually settled frames, not the exact compositor timestamp.
 
 ### 4. `peak_memory_mb`
 
@@ -298,18 +367,22 @@ A background sampler sums the process-tree footprint every 100 ms from just
 after `Popen` through opening the 10k chat, the 2 s fast scroll, clicking
 Latest, sending `bench ping`, and a 1 s settle. The maximum, the time since
 `t0` (`peak_memory_at_ms`), the process count at the peak
-(`process_count_at_peak`), the achieved sampling interval and sample count are
-recorded. Limits: sampling overhead is small on Linux/Windows; on macOS
-`footprint -p` is spawned per process per tick and may not sustain 100 ms for
-large Electron/WebKit trees — the achieved interval is recorded and noted when
-it exceeds 150 ms. A process that exits between samples may be missed.
+(`process_count_at_peak`), the achieved sampling interval
+(`peak_memory_interval_ms`), sample count and the sampling method
+(`peak_memory_method`) are recorded. On macOS the per-process value is
+`proc_pid_rusage` `ri_phys_footprint`, which is fast enough to sample
+multi-process apps (Electron) near 100 ms; `footprint -p` remains the fallback.
+Limits: a process that exits between samples may be missed; if the achieved
+interval exceeds 150 ms a note is added to the row.
 
 ### 5. `idle_cpu_pct`
 
-After the send + 1 s settle (and the peak sampler stops), the app is left
-untouched for 3 s, then process-tree CPU time (`user + system` for every live
-process) is sampled at the start and end of `--idle-seconds` (default 5 s):
-`(delta_cpu_seconds / wall_seconds) * 100`, where 100% is one full core.
+After the send + 1 s settle (and the peak sampler stops), the runner clicks a
+neutral spot on the thread header so no text input has focus — a blinking
+caret is then excluded for every app — waits 3 s, and samples process-tree CPU
+time (`user + system` for every live process) at the start and end of
+`--idle-seconds` (default 5 s): `(delta_cpu_seconds / wall_seconds) * 100`,
+where 100% is one full core. `idle_focus` is recorded on the row.
 Limits: short-lived child processes that exit inside the window may lose their
 CPU delta; OS tick resolution (10 ms Linux, ~15 ms Windows) makes near-zero
 values quantized; a helper process spawned during the window contributes its
@@ -318,35 +391,43 @@ cumulative CPU at the end.
 ### 6. `scroll_fps` and `scroll_blank_pct`
 
 The runner clicks **Top** (`(793, 32)` on Linux/Windows, `(713, 32)` on macOS)
-to return to the start of the 10k chat
-(open-10k opens at the bottom, where wheel-down would not move), moves the
-pointer to the thread centre, and sends 120 wheel-down steps over 2 s at ~60 Hz
+to return to the start of the 10k chat, moves the pointer to the thread centre,
+and **calibrates** the wheel: it sends one wheel event, waits for the thread to
+settle, and measures the vertical shift of the row-luminance profile by
+cross-correlation (`scroll_px_per_notch`). It then sends fractional wheel
+events per 60 Hz step (`scroll_notches_per_step = 200 / px_per_notch`) so every
+app travels `scroll_expected_px_per_step` ≈ 200 px per step: 120 steps over 2 s
 from a dedicated sender thread while capturing the thread crop at ~60 Hz on a
-deadline schedule.
+deadline schedule. `scroll_settle_ms` records how long one wheel event kept
+repainting after it moved (a jump settles in about one frame; an animated
+scroll shows 100+ ms).
 
-- **Linux**: `XTestFakeButtonEvent` button 5 press/release (fallback `xdotool
-  click 5`). Each step is one X11 wheel notch; toolkits translate that to their
-  own pixel delta, so it is **not** necessarily exactly 200 px. The Hemo Linux
-  host maps one notch to its wheel step; this is a known cross-platform caveat.
-- **macOS**: `CGEventCreateScrollWheelEvent2` in pixel units, `-200` per step.
-- **Windows**: `mouse_event(MOUSEEVENTF_WHEEL, ..., -200, ...)` per step.
+- **Linux**: `XTestFakeButtonEvent` button 5 press/release, repeated per step
+  (fallback `xdotool click 5`).
+- **macOS**: `CGEventCreateScrollWheelEvent2` in pixel units, `-200` per event.
+- **Windows**: `mouse_event(MOUSEEVENTF_WHEEL, ..., -200, ...)` per event.
 
 `scroll_fps` = consecutive captured frames whose mean abs RGB diff exceeds 1.0,
-divided by elapsed capture seconds. `scroll_blank_pct` = percentage of captured
-frames whose thread crop is a single uniform colour matching `#111318`
-(channel range ≤ 3, mean within 12 per channel). The achieved capture rate and
-wheel send rate are recorded (`scroll_capture_hz`, `scroll_send_hz`); if the
-capture loop is below 55 Hz (or fewer than 100 frames are captured),
+divided by elapsed capture seconds. A frame counts as **blank** when the
+longest contiguous band of unpainted `#111318` rows (≥ 90% of sampled pixels in
+the row within 12 per channel) covers at least 20% of the pane height
+(`scroll_blank_max_band_pct` records the worst band in the round). The achieved
+capture rate and notch rate are recorded (`scroll_capture_hz`, `scroll_send_hz`);
+if the capture loop is below 55 Hz (or fewer than 100 frames are captured),
 `scroll_fps_approximate` is `true`, the Markdown value gets a `*`, and a note is
-added. Limits: software compositors (llvmpipe/Xvfb, virtual GPUs) cap or distort
-frame rate — treat FPS as a lower bound on such machines; capture and send
-scheduling are best-effort Python threads.
+added. **On a virtualised host or a software GPU, scroll FPS and blank % are
+omitted** from the summary and Markdown (raw values remain in the rows) and the
+report states why. Limits: capture and send scheduling are best-effort Python
+threads; the calibration measures one event, so a non-linear wheel response
+would not be caught.
 
 ### 7. `download_size_mb` and `unpacked_bytes`
 
 Sizes are measured once per app after build:
 
-- **Hemo**: the release output directory `.hemo/<target>/release/messages`.
+- **Hemo**: Linux `.hemo/linux/release/messages` and Windows
+  `.hemo/windows/release/messages`; macOS the `Messages.app` bundle
+  (`.hemo/macos/release/messages/Messages.app`), not the folder with the DMG.
 - **Electron**: `bench/messages/electron/dist/Messages-<platform>-<arch>` (nothing excluded).
 - **Tauri**: the single release binary.
 - **Flutter**: the release bundle directory (`bundle`, `Release`, or `messages.app` on macOS).
@@ -357,9 +438,10 @@ macOS, `zip -r` on Windows (Python zipfile deflate fallback if the CLI is
 missing). `unpacked_bytes` sums regular file sizes (symlinks skipped); both
 bytes and MB (`1e6` bytes) are stored in the JSON and per-app metadata. OS
 provided runtimes (WebView2, WKWebView, WebKitGTK, system libraries) are not
-included because only the app folder/binary is archived. Build leftovers
-inside those folders (e.g. Hemo's generated sources in the release directory)
-are included by design.
+included because only the app folder/binary is archived; Tauri's download
+excludes the OS web engine, Electron bundles Chromium and Flutter bundles its
+engine. Build leftovers inside the measured folder (e.g. Hemo's generated
+sources in the Linux release directory, about 22 KB compressed) are included.
 
 ## Copying prebuilt apps from CI and running with `--prebuilt`
 
@@ -384,7 +466,7 @@ python3 bench/messages/run.py \
   --apps hemo,electron,tauri,flutter \
   --prebuilt \
   --apps-dir ~/messages-prebuilt \
-  --rounds 5 \
+  --rounds 8 \
   --out results.json --markdown report.md
 ```
 
@@ -404,8 +486,8 @@ Electron build to an Intel Mac).
 bash tools/build linux release examples/messages
 xvfb-run -a -s '-screen 0 1280x800x24' dbus-run-session -- bash -c '
   openbox >/dev/null 2>&1 & sleep 0.6
-  python3 bench/messages/run.py --platform linux --apps hemo --rounds 1 \
-    --idle-seconds 3 --out /tmp/r.json --markdown /tmp/r.md \
+  python3 bench/messages/run.py --platform linux --apps hemo --rounds 4 --warmup 0 \
+    --retries 0 --idle-seconds 3 --out /tmp/r.json --markdown /tmp/r.md \
     --debug-dir /tmp/messages-debug
 '
 ```

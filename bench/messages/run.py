@@ -99,10 +99,15 @@ SCROLL_CAPTURE_TARGET_HZ = 60.0
 SCROLL_APPROX_HZ = 55.0
 BLANK_RANGE_MAX = 3
 BLANK_MEAN_TOL = 12.0
+BLANK_BAND_MIN_PCT = 20.0
+THREAD_RANGE_MIN = 8.0
+SETTLE_DIFF = 1.0
+SCROLL_TARGET_PX_PER_STEP = 200.0
+SCROLL_SETTLE_TARGET_MS = 80.0
 
 FIRST_FRAME_TIMEOUT = 30.0
-OPEN_TIMEOUT = 5.0
-SEND_TIMEOUT = 1.5
+OPEN_TIMEOUT = 6.0
+SEND_TIMEOUT = 3.0
 
 ALL_APPS = ["hemo", "electron", "tauri", "flutter"]
 PLATFORMS = ["linux", "macos", "windows"]
@@ -121,7 +126,8 @@ SUMMARY_METRICS = [
 
 SOFTWARE_GPU_RE = re.compile(
     r"llvmpipe|lavapipe|softpipe|swiftshader|swrast|software rasterizer|"
-    r"microsoft basic render|basic display adapter|\bwarp\b|virgl",
+    r"microsoft basic render|basic display adapter|\bwarp\b|virgl|"
+    r"apple paravirtual|paravirtual device",
     re.I,
 )
 
@@ -289,6 +295,94 @@ def is_blank_background(frame: Frame, step: int = 8) -> bool:
         and abs(mg - BG_RGB[1]) <= BLANK_MEAN_TOL
         and abs(mb - BG_RGB[2]) <= BLANK_MEAN_TOL
     )
+
+
+def blank_band_pct(frame: Frame, row_step: int = 4, col_step: int = 8) -> float:
+    """Longest contiguous band of unpainted background rows, as % of crop height.
+
+    A row counts as background when at least 90% of its sampled pixels are within
+    BLANK_MEAN_TOL of #111318 on every channel. Partial holes (e.g. a half-empty
+    pane) therefore count, unlike the whole-pane uniformity test."""
+    ro, go, bo = frame.offsets()
+    raw = frame.raw
+    stride = frame.stride
+    w, h = frame.width, frame.height
+    bg = BG_RGB
+    tol = BLANK_MEAN_TOL
+    rows_total = 0
+    run = 0
+    best = 0
+    for y in range(0, h, row_step):
+        rows_total += 1
+        base = y * w * stride
+        n = 0
+        bg_n = 0
+        for x in range(0, w, col_step):
+            i = base + x * stride
+            n += 1
+            if (
+                abs(raw[i + ro] - bg[0]) <= tol
+                and abs(raw[i + go] - bg[1]) <= tol
+                and abs(raw[i + bo] - bg[2]) <= tol
+            ):
+                bg_n += 1
+        if n and bg_n >= n * 0.9:
+            run += 1
+            if run > best:
+                best = run
+        else:
+            run = 0
+    if rows_total == 0:
+        return 0.0
+    return best / rows_total * 100.0
+
+
+def is_blank_frame(frame: Frame) -> bool:
+    """True when a contiguous unpainted background band covers >= 20% of the crop."""
+    return blank_band_pct(frame) >= BLANK_BAND_MIN_PCT
+
+
+def row_profile(frame: Frame, col_step: int = 4) -> list[float]:
+    """Mean luminance per row, used to estimate scroll distance between frames."""
+    ro, go, bo = frame.offsets()
+    raw = frame.raw
+    stride = frame.stride
+    w, h = frame.width, frame.height
+    prof: list[float] = []
+    for y in range(h):
+        base = y * w * stride
+        total = 0
+        n = 0
+        for x in range(0, w, col_step):
+            i = base + x * stride
+            total += raw[i + ro] + raw[i + go] + raw[i + bo]
+            n += 1
+        prof.append(total / (n * 3.0) if n else 0.0)
+    return prof
+
+
+def estimate_vertical_shift(
+    a: list[float], b: list[float], max_shift: int = 300
+) -> tuple[int, float]:
+    """Find s >= 0 minimising sum |a[y+s] - b[y]| (content moved up by s rows)."""
+    h = min(len(a), len(b))
+    limit = min(max_shift, max(0, h - 60))
+    best_s = 0
+    best_err: Optional[float] = None
+    for s in range(0, limit + 1):
+        n = h - s
+        total = 0.0
+        count = 0
+        for y in range(0, n, 2):
+            total += abs(a[y + s] - b[y])
+            count += 1
+        if count == 0:
+            break
+        err = total / count
+        if best_err is None or err < best_err:
+            best_err = err
+            best_s = s
+    return best_s, (best_err if best_err is not None else 0.0)
 
 
 def frame_to_rgb_bytes(frame: Frame) -> bytes:
@@ -671,6 +765,15 @@ def detect_gpu(platform: str) -> tuple[Optional[str], Optional[str], Optional[bo
                 return name, "system_profiler", is_software_renderer(name)
         except Exception:
             pass
+        try:
+            res = run_cmd(["system_profiler", "SPDisplaysDataType"], timeout=15)
+            names = re.findall(r"(?:Chipset Model|Model|Graphics/Displays):\s*(.+)", res.stdout or "")
+            names = [n.strip() for n in names if n.strip() and "Graphics/Displays" not in n]
+            if names:
+                name = "; ".join(dict.fromkeys(names))
+                return name, "system_profiler text", is_software_renderer(name)
+        except Exception:
+            pass
         return None, "unavailable", None
     if platform == "windows":
         try:
@@ -741,13 +844,20 @@ def detect_os_release(platform: str) -> str:
 
 
 def detect_virtualized(platform: str) -> Optional[str]:
-    if platform == "linux" and shutil.which("systemd-detect-virt"):
+    if platform == "linux":
+        if shutil.which("systemd-detect-virt"):
+            try:
+                res = run_cmd(["systemd-detect-virt"], timeout=3)
+                val = (res.stdout or "").strip()
+                if val:
+                    return val
+            except Exception:
+                pass
         try:
-            res = run_cmd(["systemd-detect-virt"], timeout=3)
-            val = (res.stdout or "").strip()
-            if val:
-                return val
-        except Exception:
+            cpu = Path("/proc/cpuinfo").read_text(errors="replace")
+            if re.search(r"^flags\s*:.*\bhypervisor\b", cpu, re.M):
+                return "vm (hypervisor flag)"
+        except OSError:
             pass
     if platform == "macos":
         try:
@@ -757,7 +867,23 @@ def detect_virtualized(platform: str) -> Optional[str]:
                 return "vm" if val == "1" else "none"
         except Exception:
             pass
+        try:
+            res = run_cmd(["sysctl", "-n", "machdep.cpu.brand_string"], timeout=3)
+            if "virtual" in (res.stdout or "").lower():
+                return "vm"
+        except Exception:
+            pass
     return None
+
+
+def is_vm_or_software(meta: dict[str, Any]) -> tuple[bool, list[str]]:
+    reasons: list[str] = []
+    virt = meta.get("virtualized")
+    if virt and str(virt).lower() not in ("none", "0", "false"):
+        reasons.append(f"virtualised ({virt})")
+    if meta.get("software_gpu") is True:
+        reasons.append(f"software GPU ({meta.get('gpu_renderer') or 'unknown'})")
+    return bool(reasons), reasons
 
 
 def macos_logical_screen() -> Optional[tuple[int, int]]:
@@ -775,7 +901,10 @@ def macos_logical_screen() -> Optional[tuple[int, int]]:
 def git_commit_info(repo_root: Path) -> tuple[Optional[str], Optional[bool]]:
     try:
         sha = run_cmd(["git", "-C", str(repo_root), "rev-parse", "HEAD"], timeout=3).stdout.strip()
-        status = run_cmd(["git", "-C", str(repo_root), "status", "--porcelain"], timeout=3).stdout
+        status = run_cmd(
+            ["git", "-C", str(repo_root), "status", "--porcelain", "--untracked-files=no"],
+            timeout=3,
+        ).stdout
         return (sha or None, bool(status.strip()) if sha else None)
     except Exception:
         sha = os.environ.get("GITHUB_SHA") or None
@@ -886,9 +1015,13 @@ class PlatformBackend:
         self.x11: Optional[LinuxX11] = None
         self._x11_dpy = None
         self._xtst = None
+        self._xtest_ready = False
+        self._shift_keycode = 0
         self._cg = None
         self._last_pointer = (0.0, 0.0)
         self._quartz = None
+        self._libproc = None
+        self._responsibility_fn = None
         self._macos_window_method = ""
         self._macos_poll_interval = 0.005
 
@@ -898,10 +1031,10 @@ class PlatformBackend:
             if not os.environ.get("DISPLAY"):
                 raise MetricError("DISPLAY is not set; run under X11/Xvfb (see README)")
             self.x11 = LinuxX11()
-            self.detection_method = "xdotool search (--pid / --name filtered by _NET_WM_PID) + window-region diff vs baseline + non-uniform sidebar crop"
+            self.detection_method = "xdotool search (--pid / --name filtered by _NET_WM_PID) + window-region diff vs baseline + non-uniform sidebar and thread crops"
             cw, ch = content_size("linux")
             self.placement_method = f"xdotool windowmove 0 0 / windowsize {cw} {ch}; client origin from XTranslateCoordinates (xwininfo fallback)"
-            self.input_method = "xdotool mousemove/click/type/key (XTEST)"
+            self.input_method = "XTest in-process via libXtst (pointer motion, click, wheel, keys, typing); xdotool only for window lookup/placement"
             self.memory_method = "Linux /proc/<pid>/smaps_rollup Pss (psutil pss fallback)"
             self.size_method = "tar.xz preset 6"
             self._init_xtest()
@@ -921,11 +1054,19 @@ class PlatformBackend:
                     self._macos_window_method = "psutil fd heuristic + default centered bounds"
                     self._macos_poll_interval = 0.05
             self._init_macos_cg()
-            self.detection_method = f"{self._macos_window_method} + window-region diff vs baseline + non-uniform sidebar crop"
+            self._init_macos_proc()
+            self.detection_method = f"{self._macos_window_method} + window-region diff vs baseline + non-uniform sidebar and thread crops"
             cw, ch = content_size("macos")
             self.placement_method = f"rely on app default content {cw}x{ch}; read CGWindowList/System Events bounds and compute content origin (titlebar offset from measured outer height); optional System Events move"
             self.input_method = "Quartz CGEvent via ctypes CoreGraphics (mouse move/click/scroll/keyboard)"
-            self.memory_method = "macOS footprint -p phys_footprint (psutil uss fallback)"
+            self.memory_method = (
+                "macOS proc_pid_rusage ri_phys_footprint per process (footprint -p fallback); "
+                "tree = app + children + process group + bundle-path helpers + WebKit XPC helpers "
+                "whose responsible pid matches the app"
+                if self._libproc is not None
+                else "macOS footprint -p phys_footprint per process (psutil uss fallback); "
+                "tree = app + children + process group + bundle-path helpers"
+            )
             self.size_method = "ditto -c -k --sequesterRsrc --keepParent (ZIP)"
         elif platform == "windows":
             self.detection_method = "ctypes EnumWindows + GetWindowThreadProcessId + window-region diff vs baseline + non-uniform sidebar crop"
@@ -948,7 +1089,25 @@ class PlatformBackend:
             x11.XOpenDisplay.restype = ctypes.c_void_p
             x11.XOpenDisplay.argtypes = [ctypes.c_char_p]
             x11.XFlush.argtypes = [ctypes.c_void_p]
+            x11.XSync.argtypes = [ctypes.c_void_p, ctypes.c_int]
+            x11.XStringToKeysym.restype = ctypes.c_ulong
+            x11.XStringToKeysym.argtypes = [ctypes.c_char_p]
+            x11.XKeysymToKeycode.restype = ctypes.c_ubyte
+            x11.XKeysymToKeycode.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+            try:
+                x11.XkbKeycodeToKeysym.restype = ctypes.c_ulong
+                x11.XkbKeycodeToKeysym.argtypes = [
+                    ctypes.c_void_p, ctypes.c_ubyte, ctypes.c_int, ctypes.c_int,
+                ]
+            except Exception:
+                pass
             xtst.XTestFakeButtonEvent.argtypes = [
+                ctypes.c_void_p, ctypes.c_uint, ctypes.c_int, ctypes.c_ulong,
+            ]
+            xtst.XTestFakeMotionEvent.argtypes = [
+                ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_ulong,
+            ]
+            xtst.XTestFakeKeyEvent.argtypes = [
                 ctypes.c_void_p, ctypes.c_uint, ctypes.c_int, ctypes.c_ulong,
             ]
             dpy = x11.XOpenDisplay(None)
@@ -956,8 +1115,12 @@ class PlatformBackend:
                 self._x11_dpy = ctypes.c_void_p(dpy)
                 self._x11_lib = x11
                 self._xtst = xtst
+                shift_sym = x11.XStringToKeysym(b"Shift_L")
+                self._shift_keycode = int(x11.XKeysymToKeycode(self._x11_dpy, shift_sym))
+                self._xtest_ready = True
         except Exception:
             self._xtst = None
+            self._xtest_ready = False
 
     def _init_macos_cg(self) -> None:
         try:
@@ -1004,6 +1167,44 @@ class PlatformBackend:
             self._CGPoint = CGPoint
         except Exception:
             self._cg = None
+
+    def _init_macos_proc(self) -> None:
+        try:
+            libproc = ctypes.CDLL("/usr/lib/libproc.dylib")
+            libproc.proc_pid_rusage.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_void_p]
+            libproc.proc_pid_rusage.restype = ctypes.c_int
+            self._libproc = libproc
+        except Exception:
+            self._libproc = None
+        try:
+            lib = ctypes.CDLL("/usr/lib/libSystem.B.dylib")
+            fn = lib.responsibility_get_pid_responsible_for_pid
+            fn.argtypes = [ctypes.c_int]
+            fn.restype = ctypes.c_int
+            self._responsibility_fn = fn
+        except Exception:
+            self._responsibility_fn = None
+
+    def _macos_phys_footprint(self, pid: int) -> Optional[int]:
+        if self._libproc is None:
+            return None
+        try:
+            buf = ctypes.create_string_buffer(128)
+            rc = self._libproc.proc_pid_rusage(int(pid), 4, buf)
+            if rc != 0:
+                return None
+            val = int.from_bytes(buf.raw[72:80], "little")
+            return val if val > 0 else None
+        except Exception:
+            return None
+
+    def _macos_responsible_pid(self, pid: int) -> Optional[int]:
+        if self._responsibility_fn is None:
+            return None
+        try:
+            return int(self._responsibility_fn(int(pid)))
+        except Exception:
+            return None
 
     def _init_windows_dpi(self) -> None:
         try:
@@ -1065,8 +1266,11 @@ class PlatformBackend:
             except OSError:
                 pgid = None
             bundle_str = str(bundle_path) if bundle_path else None
+            app_resp = self._macos_responsible_pid(pid) if self.platform == "macos" else None
             try:
-                for proc in psutil.process_iter(["pid", "pgid", "create_time", "exe", "cmdline", "status"]):
+                for proc in psutil.process_iter(
+                    ["pid", "pgid", "create_time", "exe", "cmdline", "status", "name"]
+                ):
                     try:
                         info = proc.info
                         p = info["pid"]
@@ -1075,14 +1279,26 @@ class PlatformBackend:
                         if info.get("status") == psutil.STATUS_ZOMBIE:
                             continue
                         matched = False
+                        ct = info.get("create_time") or 0
                         if pgid is not None and pgid == pid and info.get("pgid") == pgid:
-                            ct = info.get("create_time") or 0
                             if ct >= launch_time - 2.0:
                                 matched = True
                         if not matched and self.platform == "macos" and bundle_str:
                             exe = info.get("exe") or ""
                             cmdline = " ".join(info.get("cmdline") or [])
                             if bundle_str in exe or bundle_str in cmdline:
+                                matched = True
+                        if not matched and self.platform == "macos" and app_resp is not None:
+                            # WKWebView XPC helpers (WebContent, Networking, GPU) are
+                            # spawned by launchd for the app: match by responsible pid
+                            # and a creation time at/after this launch, never another
+                            # app's (e.g. Safari's) helpers.
+                            name = info.get("name") or ""
+                            if (
+                                name.startswith("com.apple.WebKit.")
+                                and ct >= launch_time - 2.0
+                                and self._macos_responsible_pid(p) == app_resp
+                            ):
                                 matched = True
                         if matched:
                             procs[p] = proc
@@ -1118,6 +1334,9 @@ class PlatformBackend:
                 except Exception:
                     return None, "unavailable"
         if self.platform == "macos":
+            fast = self._macos_phys_footprint(pid)
+            if fast is not None:
+                return fast, "proc_pid_rusage ri_phys_footprint"
             if shutil.which("footprint"):
                 try:
                     res = run_cmd(["footprint", "-p", str(pid)], timeout=1.0)
@@ -1721,11 +1940,34 @@ class PlatformBackend:
             self._cg.CGEventPost(0, ev)
             self._cf.CFRelease(ev)
 
+    def _x11_keycode_for(self, char: str) -> tuple[int, bool]:
+        if not (0x20 <= ord(char) <= 0x7E):
+            raise MetricError(f"cannot type non-ASCII character {char!r} on Linux")
+        sym = ord(char)
+        code = int(self._x11_lib.XKeysymToKeycode(self._x11_dpy, sym))
+        if code == 0:
+            raise MetricError(f"no X11 keycode for character {char!r}")
+        need_shift = False
+        if hasattr(self._x11_lib, "XkbKeycodeToKeysym"):
+            try:
+                base = int(self._x11_lib.XkbKeycodeToKeysym(self._x11_dpy, code, 0, 0))
+                shifted = int(self._x11_lib.XkbKeycodeToKeysym(self._x11_dpy, code, 0, 1))
+                need_shift = base != sym and shifted == sym
+            except Exception:
+                need_shift = char.isupper()
+        return code, need_shift
+
     def move_pointer(self, x: float, y: float) -> None:
         self._last_pointer = (float(x), float(y))
         if self.platform == "linux":
+            if self._xtest_ready:
+                self._xtst.XTestFakeMotionEvent(
+                    self._x11_dpy, 0, int(round(x)), int(round(y)), 0
+                )
+                self._x11_lib.XFlush(self._x11_dpy)
+                return
             subprocess.run(
-                ["xdotool", "mousemove", "--sync", str(int(round(x))), str(int(round(y)))],
+                ["xdotool", "mousemove", str(int(round(x))), str(int(round(y)))],
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2,
             )
         elif self.platform == "macos":
@@ -1736,38 +1978,67 @@ class PlatformBackend:
             except Exception:
                 pass
 
-    def click_here(self) -> None:
+    def click_here(self) -> float:
+        """Click at the current pointer position; return when the press is delivered."""
         if self.platform == "linux":
+            if self._xtest_ready:
+                self._x11_lib.XSync(self._x11_dpy, 0)
+                t = time.perf_counter()
+                self._xtst.XTestFakeButtonEvent(self._x11_dpy, 1, 1, 0)
+                self._xtst.XTestFakeButtonEvent(self._x11_dpy, 1, 0, 0)
+                self._x11_lib.XFlush(self._x11_dpy)
+                return t
+            t = time.perf_counter()
             subprocess.run(
                 ["xdotool", "click", "1"],
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2,
             )
-        elif self.platform == "macos":
+            return t
+        if self.platform == "macos":
             x, y = self._last_pointer
+            t = time.perf_counter()
             self._macos_mouse_event(1, x, y)  # kCGEventLeftMouseDown
             time.sleep(0.01)
             self._macos_mouse_event(2, x, y)  # kCGEventLeftMouseUp
-        else:
-            try:
-                user32 = ctypes.windll.user32
-                user32.mouse_event(0x0002, 0, 0, 0, 0)  # LEFTDOWN
-                time.sleep(0.01)
-                user32.mouse_event(0x0004, 0, 0, 0, 0)  # LEFTUP
-            except Exception:
-                pass
+            return t
+        t = time.perf_counter()
+        try:
+            user32 = ctypes.windll.user32
+            user32.mouse_event(0x0002, 0, 0, 0, 0)  # LEFTDOWN
+            time.sleep(0.01)
+            user32.mouse_event(0x0004, 0, 0, 0, 0)  # LEFTUP
+        except Exception:
+            pass
+        return t
 
-    def click(self, x: float, y: float) -> None:
+    def click(self, x: float, y: float) -> float:
         self.move_pointer(x, y)
         time.sleep(0.03)
-        self.click_here()
+        return self.click_here()
 
-    def type_text(self, text: str) -> None:
+    def type_text(self, text: str) -> float:
         if self.platform == "linux":
+            if self._xtest_ready:
+                t = time.perf_counter()
+                for ch in text:
+                    code, need_shift = self._x11_keycode_for(ch)
+                    if need_shift and self._shift_keycode:
+                        self._xtst.XTestFakeKeyEvent(self._x11_dpy, self._shift_keycode, 1, 0)
+                    self._xtst.XTestFakeKeyEvent(self._x11_dpy, code, 1, 0)
+                    self._xtst.XTestFakeKeyEvent(self._x11_dpy, code, 0, 0)
+                    if need_shift and self._shift_keycode:
+                        self._xtst.XTestFakeKeyEvent(self._x11_dpy, self._shift_keycode, 0, 0)
+                    self._x11_lib.XFlush(self._x11_dpy)
+                    time.sleep(0.006)
+                    t = time.perf_counter()
+                return t
+            t = time.perf_counter()
             subprocess.run(
                 ["xdotool", "type", "--delay", "12", "--", text],
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5,
             )
-        elif self.platform == "macos":
+            return t
+        if self.platform == "macos":
             keycodes = {
                 "a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7,
                 "c": 8, "v": 9, "b": 11, "q": 12, "w": 13, "e": 14, "r": 15,
@@ -1777,6 +2048,7 @@ class PlatformBackend:
                 "j": 38, "'": 39, "k": 40, ";": 41, "\\": 42, ",": 43, "/": 44,
                 "n": 45, "m": 46, ".": 47, " ": 49,
             }
+            t = time.perf_counter()
             for ch in text:
                 if ch in keycodes and self._cg is not None:
                     kc = keycodes[ch]
@@ -1795,24 +2067,40 @@ class PlatformBackend:
                             self._cg.CGEventPost(0, ev)
                             self._cf.CFRelease(ev)
                         time.sleep(0.006)
-        else:
-            self._windows_send_unicode(text)
+                t = time.perf_counter()
+            return t
+        self._windows_send_unicode(text)
+        return time.perf_counter()
 
-    def press_enter(self) -> None:
+    def press_enter(self) -> float:
         if self.platform == "linux":
+            if self._xtest_ready:
+                code = int(self._x11_lib.XKeysymToKeycode(self._x11_dpy, 0xFF0D))
+                self._x11_lib.XSync(self._x11_dpy, 0)
+                t = time.perf_counter()
+                self._xtst.XTestFakeKeyEvent(self._x11_dpy, code, 1, 0)
+                self._xtst.XTestFakeKeyEvent(self._x11_dpy, code, 0, 0)
+                self._x11_lib.XFlush(self._x11_dpy)
+                return t
+            t = time.perf_counter()
             subprocess.run(
                 ["xdotool", "key", "Return"],
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2,
             )
-        elif self.platform == "macos":
+            return t
+        if self.platform == "macos":
+            t = time.perf_counter()
             self._macos_key_event(36, True)  # kVK_Return
             time.sleep(0.01)
             self._macos_key_event(36, False)
-        else:
-            self._windows_send_vk(0x0D)
+            return t
+        t = time.perf_counter()
+        self._windows_send_vk(0x0D)
+        return t
 
-    def press_key(self, name: str) -> None:
+    def press_key(self, name: str) -> float:
         """Press one named key: backspace, escape, delete or tab."""
+        keysyms = {"backspace": 0xFF08, "escape": 0xFF1B, "delete": 0xFFFF, "tab": 0xFF09}
         keys = {
             "backspace": ("BackSpace", 51, 0x08),
             "escape": ("Escape", 53, 0x1B),
@@ -1823,16 +2111,29 @@ class PlatformBackend:
             raise MetricError(f"unknown key {name}")
         xkey, mac_kc, vk = keys[name]
         if self.platform == "linux":
+            if self._xtest_ready:
+                code = int(self._x11_lib.XKeysymToKeycode(self._x11_dpy, keysyms[name]))
+                self._x11_lib.XSync(self._x11_dpy, 0)
+                t = time.perf_counter()
+                self._xtst.XTestFakeKeyEvent(self._x11_dpy, code, 1, 0)
+                self._xtst.XTestFakeKeyEvent(self._x11_dpy, code, 0, 0)
+                self._x11_lib.XFlush(self._x11_dpy)
+                return t
+            t = time.perf_counter()
             subprocess.run(
                 ["xdotool", "key", xkey],
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2,
             )
-        elif self.platform == "macos":
+            return t
+        if self.platform == "macos":
+            t = time.perf_counter()
             self._macos_key_event(mac_kc, True)
             time.sleep(0.01)
             self._macos_key_event(mac_kc, False)
-        else:
-            self._windows_send_vk(vk)
+            return t
+        t = time.perf_counter()
+        self._windows_send_vk(vk)
+        return t
 
     def resize_client(
         self, win: WindowInfo, pid: int, w: int, h: int
@@ -2139,7 +2440,7 @@ def resolve_app_paths(
             size_rel = ".hemo/linux/release/messages"
         elif platform == "macos":
             exe_rel = ".hemo/macos/release/messages/Messages.app/Contents/MacOS/Messages"
-            size_rel = ".hemo/macos/release/messages"
+            size_rel = ".hemo/macos/release/messages/Messages.app"
         else:
             exe_rel = ".hemo/windows/release/messages/Messages.exe"
             size_rel = ".hemo/windows/release/messages"
@@ -2453,12 +2754,16 @@ def wait_for_first_frame(
             )
             diff = mean_abs_diff(base_crop, frame, step=8)
             nonblank = frame_range_rgb(frame, step=8) > 6.0
-            sidebar = backend.shot.logical_crop(frame, *layout(backend.platform)["sidebar_crop"])
+            geo = layout(backend.platform)
+            sidebar = backend.shot.logical_crop(frame, *geo["sidebar_crop"])
             sidebar_nonuniform = frame_range_rgb(sidebar, step=4) > SIDEBAR_RANGE_MIN
+            thread = backend.shot.logical_crop(frame, *geo["thread_rect"])
+            thread_nonuniform = frame_range_rgb(thread, step=4) > THREAD_RANGE_MIN
             if (
                 diff > FIRST_FRAME_BASELINE_DIFF
                 and nonblank
                 and sidebar_nonuniform
+                and thread_nonuniform
             ):
                 t_first = time.perf_counter()
                 return win, t_first, frame
@@ -2470,23 +2775,75 @@ def wait_for_first_frame(
     )
 
 
-def poll_thread_change(
+def poll_thread_settled(
     backend: PlatformBackend,
     win: WindowInfo,
     baseline: Frame,
     timeout: float,
     threshold: float = OPEN_DIFF_THRESHOLD,
-) -> tuple[Optional[float], Optional[Frame], float]:
+) -> dict[str, Any]:
+    """Wait for the thread pane to change and paint a settled, non-blank frame.
+
+    Same rule for every app: the first frame whose crop differs from `baseline`
+    marks the change, then the settled frame is the first non-blank frame that is
+    followed by another non-blank frame within SETTLE_DIFF. This skips
+    transitional frames (for example a cleared pane before bubbles paint)."""
     deadline = time.perf_counter() + timeout
     last_diff = 0.0
+    first_change_t: Optional[float] = None
+    first_change_frame: Optional[Frame] = None
+    prev_nonblank: Optional[Frame] = None
+    settled_t: Optional[float] = None
+    settled_frame: Optional[Frame] = None
+    settled_diff = 0.0
     while time.perf_counter() < deadline:
+        now = time.perf_counter()
         frame = grab_thread(backend, win)
         d = mean_abs_diff(baseline, frame, step=8)
         last_diff = d
-        if d > threshold:
-            return time.perf_counter(), frame, d
-        time.sleep(0.005)
-    return None, None, last_diff
+        blank = is_blank_frame(frame)
+        if first_change_t is None and d > threshold:
+            first_change_t = now
+            first_change_frame = frame
+        if first_change_t is not None:
+            if blank:
+                prev_nonblank = None
+            else:
+                if (
+                    prev_nonblank is not None
+                    and mean_abs_diff(prev_nonblank, frame, step=8) <= SETTLE_DIFF
+                ):
+                    settled_t = time.perf_counter()
+                    settled_frame = frame
+                    settled_diff = d
+                    break
+                prev_nonblank = frame
+        time.sleep(0.004)
+    return {
+        "settled": settled_frame is not None and settled_t is not None,
+        "t_settled": settled_t,
+        "t_first_change": first_change_t,
+        "frame": settled_frame,
+        "first_frame": first_change_frame,
+        "diff": settled_diff,
+        "last_diff": last_diff,
+        "timed_out": settled_frame is None,
+    }
+
+
+def settle_thread_frame(
+    backend: PlatformBackend, win: WindowInfo, timeout: float = 1.0
+) -> tuple[Frame, bool]:
+    """Wait until two consecutive thread frames differ by <= SETTLE_DIFF."""
+    deadline = time.perf_counter() + timeout
+    prev = grab_thread(backend, win)
+    while time.perf_counter() < deadline:
+        time.sleep(0.012)
+        frame = grab_thread(backend, win)
+        if mean_abs_diff(prev, frame, step=8) <= SETTLE_DIFF:
+            return frame, True
+        prev = frame
+    return prev, False
 
 
 def poll_subtitle_change(
@@ -2508,26 +2865,41 @@ def poll_subtitle_change(
 
 
 def send_wheel_steps(
-    backend: PlatformBackend, steps: int, duration: float, result: dict[str, Any], go: threading.Event
+    backend: PlatformBackend,
+    steps: int,
+    duration: float,
+    notches_per_step: float,
+    result: dict[str, Any],
+    go: threading.Event,
 ) -> None:
     go.wait(timeout=2.0)
     start = time.perf_counter()
     times: list[float] = []
     errors: list[str] = []
+    acc = 0.0
+    sent = 0
     for i in range(steps):
         target = start + (i * duration / steps)
         wait = target - time.perf_counter()
         if wait > 0:
             time.sleep(wait)
+        acc += notches_per_step
+        k = int(acc)
+        acc -= k
+        if k <= 0:
+            continue
         t = time.perf_counter()
-        try:
-            backend.wheel_step()
-        except Exception as exc:
-            if len(errors) < 5:
-                errors.append(f"{type(exc).__name__}: {exc}")
+        for _ in range(k):
+            try:
+                backend.wheel_step()
+                sent += 1
+            except Exception as exc:
+                if len(errors) < 5:
+                    errors.append(f"{type(exc).__name__}: {exc}")
         times.append(t)
     result["times"] = times
     result["errors"] = errors
+    result["notches_sent"] = sent
     result["end"] = time.perf_counter()
 
 
@@ -2552,6 +2924,7 @@ def measure_scroll(
             break
         time.sleep(0.01)
     time.sleep(0.08)
+    frame_top, _ = settle_thread_frame(backend, win, timeout=0.8)
 
     cx, cy = client_point(win, *geo["thread_center"])
     backend.move_pointer(cx, cy)
@@ -2563,13 +2936,56 @@ def measure_scroll(
         debug_dir / f"r{round_no}_{app_name}_scroll_start.png" if debug_dir else Path(),
     )
 
+    # Calibrate wheel distance: one wheel step, measure how far the content moved,
+    # then send fractional notches per 60 Hz step so every app travels the same
+    # SCROLL_TARGET_PX_PER_STEP pixels per step.
+    calib: dict[str, Any] = {
+        "px_per_notch": None,
+        "notches_per_step": 1.0,
+        "expected_px_per_step": None,
+        "settle_ms": None,
+        "ok": False,
+    }
+    try:
+        backend.wheel_step()
+    except Exception as exc:
+        calib["error"] = f"{type(exc).__name__}: {exc}"
+    cal_deadline = time.perf_counter() + 0.8
+    prev_cal = frame_top
+    moved_at: Optional[float] = None
+    frame_cal: Optional[Frame] = None
+    while time.perf_counter() < cal_deadline:
+        time.sleep(0.004)
+        fr = grab_thread(backend, win)
+        if moved_at is None and mean_abs_diff(frame_top, fr, step=8) > SCROLL_DIFF_THRESHOLD:
+            moved_at = time.perf_counter()
+        if moved_at is not None and mean_abs_diff(prev_cal, fr, step=8) <= SETTLE_DIFF:
+            frame_cal = fr
+            break
+        prev_cal = fr
+    if frame_cal is not None and moved_at is not None:
+        settle_ms = (time.perf_counter() - moved_at) * 1000.0
+        shift, err = estimate_vertical_shift(row_profile(frame_top), row_profile(frame_cal))
+        calib["settle_ms"] = settle_ms
+        calib["corr_err"] = err
+        if shift > 0:
+            calib["px_per_notch"] = shift
+            nps = SCROLL_TARGET_PX_PER_STEP / float(shift)
+            nps = max(0.05, min(25.0, nps))
+            calib["notches_per_step"] = nps
+            calib["expected_px_per_step"] = shift * nps
+            calib["ok"] = True
+    notches_per_step = float(calib["notches_per_step"])
+
     steps = 120
     duration = 2.0
     period = 1.0 / SCROLL_CAPTURE_TARGET_HZ
     result: dict[str, Any] = {}
     go = threading.Event()
     sender = threading.Thread(
-        target=send_wheel_steps, args=(backend, steps, duration, result, go), daemon=True
+        target=send_wheel_steps,
+        args=(backend, steps, duration, notches_per_step, result, go),
+        daemon=True,
     )
     sender.start()
     start = time.perf_counter()
@@ -2578,6 +2994,7 @@ def measure_scroll(
     frames = 0
     distinct = 0
     blank = 0
+    max_band = 0.0
     prev: Optional[Frame] = None
     first_ts: Optional[float] = None
     last_ts: Optional[float] = None
@@ -2596,7 +3013,10 @@ def measure_scroll(
             first_ts = t
         last_ts = t
         frames += 1
-        if is_blank_background(frame, step=8):
+        band = blank_band_pct(frame)
+        if band > max_band:
+            max_band = band
+        if band >= BLANK_BAND_MIN_PCT:
             blank += 1
         if prev is not None and mean_abs_diff(prev, frame, step=8) > SCROLL_DIFF_THRESHOLD:
             distinct += 1
@@ -2606,27 +3026,33 @@ def measure_scroll(
             next_t = time.perf_counter()
 
     sender.join(timeout=2.0)
-    sender_times = result.get("times") or []
+    notches_sent = result.get("notches_sent") or 0
     elapsed = (last_ts - first_ts) if (first_ts is not None and last_ts is not None and last_ts > first_ts) else 0.0
     capture_hz = ((frames - 1) / elapsed) if (frames > 1 and elapsed > 0) else 0.0
-    send_hz = 0.0
-    if len(sender_times) >= 2 and sender_times[-1] > sender_times[0]:
-        send_hz = (len(sender_times) - 1) / (sender_times[-1] - sender_times[0])
+    notch_hz = (notches_sent / duration) if duration > 0 else 0.0
     fps = (distinct / elapsed) if (elapsed > 0) else None
     blank_pct = (blank / frames * 100.0) if frames > 0 else None
     approximate = bool(capture_hz < SCROLL_APPROX_HZ or frames < 100)
     return {
         "scroll_fps": fps,
         "scroll_blank_pct": blank_pct,
+        "scroll_blank_max_band_pct": max_band if frames else None,
         "scroll_frames": frames,
         "scroll_distinct_frames": distinct,
         "scroll_blank_frames": blank,
         "scroll_elapsed_s": elapsed,
         "scroll_capture_hz": capture_hz,
-        "scroll_send_hz": send_hz,
+        "scroll_send_hz": notch_hz,
         "scroll_fps_approximate": approximate,
         "scroll_top_click_moved": moved,
         "scroll_send_errors": result.get("errors") or [],
+        "scroll_notches_sent": notches_sent,
+        "scroll_px_per_notch": calib.get("px_per_notch"),
+        "scroll_notches_per_step": notches_per_step,
+        "scroll_expected_px_per_step": calib.get("expected_px_per_step"),
+        "scroll_settle_ms": calib.get("settle_ms"),
+        "scroll_calibration_ok": calib.get("ok", False),
+        "scroll_calibration_error": calib.get("error"),
     }
 
 
@@ -2660,9 +3086,21 @@ def measure_run(
         "unpacked_bytes": sizes.get("unpacked_bytes"),
         "unpacked_mb": sizes.get("unpacked_mb"),
         "launch_memory_breakdown": None,
+        "launch_memory_method": None,
         "open_10k_verified": None,
+        "open_10k_first_change_ms": None,
         "send_verified": None,
+        "send_first_change_ms": None,
         "scroll_fps_approximate": None,
+        "scroll_blank_max_band_pct": None,
+        "scroll_px_per_notch": None,
+        "scroll_notches_per_step": None,
+        "scroll_notches_sent": None,
+        "scroll_expected_px_per_step": None,
+        "scroll_settle_ms": None,
+        "scroll_calibration_ok": None,
+        "peak_memory_method": None,
+        "idle_focus": None,
         "status": "failed",
         "notes": [],
         "errors": [],
@@ -2753,6 +3191,7 @@ def measure_run(
             raise MetricError("launch memory unavailable: no live app processes")
         row["launch_memory_mb"] = mem["mb"]
         row["launch_memory_breakdown"] = mem["processes"]
+        row["launch_memory_method"] = mem.get("method")
 
         # Open 10k chat.
         before_thread = grab_thread(backend, win)
@@ -2760,22 +3199,26 @@ def measure_run(
         rx, ry = client_point(win, *geo["row_centers"][1])
         backend.move_pointer(rx, ry)
         time.sleep(0.04)
-        t_click = time.perf_counter()
-        backend.click_here()
-        t_changed, changed_frame, changed_diff = poll_thread_change(
-            backend, win, before_thread, OPEN_TIMEOUT
-        )
-        if t_changed is None or changed_frame is None:
+        t_click = backend.click_here()
+        settled = poll_thread_settled(backend, win, before_thread, OPEN_TIMEOUT)
+        if not settled["settled"] or settled["frame"] is None:
             raise MetricError(
-                f"open 10k chat: thread did not change within {OPEN_TIMEOUT:.0f}s "
-                f"(last diff {changed_diff:.2f})"
+                f"open 10k chat: no settled painted thread within {OPEN_TIMEOUT:.0f}s "
+                f"(first_change={'yes' if settled['t_first_change'] else 'no'}, "
+                f"last diff {settled['last_diff']:.2f})"
             )
-        open_ms = (t_changed - t_click) * 1000.0
+        changed_frame = settled["frame"]
+        open_ms = (settled["t_settled"] - t_click) * 1000.0
+        row["open_10k_first_change_ms"] = (
+            (settled["t_first_change"] - t_click) * 1000.0
+            if settled["t_first_change"] is not None
+            else None
+        )
         header_ok, header_diff = poll_subtitle_change(
             backend, win, before_header, 0.6
         )
         thread_not_blank = (
-            not is_blank_background(changed_frame, step=8)
+            not is_blank_frame(changed_frame)
             and frame_range_rgb(changed_frame, step=8) > 6.0
         )
         row["screenshots"]["10k"] = save_debug_png(
@@ -2810,6 +3253,23 @@ def measure_run(
             row["scroll_capture_hz"] = scroll_result.get("scroll_capture_hz")
             row["scroll_send_hz"] = scroll_result.get("scroll_send_hz")
             row["scroll_top_click_moved"] = scroll_result.get("scroll_top_click_moved")
+            row["scroll_blank_max_band_pct"] = scroll_result.get("scroll_blank_max_band_pct")
+            row["scroll_px_per_notch"] = scroll_result.get("scroll_px_per_notch")
+            row["scroll_notches_per_step"] = scroll_result.get("scroll_notches_per_step")
+            row["scroll_notches_sent"] = scroll_result.get("scroll_notches_sent")
+            row["scroll_expected_px_per_step"] = scroll_result.get("scroll_expected_px_per_step")
+            row["scroll_settle_ms"] = scroll_result.get("scroll_settle_ms")
+            row["scroll_calibration_ok"] = scroll_result.get("scroll_calibration_ok")
+            if not scroll_result.get("scroll_calibration_ok"):
+                errors.append(
+                    "scroll calibration failed: one wheel step did not move the thread "
+                    "measurably; fell back to one step per wheel event"
+                )
+            elif scroll_result.get("scroll_settle_ms") and scroll_result["scroll_settle_ms"] > SCROLL_SETTLE_TARGET_MS:
+                notes.append(
+                    f"scroll step settled after {scroll_result['scroll_settle_ms']:.0f} ms "
+                    f"(jump target {SCROLL_SETTLE_TARGET_MS:.0f} ms)"
+                )
             if scroll_result.get("scroll_send_errors"):
                 notes.append(
                     "wheel send errors: " + "; ".join(scroll_result["scroll_send_errors"])
@@ -2845,17 +3305,19 @@ def measure_run(
         )
         backend.type_text("bench ping")
         time.sleep(0.15)
-        backend.press_enter()
-        t_sent = time.perf_counter()
-        t_send_change, after_send_frame, send_diff = poll_thread_change(
+        t_sent = backend.press_enter()
+        send_settled = poll_thread_settled(
             backend, win, before_send, SEND_TIMEOUT, threshold=SCROLL_DIFF_THRESHOLD
         )
-        send_verified = t_send_change is not None and after_send_frame is not None
+        after_send_frame = send_settled["frame"]
+        send_verified = bool(send_settled["settled"] and after_send_frame is not None)
         row["send_verified"] = send_verified
+        if send_settled["t_first_change"] is not None:
+            row["send_first_change_ms"] = (send_settled["t_first_change"] - t_sent) * 1000.0
         if not send_verified:
             errors.append(
-                f"send not verified: thread crop did not change within {SEND_TIMEOUT:.1f}s "
-                f"(last diff {send_diff:.2f})"
+                f"send not verified: no settled thread within {SEND_TIMEOUT:.1f}s "
+                f"(last diff {send_settled['last_diff']:.2f})"
             )
         row["screenshots"]["after_send"] = save_debug_png(
             backend, debug_dir, debug_dir / f"r{round_no}_{app}_after_send.png" if debug_dir else Path()
@@ -2879,6 +3341,9 @@ def measure_run(
                 row["process_count_at_peak"] = sampler.max_process_count
                 row["peak_memory_samples"] = sampler.samples
                 row["peak_memory_interval_ms"] = sampler.achieved_interval_ms()
+                row["peak_memory_method"] = (
+                    f"sampled every {sampler.interval * 1000:.0f} ms (tree {backend.memory_method})"
+                )
                 peak_valid = True
                 if sampler.achieved_interval_ms() and sampler.achieved_interval_ms() > 150.0:
                     notes.append(
@@ -2890,7 +3355,12 @@ def measure_run(
             else:
                 errors.append("peak memory unavailable: sampler collected no samples")
 
-        # Idle CPU: 3 s settle, then sum process-tree CPU over --idle-seconds.
+        # Idle CPU: click a neutral header spot so no text input has focus (a
+        # blinking caret would be counted for apps that blink and not for Hemo),
+        # 3 s settle, then sum process-tree CPU over --idle-seconds.
+        hx, hy = client_point(win, 150.0, 32.0)
+        backend.click(hx, hy)
+        row["idle_focus"] = "none (clicked thread header)"
         time.sleep(3.0)
         cpu0, count0 = backend.tree_cpu_seconds(proc.pid, launch_wall, app_paths.bundle_path)
         t_i0 = time.perf_counter()
@@ -2923,6 +3393,11 @@ def measure_run(
     except Exception as exc:
         errors.append(f"{type(exc).__name__}: {exc}")
     finally:
+        if row["status"] not in ("ok", "partial"):
+            partial_metrics = [
+                row[k] for k in SUMMARY_METRICS if safe_float(row.get(k)) is not None
+            ]
+            row["status"] = "partial" if partial_metrics else "failed"
         if sampler is not None:
             try:
                 sampler.stop()
@@ -3003,6 +3478,9 @@ def collect_metadata(
         "machine": args.machine or socket.gethostname(),
         "hostname": socket.gethostname(),
         "rounds": args.rounds,
+        "warmup_rounds": getattr(args, "warmup", 0),
+        "retries": getattr(args, "retries", 0),
+        "rounds_balanced": (args.rounds % len(args.apps) == 0),
         "seed": args.seed,
         "idle_seconds": args.idle_seconds,
         "skip_scroll": bool(args.skip_scroll),
@@ -3022,17 +3500,32 @@ def collect_metadata(
     }
 
 
-def summarize(rows: list[dict[str, Any]], apps: list[str]) -> dict[str, Any]:
-    summary: dict[str, Any] = {"apps": {}, "successful_runs": 0, "failed_runs": 0}
+def min_required_n(rounds: int) -> int:
+    """Minimum number of runs a metric needs: ceil(0.75 * rounds), at least 3."""
+    return max(3, (rounds * 3 + 3) // 4)
+
+
+def summarize(
+    rows: list[dict[str, Any]], apps: list[str], min_n: int
+) -> dict[str, Any]:
+    summary: dict[str, Any] = {
+        "apps": {},
+        "min_n": min_n,
+        "ok_runs": 0,
+        "partial_runs": 0,
+        "failed_runs": 0,
+        "retried_runs": 0,
+    }
     for app in apps:
         app_rows = [r for r in rows if r["app"] == app]
-        successful = [r for r in app_rows if r.get("status") in ("ok", "partial")]
+        ok = [r for r in app_rows if r.get("status") == "ok"]
+        partial = [r for r in app_rows if r.get("status") == "partial"]
         failed = [r for r in app_rows if r.get("status") not in ("ok", "partial")]
         metrics: dict[str, Any] = {}
         for metric in SUMMARY_METRICS:
             vals = [
                 float(r[metric])
-                for r in successful
+                for r in app_rows
                 if safe_float(r.get(metric)) is not None
             ]
             if vals:
@@ -3041,17 +3534,28 @@ def summarize(rows: list[dict[str, Any]], apps: list[str]) -> dict[str, Any]:
                     "min": min(vals),
                     "max": max(vals),
                     "n": len(vals),
+                    "sufficient": len(vals) >= min_n,
                 }
             else:
-                metrics[metric] = {"median": None, "min": None, "max": None, "n": 0}
+                metrics[metric] = {
+                    "median": None,
+                    "min": None,
+                    "max": None,
+                    "n": 0,
+                    "sufficient": False,
+                }
         summary["apps"][app] = {
             "runs": len(app_rows),
-            "successful_runs": len(successful),
+            "ok_runs": len(ok),
+            "partial_runs": len(partial),
             "failed_runs": len(failed),
+            "retried_runs": sum(1 for r in app_rows if r.get("retried")),
             "metrics": metrics,
         }
-        summary["successful_runs"] += len(successful)
+        summary["ok_runs"] += len(ok)
+        summary["partial_runs"] += len(partial)
         summary["failed_runs"] += len(failed)
+        summary["retried_runs"] += sum(1 for r in app_rows if r.get("retried"))
     return summary
 
 
@@ -3070,40 +3574,51 @@ def build_markdown(
     gpu = meta.get("gpu_renderer") or "unknown"
     if meta.get("software_gpu") is True:
         gpu = f"{gpu} (software)"
+    virt = meta.get("virtualized") or "unknown"
+    scroll_omitted = bool(summary.get("scroll_omitted_reason"))
+    min_n = summary.get("min_n") or min_required_n(meta.get("rounds") or 1)
+    rounds = meta.get("rounds")
     lines = [
         "# Messages benchmark results",
         "",
         f"Machine: {meta.get('machine')} · OS: {meta.get('os_release')} "
         f"({meta.get('kernel')}, {meta.get('arch')}) · CPU: {meta.get('cpu_model') or 'unknown'} · "
-        f"RAM: {fmt_metric(meta.get('ram_mb'), 0)} MB · GPU: {gpu} · Commit: {commit} · "
-        f"Rounds: {meta.get('rounds')} · Seed: {meta.get('seed')} · "
+        f"RAM: {fmt_metric(meta.get('ram_mb'), 0)} MB · GPU: {gpu} · Virtualised: {virt} · "
+        f"Commit: {commit} · Rounds: {rounds} · Seed: {meta.get('seed')} · "
         f"Runner: {meta.get('runner_version')} · Date: {meta.get('timestamp')}",
         "",
-        "MB = 1,000,000 bytes (decimal). Values are medians across successful runs "
-        "(min–max in parentheses when n > 1). Missing values are shown as —.",
+        "MB = 1,000,000 bytes (decimal). Values are medians with min–max across every run "
+        f"that produced the metric; a metric is reported only when n ≥ {min_n} of {rounds} rounds "
+        "(otherwise shown as — (n=X)). Missing values are shown as —.",
         "",
     ]
-    if meta.get("software_gpu") is True:
+    if scroll_omitted:
         lines.append(
-            f"> Warning: software GPU renderer detected ({meta.get('gpu_renderer')}). "
-            "GPU-accelerated numbers on real hardware may differ, and scroll FPS on a "
-            "software compositor is a lower bound."
+            f"> Scroll FPS and scroll blank % are omitted: {summary.get('scroll_omitted_reason')}. "
+            "Raw values stay in the JSON."
         )
+        lines.append("")
+    elif meta.get("software_gpu") is True or meta.get("virtualized") not in (None, "none", "0"):
         lines.append("")
     lines.append(
         "| App | Launch to first frame (ms) | Launch memory (MB) | Open 10k chat (ms) | "
         "Peak memory (MB) | Idle CPU (%) | Scroll FPS | Scroll blank (%) | "
-        "Download (MB) | Unpacked (MB) | Runs |"
+        "Download (MB) | Unpacked (MB) | Runs ok/part/fail |"
     )
     lines.append("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
 
     def cell(stats: dict[str, Any], digits: int = 1, suffix: str = "") -> str:
         med = stats.get("median")
-        if med is None:
+        n = stats.get("n", 0)
+        if med is None or stats.get("omitted"):
             return "—"
+        if stats.get("sufficient") is False:
+            return f"— (n={n})"
         text = f"{med:.{digits}f}{suffix}"
-        if stats.get("n", 0) > 1:
+        if n > 1:
             text += f" ({stats['min']:.{digits}f}–{stats['max']:.{digits}f})"
+        if rounds and n < rounds:
+            text += f" [n={n}]"
         return text
 
     for app in apps:
@@ -3122,16 +3637,98 @@ def build_markdown(
             f"{cell(m['peak_memory_mb'], 1)} | {cell(m['idle_cpu_pct'], 2)} | "
             f"{fps_cell} | {cell(m['scroll_blank_pct'], 1)} | "
             f"{cell(m['download_size_mb'], 2)} | {fmt_metric(unpacked_mb, 2)} | "
-            f"{s['successful_runs']}/{s['runs']} |"
+            f"{s['ok_runs']}/{s['partial_runs']}/{s['failed_runs']} |"
         )
-    any_approx = any(
-        r.get("scroll_fps_approximate") for r in rows
-    )
-    if any_approx:
+    any_approx = any(r.get("scroll_fps_approximate") for r in rows)
+    if any_approx and not scroll_omitted:
         lines.append("")
         lines.append(
             "* Scroll FPS is approximate: the capture loop achieved less than 55 Hz "
             "(or fewer than 100 frames)."
+        )
+
+    # Scroll calibration table.
+    lines.append("")
+    lines.append("## Scroll calibration")
+    lines.append("")
+    lines.append(
+        "Each app is calibrated before the timed scroll: one wheel event is sent and "
+        "the thread shift is measured by row-profile cross-correlation, then fractional "
+        "wheel events per 60 Hz step are sent so every app travels 200 px per step "
+        "(120 steps over 2 s)."
+    )
+    lines.append("")
+    lines.append(
+        "| App | px per wheel event | wheel events per step | px per step | step settle (ms) | "
+        "capture Hz | max blank band (%) | distinct frames |"
+    )
+    lines.append("|---|---:|---:|---:|---:|---:|---:|---:|")
+
+    def med_of(app: str, key: str) -> Optional[float]:
+        vals = [
+            float(r[key])
+            for r in rows
+            if r.get("app") == app and safe_float(r.get(key)) is not None
+        ]
+        return statistics.median(vals) if vals else None
+
+    for app in apps:
+        px_notch = med_of(app, "scroll_px_per_notch")
+        nps = med_of(app, "scroll_notches_per_step")
+        pxs = med_of(app, "scroll_expected_px_per_step")
+        settle = med_of(app, "scroll_settle_ms")
+        cap = med_of(app, "scroll_capture_hz")
+        band = med_of(app, "scroll_blank_max_band_pct")
+        dist = med_of(app, "scroll_distinct_frames")
+        lines.append(
+            f"| {app} | {fmt_metric(px_notch, 0)} | {fmt_metric(nps, 2)} | "
+            f"{fmt_metric(pxs, 0)} | {fmt_metric(settle, 0)} | {fmt_metric(cap, 1)} | "
+            f"{fmt_metric(band, 1)} | {fmt_metric(dist, 0)} |"
+        )
+    lines.append("")
+    lines.append("## Notes")
+    lines.append("")
+    lines.append(
+        f"- Memory: launch and peak sum the whole process tree ({meta.get('memory_method')}). "
+        "Peak memory is sampled every 100 ms from launch through opening the 10k chat, "
+        "scrolling and sending; per-round achieved intervals are in the JSON "
+        "(`peak_memory_interval_ms`)."
+    )
+    lines.append(
+        "- Size: download is the compressed release payload ("
+        f"{meta.get('size_method')}); unpacked is the installed bytes. Tauri uses the "
+        "OS-provided WebKit (WKWebView / WebKitGTK) and its download excludes the web engine; "
+        "Electron bundles Chromium; Flutter bundles its engine; Hemo links the OS toolkits."
+    )
+    if meta.get("platform") == "linux":
+        lines.append(
+            "- Electron is launched with `--no-sandbox` on Linux (the packaged "
+            "`chrome-sandbox` helper is not setuid on CI)."
+        )
+    lines.append(
+        "- Idle CPU is measured with no text input focused (the thread header is clicked "
+        "first) so a blinking caret does not count for some apps and not others."
+    )
+    lines.append(
+        "- Launch to first frame requires the sidebar and the thread pane to be painted. "
+        "Open 10k chat is timed from the click press being delivered to the first settled "
+        "non-blank thread frame (two consecutive painted frames within 1.0 diff), same rule "
+        "for every app."
+    )
+    lines.append(
+        "- Scroll: a frame counts as blank when a contiguous unpainted background band "
+        "covers at least 20% of the message pane; FPS is distinct visual updates per second."
+    )
+    lines.append(
+        f"- Rules: {meta.get('warmup_rounds', 0)} unmeasured warm-up launch per app; a round "
+        f"that is not ok is retried once (max {meta.get('retries', 0)}); partial runs keep the "
+        "metrics they measured; medians use every run with a value; no outlier trimming; "
+        "no minimum-run substitution."
+    )
+    if meta.get("rounds_balanced") is False:
+        lines.append(
+            "- Warning: the round count is not a multiple of the app count, so position "
+            "balance is incomplete."
         )
     failed_notes = []
     for app in apps:
@@ -3140,6 +3737,8 @@ def build_markdown(
         for r in app_rows:
             for e in r.get("errors") or []:
                 errs.append(f"round {r['round']}: {e}")
+            if r.get("retry_errors"):
+                errs.append(f"round {r['round']} retry: " + "; ".join(r["retry_errors"]))
         if errs:
             failed_notes.append(f"- **{app}**: " + "; ".join(errs))
     if failed_notes:
@@ -3155,20 +3754,23 @@ def print_summary(summary: dict[str, Any], apps: list[str], out_path: Path) -> N
     for app in apps:
         s = summary["apps"][app]
         print(
-            f"{app}: {s['successful_runs']} succeeded, {s['failed_runs']} failed "
-            f"({s['runs']} runs)"
+            f"{app}: {s['ok_runs']} ok, {s['partial_runs']} partial, {s['failed_runs']} failed "
+            f"({s['runs']} runs, {s['retried_runs']} retried)"
         )
         for metric in SUMMARY_METRICS:
             st = s["metrics"][metric]
             if st["median"] is None:
                 print(f"  {metric}: —")
+            elif st.get("sufficient") is False:
+                print(f"  {metric}: insufficient n={st['n']} (min {summary.get('min_n')})")
             else:
                 rng = ""
                 if st["n"] > 1:
                     rng = f" (min {st['min']:.3f}, max {st['max']:.3f})"
                 print(f"  {metric}: median {st['median']:.3f}{rng} [n={st['n']}]")
     print(
-        f"Total: {summary['successful_runs']} succeeded, {summary['failed_runs']} failed"
+        f"Total: {summary['ok_runs']} ok, {summary['partial_runs']} partial, "
+        f"{summary['failed_runs']} failed"
     )
 
 
@@ -3186,7 +3788,24 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
         default=",".join(ALL_APPS),
         help=f"comma-separated apps from {','.join(ALL_APPS)} (default all four)",
     )
-    p.add_argument("--rounds", type=int, default=5)
+    p.add_argument(
+        "--rounds",
+        type=int,
+        default=8,
+        help="measured rounds (default 8 = two full rotations for 4 apps; minimum 4)",
+    )
+    p.add_argument(
+        "--warmup",
+        type=int,
+        default=1,
+        help="unmeasured warm-up launches per app before round 1 (default 1, 0 to disable)",
+    )
+    p.add_argument(
+        "--retries",
+        type=int,
+        default=1,
+        help="retries for a round whose status is not ok (default 1, 0 to disable)",
+    )
     p.add_argument("--out", required=True, help="results JSON path")
     p.add_argument("--markdown", help="optional markdown report path")
     p.add_argument("--machine", default=None, help="machine label for reports")
@@ -3212,8 +3831,12 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
         p.error("--apps must name at least one app")
     args.apps = apps
 
-    if args.rounds < 1:
-        p.error("--rounds must be >= 1")
+    if args.rounds < 4:
+        p.error("--rounds must be >= 4 (use 8 = two full rotations for four apps)")
+    if args.warmup < 0:
+        p.error("--warmup must be >= 0")
+    if args.retries < 0:
+        p.error("--retries must be >= 0")
     if args.idle_seconds <= 0:
         p.error("--idle-seconds must be > 0")
     if args.build and args.prebuilt:
@@ -3364,45 +3987,87 @@ def main(argv: Optional[list[str]] = None) -> int:
         return 2
 
     orders = round_order(args.apps, args.rounds, args.seed)
+    if args.rounds % len(args.apps) != 0:
+        print(
+            f"[warn] rounds ({args.rounds}) is not a multiple of app count ({len(args.apps)}); "
+            "position balance is incomplete",
+            flush=True,
+        )
+
+    def run_once(app: str, round_no: int, order_index: int, debug_dir: Optional[Path]) -> dict[str, Any]:
+        try:
+            return measure_run(
+                backend,
+                app_paths_map[app],
+                args.platform,
+                round_no,
+                order_index,
+                args,
+                sizes_by_app.get(app, {}),
+                app_meta.get(app, {}),
+                debug_dir,
+            )
+        except Exception as exc:
+            return {
+                "round": round_no,
+                "app": app,
+                "order_index": order_index,
+                "launch_to_first_frame_ms": None,
+                "launch_memory_mb": None,
+                "open_10k_chat_ms": None,
+                "peak_memory_mb": None,
+                "peak_memory_at_ms": None,
+                "process_count_at_peak": None,
+                "idle_cpu_pct": None,
+                "scroll_fps": None,
+                "scroll_blank_pct": None,
+                "download_size_mb": sizes_by_app.get(app, {}).get("download_size_mb"),
+                "download_bytes": sizes_by_app.get(app, {}).get("download_bytes"),
+                "unpacked_bytes": sizes_by_app.get(app, {}).get("unpacked_bytes"),
+                "unpacked_mb": sizes_by_app.get(app, {}).get("unpacked_mb"),
+                "status": "failed",
+                "notes": [],
+                "errors": [f"runner exception: {type(exc).__name__}: {exc}"],
+                "screenshots": {},
+            }
+
+    if args.warmup > 0:
+        for w in range(args.warmup):
+            for app in args.apps:
+                print(f"[warmup {w + 1}/{args.warmup}] {app}", flush=True)
+                warm = run_once(app, 0, 0, None)
+                print(f"  -> {warm['status']} (discarded)", flush=True)
+
+    def status_rank(r: dict[str, Any]) -> tuple[int, int]:
+        rank = {"ok": 2, "partial": 1}.get(r.get("status"), 0)
+        numeric = sum(1 for k in SUMMARY_METRICS if safe_float(r.get(k)) is not None)
+        return (rank, numeric)
+
     rows: list[dict[str, Any]] = []
     for r_idx, order in enumerate(orders, start=1):
         print(f"\n=== Round {r_idx}/{args.rounds}: {' -> '.join(order)} ===", flush=True)
         for order_index, app in enumerate(order):
             print(f"[run] round {r_idx} {app} (order {order_index})", flush=True)
-            try:
-                row = measure_run(
-                    backend,
-                    app_paths_map[app],
-                    args.platform,
-                    r_idx,
-                    order_index,
-                    args,
-                    sizes_by_app.get(app, {}),
-                    app_meta.get(app, {}),
-                    args.debug_dir,
-                )
-            except Exception as exc:
-                row = {
-                    "round": r_idx,
-                    "app": app,
-                    "order_index": order_index,
-                    "launch_to_first_frame_ms": None,
-                    "launch_memory_mb": None,
-                    "open_10k_chat_ms": None,
-                    "peak_memory_mb": None,
-                    "peak_memory_at_ms": None,
-                    "process_count_at_peak": None,
-                    "idle_cpu_pct": None,
-                    "scroll_fps": None,
-                    "scroll_blank_pct": None,
-                    "download_size_mb": sizes_by_app.get(app, {}).get("download_size_mb"),
-                    "download_bytes": sizes_by_app.get(app, {}).get("download_bytes"),
-                    "unpacked_bytes": sizes_by_app.get(app, {}).get("unpacked_bytes"),
-                    "unpacked_mb": sizes_by_app.get(app, {}).get("unpacked_mb"),
-                    "status": "failed",
-                    "notes": [],
-                    "errors": [f"runner exception: {type(exc).__name__}: {exc}"],
-                }
+            row = run_once(app, r_idx, order_index, args.debug_dir)
+            if row["status"] != "ok" and args.retries > 0:
+                for attempt in range(1, args.retries + 1):
+                    print(
+                        f"  retry {attempt}/{args.retries}: round {r_idx} {app} "
+                        f"({row['status']}: {'; '.join(row.get('errors') or [])[:160]})",
+                        flush=True,
+                    )
+                    retry_row = run_once(app, r_idx, order_index, args.debug_dir)
+                    if status_rank(retry_row) >= status_rank(row):
+                        retry_row["retried"] = True
+                        retry_row["attempts"] = attempt + 1
+                        retry_row["first_attempt_errors"] = row.get("errors") or []
+                        row = retry_row
+                    else:
+                        row["retried"] = True
+                        row["attempts"] = attempt + 1
+                        row["retry_errors"] = retry_row.get("errors") or []
+                    if row["status"] == "ok":
+                        break
             rows.append(row)
             if row["status"] != "failed":
                 parts = []
@@ -3427,9 +4092,22 @@ def main(argv: Optional[list[str]] = None) -> int:
                     flush=True,
                 )
 
-    summary = summarize(rows, args.apps)
     meta = collect_metadata(args, backend, repo_root, app_paths_map, app_meta)
     meta["round_orders"] = orders
+    summary = summarize(rows, args.apps, min_required_n(args.rounds))
+    scroll_omitted, reasons = is_vm_or_software(meta)
+    meta["scroll_reliable"] = not scroll_omitted
+    if scroll_omitted:
+        reason = "host is " + " and ".join(reasons)
+        summary["scroll_omitted_reason"] = reason
+        for app in args.apps:
+            for key in ("scroll_fps", "scroll_blank_pct"):
+                st = summary["apps"][app]["metrics"][key]
+                st["omitted"] = reason
+                st["median"] = None
+                st["min"] = None
+                st["max"] = None
+        print(f"[scroll] FPS and blank % omitted: {reason}", flush=True)
     output = {
         "runner_version": RUNNER_VERSION,
         "metadata": meta,
@@ -3448,7 +4126,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     if args.markdown:
         print(f"Markdown report written to {args.markdown}")
 
-    if summary["successful_runs"] == 0:
+    if summary["ok_runs"] == 0 and summary["partial_runs"] == 0:
         sys.stderr.write("No app produced a successful run.\n")
         return 1
     return 0

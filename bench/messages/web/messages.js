@@ -561,6 +561,19 @@
       scheduleRender();
     }
   });
+  // One wheel event is one 200 px jump (SPEC: 200 pt per step, no easing).
+  // The runner sends one event per step on macOS/Windows and one X11 notch per
+  // step on Linux; normalising here makes Electron and Tauri move identically
+  // and jump instead of animating a notch over ~100-200 ms.
+  timeline.addEventListener('wheel', (e) => {
+    const v = cur();
+    if (!v) return;
+    e.preventDefault();
+    const dir = e.deltaY > 0 ? 1 : (e.deltaY < 0 ? -1 : 0);
+    if (!dir) return;
+    v.scrollTo(v.offset() + dir * 200);
+    render();
+  }, { passive: false });
   window.addEventListener('resize', onResize);
 
   // ---------- init ----------

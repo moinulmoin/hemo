@@ -9,7 +9,12 @@ tauri-build = "2"
 [dependencies]
 tauri = "2"
 
+[features]
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
+
 [profile.release]
+opt-level = "z"
 codegen-units = 1
 lto = true
 panic = "abort"

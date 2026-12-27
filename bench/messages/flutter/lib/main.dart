@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'dart:io' show Platform;
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart' show GestureBinding, PointerScrollEvent;
+import 'package:flutter/rendering.dart' show SliverLayoutDimensions, TextPainter;
 import 'package:material_ui/material_ui.dart';
 
 import 'dataset.dart';
@@ -145,7 +147,6 @@ class ChatData {
 class MessagesData {
   final Rules rules;
   final List<ChatData> chats;
-  final Map<String, int> _unitCache = {};
 
   MessagesData({required this.rules, required this.chats});
 
@@ -173,34 +174,22 @@ class MessagesData {
     return MessagesData(rules: rules, chats: chats);
   }
 
-  int textUnits(String body) {
-    final cached = _unitCache[body];
-    if (cached != null) return cached;
-    var units = 0;
-    for (final g in body.characters) {
-      units += utf8.encode(g).length >= 3 ? 2 : 1;
-    }
-    _unitCache[body] = units;
-    return units;
-  }
-
-  double wrapWidth(double winW, bool wide) {
-    final threadW = wide ? winW - 301.0 : winW;
-    final inner = threadW - 60.0;
-    if (inner < 80.0) return 80.0;
-    if (inner > rules.bubbleInnerMax) return rules.bubbleInnerMax;
-    return inner;
-  }
-
-  int lineCount(int units, double wrapW) {
-    final per = (wrapW / rules.glyphWidth).floor();
-    if (per <= 0) return 1;
-    if (units <= per) return 1;
-    return (units + per - 1) ~/ per;
-  }
-
-  double estimateRowH(String body, double wrapW) {
-    return rules.rowBase + rules.rowLine * lineCount(textUnits(body), wrapW).toDouble();
+  /// Exact height of one message row laid out by ListView at [rowWidth]:
+  /// 4+4 row padding + 9+9 bubble padding + 14 meta + 3 gap + measured text.
+  double measureRowH(String body, double rowWidth) {
+    final bubbleW = math.min(480.0, math.max(1.0, rowWidth));
+    final textW = math.max(1.0, bubbleW - 28.0);
+    final tp = TextPainter(
+      text: TextSpan(
+        text: body,
+        style: const TextStyle(fontSize: 14.0, height: 20.0 / 14.0),
+      ),
+      textDirection: TextDirection.ltr,
+      maxLines: null,
+    )..layout(maxWidth: textW);
+    final h = 43.0 + tp.height;
+    tp.dispose();
+    return h;
   }
 
   String authorFor(ChatData chat, int i, bool fromMe) {
@@ -211,99 +200,16 @@ class MessagesData {
   }
 }
 
-/// Fenwick tree of row heights in logical pixels, mirroring ui.VList's Rows.
-class Fenwick {
-  late List<double> _t;
-  int _cap;
-  int n;
-
-  Fenwick(List<double> heights)
-      : _cap = 16,
-        n = heights.length {
-    while (_cap < heights.length + 8) {
-      _cap *= 2;
-    }
-    _t = List<double>.filled(_cap + 1, 0.0);
-    for (var i = 0; i < heights.length; i++) {
-      _add(i, heights[i]);
-    }
-  }
-
-  void _add(int i, double d) {
-    for (var k = i + 1; k <= _cap; k += k & -k) {
-      _t[k] += d;
-    }
-  }
-
-  void _grow(int i) {
-    if (i < _cap) return;
-    var cap = _cap;
-    while (cap <= i) {
-      cap *= 2;
-    }
-    final next = List<double>.filled(cap + 1, 0.0);
-    for (var k = 1; k <= _cap; k++) {
-      next[k] = _t[k];
-    }
-    _cap = cap;
-    _t = next;
-  }
-
-  void push(double h) {
-    _grow(n);
-    _add(n, h);
-    n += 1;
-  }
-
-  double top(int i) {
-    var s = 0.0;
-    for (var k = i; k > 0; k -= k & -k) {
-      s += _t[k];
-    }
-    return s;
-  }
-
-  double total() => top(n);
-
-  bool setAt(int i, double h) {
-    final old = top(i + 1) - top(i);
-    if ((old - h).abs() < 0.005) return false;
-    _add(i, h - old);
-    return true;
-  }
-
-  ({int row, double top}) seek(double y) {
-    var idx = 0;
-    var sum = 0.0;
-    var bit = 1;
-    while (bit * 2 <= _cap) {
-      bit *= 2;
-    }
-    for (; bit > 0; bit >>= 1) {
-      final next = idx + bit;
-      if (next <= _cap && sum + _t[next] <= y) {
-        idx = next;
-        sum += _t[next];
-      }
-    }
-    if (idx >= n) idx = n - 1;
-    if (idx < 0) idx = 0;
-    return (row: idx, top: sum);
-  }
-}
-
+/// Per-chat messages plus cached row heights for the reversed ListView.
+/// Index 0 is the newest message (bottom of the list); the list opens at
+/// offset 0, which is the latest message, with no height estimates.
 class ChatView {
   final MessagesData data;
   final ChatData chat;
   late List<MsgData> msgs;
-  late List<double> heights;
-  late Fenwick rows;
-  int anchorRow = 0;
-  double anchorWithin = 0.0;
-  double wrapW;
-  double viewH;
+  final Map<String, double> _extents = {};
 
-  ChatView(this.data, this.chat, this.viewH, this.wrapW) {
+  ChatView(this.data, this.chat) {
     _load();
   }
 
@@ -312,7 +218,6 @@ class ChatView {
     final step = chat.count > rules.longThreshold ? rules.longStepMinutes : rules.shortStepMinutes;
     final endMin = chat.endH * 60 + chat.endM;
     final built = <MsgData>[];
-    final hs = <double>[];
     for (var i = 0; i < chat.count; i++) {
       final fromMe = i % rules.fromMeModulo == 0;
       final author = data.authorFor(chat, i, fromMe);
@@ -320,85 +225,47 @@ class ChatView {
       final mins = ((endMin + 1440 - (back % 1440)) % 1440 + 1440) % 1440;
       final body = chat.lines[i % chat.lines.length];
       built.add(MsgData(i + 1, fromMe, author, '${_pad2(mins ~/ 60)}:${_pad2(mins % 60)}', body));
-      hs.add(data.estimateRowH(body, wrapW));
     }
     msgs = built;
-    heights = hs;
-    rows = Fenwick(hs);
-    scrollTo(rows.total());
   }
 
   int get len => msgs.length;
 
-  double get offset => rows.top(anchorRow) + anchorWithin;
+  MsgData msgAt(int index) => msgs[len - 1 - index];
 
-  double get maxOffset {
-    final most = rows.total() - viewH;
-    return most < 0 ? 0 : most;
+  double extentFor(int index, double rowWidth) {
+    final m = msgAt(index);
+    final key = '${m.id}@${rowWidth.toStringAsFixed(1)}';
+    final cached = _extents[key];
+    if (cached != null) return cached;
+    final h = data.measureRowH(m.body, rowWidth);
+    _extents[key] = h;
+    return h;
   }
 
-  bool get atTail => len > 0 && offset + viewH >= rows.total() - 0.5;
-
-  void scrollTo(double y) {
-    if (len == 0) {
-      anchorRow = 0;
-      anchorWithin = 0;
-      return;
+  /// Row at the top of the viewport for a reverse list at [offset] from the
+  /// bottom: the first row whose top edge reaches the viewport top, plus how
+  /// far below the viewport top that edge sits.
+  ({int row, double within}) anchorAt(double offset, double viewH, double rowWidth) {
+    var cum = 0.0;
+    final top = offset + viewH;
+    for (var j = 0; j < len; j++) {
+      cum += extentFor(j, rowWidth);
+      if (cum >= top) return (row: j, within: cum - top);
     }
-    final clamped = y > maxOffset ? maxOffset : (y < 0 ? 0.0 : y);
-    final s = rows.seek(clamped);
-    anchorRow = s.row;
-    anchorWithin = clamped - s.top;
+    return (row: math.max(0, len - 1), within: 0.0);
   }
 
-  bool resizeRow(int i, double h) {
-    final changed = rows.setAt(i, h);
-    if (changed) {
-      heights[i] = h;
-      final shrunkAnchor = i == anchorRow && anchorWithin >= h;
-      if (shrunkAnchor || offset > maxOffset) scrollTo(offset);
+  double offsetForAnchor(int row, double within, double viewH, double rowWidth) {
+    var cum = 0.0;
+    for (var k = 0; k <= row && k < len; k++) {
+      cum += extentFor(k, rowWidth);
     }
-    return changed;
+    return cum - within - viewH;
   }
 
-  void push(MsgData m, double estH) {
+  void push(MsgData m) {
     msgs.add(m);
-    heights.add(estH);
-    rows.push(estH);
-    scrollTo(rows.total());
-  }
-
-  void reflow(double newWrapW, double newViewH) {
-    final tail = len == 0 || offset + viewH >= rows.total() - 0.5;
-    final anchor = anchorRow;
-    final within = anchorWithin;
-    wrapW = newWrapW;
-    viewH = newViewH;
-    if (len == 0) return;
-    final hs = List<double>.generate(len, (i) => data.estimateRowH(msgs[i].body, wrapW));
-    heights = hs;
-    rows = Fenwick(hs);
-    scrollTo(rows.total());
-    if (!tail) scrollTo(rows.top(anchor) + within);
-  }
-
-  void retune(double newViewH) {
-    final tail = len > 0 && offset + viewH >= rows.total() - 0.5;
-    viewH = newViewH;
-    if (len == 0) return;
-    if (tail) {
-      scrollTo(rows.total());
-    } else {
-      scrollTo(offset);
-    }
-  }
-
-  ({int first, int end}) shown() {
-    if (len == 0) return (first: 0, end: 0);
-    final off = offset;
-    final first = rows.seek(math.max(0.0, off - 240.0)).row;
-    final end = rows.seek(off + viewH + 240.0).row + 1;
-    return (first: first, end: math.min(end, len));
   }
 }
 
@@ -447,36 +314,26 @@ class _MessagesHomeState extends State<MessagesHome> {
   final TextEditingController _search = TextEditingController();
   final TextEditingController _composer = TextEditingController();
   final ScrollController _scroll = ScrollController(keepScrollOffset: false);
-  final Map<int, GlobalKey> _rowKeys = {};
-  List<int> _mounted = [];
   List<bool> _matched = [];
   int _matchCount = 0;
   int _current = 0;
   bool _browsing = false;
   double _viewH = 474.0;
-  double _wrapW = 452.0;
+  double _threadW = 599.0;
   int _nextMsgId = 20000;
-  bool _measureScheduled = false;
+
+  double get _rowW => math.max(1.0, _threadW - 32.0);
 
   @override
   void initState() {
     super.initState();
-    _wrapW = data.rules.bubbleInnerMax;
     _nextMsgId = data.rules.firstSentId;
     _ensureLoaded(data.chats[0]);
     _refilter();
-    _scroll.addListener(_onScroll);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      final view = _view;
-      if (view != null) _applyScroll(view);
-      _scheduleMeasure();
-    });
   }
 
   @override
   void dispose() {
-    _scroll.removeListener(_onScroll);
     _search.dispose();
     _composer.dispose();
     _scroll.dispose();
@@ -491,7 +348,7 @@ class _MessagesHomeState extends State<MessagesHome> {
   }
 
   void _ensureLoaded(ChatData chat) {
-    chat.view ??= ChatView(data, chat, _viewH, _wrapW);
+    chat.view ??= ChatView(data, chat);
   }
 
   ChatView? get _view => data.chats[_current].view;
@@ -515,68 +372,20 @@ class _MessagesHomeState extends State<MessagesHome> {
     _matchCount = _matched.where((hit) => hit).length;
   }
 
-  void _onScroll() {
-    if (!_scroll.hasClients) return;
-    final view = _view;
-    if (view == null) return;
-    final off = _scroll.offset;
-    if ((off - view.offset).abs() > 0.01) {
-      view.scrollTo(off);
-      setState(() {});
-    }
-  }
-
-  void _applyScroll(ChatView view) {
-    if (!_scroll.hasClients) return;
-    final target = view.offset < 0.0
-        ? 0.0
-        : (view.offset > view.maxOffset ? view.maxOffset : view.offset);
-    _scroll.jumpTo(target);
-    if ((_scroll.offset - view.offset).abs() > 0.01) view.scrollTo(_scroll.offset);
-  }
-
-  void _scheduleMeasure() {
-    if (_measureScheduled) return;
-    _measureScheduled = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _measureScheduled = false;
-      if (!mounted) return;
-      final view = _view;
-      if (view == null) return;
-      var changed = false;
-      for (final i in _mounted) {
-        if (i >= view.len) continue;
-        final key = _rowKeys[i];
-        final box = key?.currentContext?.findRenderObject();
-        if (box is RenderBox && box.hasSize) {
-          if (view.resizeRow(i, box.size.height)) changed = true;
-        }
-      }
-      if (changed) {
-        _applyScroll(view);
-        setState(() {});
-      }
-    });
-  }
-
   void _openChat(int index) {
     if (index < 0 || index >= data.chats.length) return;
     final chat = data.chats[index];
     if (_current != index) {
       _current = index;
       _composer.text = chat.draft;
-      _rowKeys.clear();
-      _mounted = [];
     }
     chat.unread = 0;
     _ensureLoaded(chat);
     _browsing = false;
     setState(() {});
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      final view = _view;
-      if (view != null) _applyScroll(view);
-      _scheduleMeasure();
+      if (!mounted || !_scroll.hasClients) return;
+      _scroll.jumpTo(0);
     });
   }
 
@@ -591,7 +400,7 @@ class _MessagesHomeState extends State<MessagesHome> {
     chat.clockMin = (chat.clockMin + 1) % 1440;
     final time = '${_pad2(chat.clockMin ~/ 60)}:${_pad2(chat.clockMin % 60)}';
     _nextMsgId += 1;
-    view.push(MsgData(_nextMsgId, true, 'You', time, text), data.estimateRowH(text, view.wrapW));
+    view.push(MsgData(_nextMsgId, true, 'You', time, text));
     chat.count = view.len;
     chat.time = time;
     chat.preview = previewOf(text, rules.sendPreviewGraphemes);
@@ -600,58 +409,61 @@ class _MessagesHomeState extends State<MessagesHome> {
     _refilter();
     setState(() {});
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      _applyScroll(view);
-      _scheduleMeasure();
+      if (!mounted || !_scroll.hasClients) return;
+      _scroll.jumpTo(0);
     });
   }
 
   void _jumpTop() {
-    final view = _view;
-    if (view == null) return;
-    view.scrollTo(0);
-    setState(() {});
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      _applyScroll(view);
-      _scheduleMeasure();
-    });
+    if (!_scroll.hasClients) return;
+    _scroll.jumpTo(_scroll.position.maxScrollExtent);
   }
 
   void _jumpLatest() {
-    final view = _view;
-    if (view == null) return;
-    view.scrollTo(view.rows.total());
-    setState(() {});
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      _applyScroll(view);
-      _scheduleMeasure();
-    });
+    if (!_scroll.hasClients) return;
+    _scroll.jumpTo(0);
   }
 
   void _syncLayout(double winW, double winH, bool wide) {
     final viewH = _timelineH(winH, wide);
-    final wrapW = data.wrapWidth(winW, wide);
+    final threadW = wide ? winW - 301.0 : winW;
     final heightChanged = (viewH - _viewH).abs() > 0.001;
-    final widthChanged = (wrapW - _wrapW).abs() > 0.001;
+    final widthChanged = (threadW - _threadW).abs() > 0.001;
     if (!heightChanged && !widthChanged) return;
-    _viewH = viewH;
-    _wrapW = wrapW;
-    for (final chat in data.chats) {
-      final view = chat.view;
-      if (view == null) continue;
-      if (widthChanged) {
-        view.reflow(wrapW, viewH);
-      } else if (heightChanged) {
-        view.retune(viewH);
+    final oldViewH = _viewH;
+    final oldThreadW = _threadW;
+    final view = _view;
+    var atTail = true;
+    var haveAnchor = false;
+    var anchorRow = 0;
+    var anchorWithin = 0.0;
+    var oldOffset = 0.0;
+    if (_scroll.hasClients && view != null && view.len > 0) {
+      oldOffset = _scroll.offset;
+      atTail = oldOffset <= 0.5;
+      if (!atTail) {
+        final a = view.anchorAt(oldOffset, oldViewH, math.max(1.0, oldThreadW - 32.0));
+        anchorRow = a.row;
+        anchorWithin = a.within;
+        haveAnchor = true;
       }
     }
+    _viewH = viewH;
+    _threadW = threadW;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      final view = _view;
-      if (view != null) _applyScroll(view);
-      _scheduleMeasure();
+      if (!mounted || !_scroll.hasClients || view == null) return;
+      final maxExtent = _scroll.position.maxScrollExtent;
+      double target;
+      if (atTail) {
+        target = 0.0;
+      } else if (widthChanged && haveAnchor) {
+        target = view.offsetForAnchor(anchorRow, anchorWithin, _viewH, _rowW);
+      } else if (heightChanged) {
+        target = oldOffset + (oldViewH - _viewH);
+      } else {
+        target = oldOffset;
+      }
+      _scroll.jumpTo(target.clamp(0.0, maxExtent).toDouble());
     });
   }
 
@@ -679,7 +491,10 @@ class _MessagesHomeState extends State<MessagesHome> {
           } else {
             content = _buildThread(wide: false);
           }
-          return PopScope(
+          return GestureDetector(
+            behavior: HitTestBehavior.translucent,
+            onTap: () => FocusManager.instance.primaryFocus?.unfocus(),
+            child: PopScope(
             canPop: wide || (_browsing && _search.text.isEmpty),
             onPopInvokedWithResult: (didPop, _) {
               if (didPop) return;
@@ -691,6 +506,7 @@ class _MessagesHomeState extends State<MessagesHome> {
               }
             },
             child: content,
+          ),
           );
         },
       ),
@@ -945,28 +761,32 @@ class _MessagesHomeState extends State<MessagesHome> {
   Widget _buildTimeline(ChatData chat) {
     final view = chat.view;
     if (view == null) return Container(color: p.bg);
-    final visible = view.shown();
-    _mounted = [for (var i = visible.first; i < visible.end; i++) i];
-    final children = <Widget>[];
-    for (final i in _mounted) {
-      final key = _rowKeys.putIfAbsent(i, () => GlobalKey());
-      children.add(Positioned(
-        top: view.rows.top(i),
-        left: 0,
-        right: 0,
-        child: KeyedSubtree(key: key, child: _buildMessageRow(view.msgs[i])),
-      ));
-    }
-    _scheduleMeasure();
     return Container(
       color: p.bg,
       padding: const EdgeInsets.symmetric(horizontal: 16),
-      child: SingleChildScrollView(
-        controller: _scroll,
-        physics: const ClampingScrollPhysics(),
-        child: SizedBox(
-          height: view.rows.total(),
-          child: Stack(children: children),
+      child: Listener(
+        onPointerSignal: (event) {
+          if (event is PointerScrollEvent) {
+            GestureBinding.instance.pointerSignalResolver.register(event, (e) {
+              final pe = e as PointerScrollEvent;
+              if (!_scroll.hasClients) return;
+              final dy = pe.scrollDelta.dy;
+              final dir = dy > 0 ? -1.0 : (dy < 0 ? 1.0 : 0.0);
+              if (dir == 0.0) return;
+              final maxExtent = _scroll.position.maxScrollExtent;
+              final target = (_scroll.offset + dir * 200.0).clamp(0.0, maxExtent).toDouble();
+              _scroll.jumpTo(target);
+            });
+          }
+        },
+        child: ListView.builder(
+          controller: _scroll,
+          reverse: true,
+          physics: const NeverScrollableScrollPhysics(),
+          itemCount: view.len,
+          itemExtentBuilder: (int index, SliverLayoutDimensions dimensions) =>
+              view.extentFor(index, dimensions.crossAxisExtent),
+          itemBuilder: (context, index) => _buildMessageRow(view.msgAt(index)),
         ),
       ),
     );

@@ -44,6 +44,15 @@ if macos_window.exists():
             "super.awakeFromNib()",
             'self.title = "Messages"\n    super.awakeFromNib()',
         )
+    if "titlebarAppearsTransparent" not in text:
+        text = text.replace(
+            'self.title = "Messages"',
+            'self.title = "Messages"\n'
+            '    self.titlebarAppearsTransparent = true\n'
+            '    self.titleVisibility = .hidden\n'
+            '    self.styleMask.insert(.fullSizeContentView)\n'
+            '    self.isMovableByWindowBackground = true',
+        )
     macos_window.write_text(text)
 analysis_options = out / "analysis_options.yaml"
 if analysis_options.exists():
