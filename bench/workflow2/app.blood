@@ -1,0 +1,141 @@
+namespace notes
+
+@derive(std.Json)
+struct Notebook { bodies: Vec<str> = [] }
+
+struct State {
+    session: u64
+    entry: Editor
+    book: Notebook = Notebook {}
+    query: ui.TextField = ui.TextField {}
+    current: u64 = 0
+    browsing: bool = false
+    focus: bool = false
+    status: str = "Ready"
+    ticket: u64 = 0
+    saving: bool = false
+}
+
+enum Msg { Select(u64), Browse, Search(ui.FieldChange), Save, Host(Event) }
+
+fn init(launch: Launch) -> State {
+    let s = State { session: launch.session, entry: editor("", 0, 0) }
+    if !launch.read_error {
+        if launch.text.len == 0 {
+            for _i in 0..1000 { s.book.bodies.push("") }
+            return move s
+        }
+        if (try std.json.decode<Notebook>(launch.text)).ok() is .Some(book) && book.bodies.len() == 1000 {
+            s.book = move book
+            s.entry = editor(s.book.bodies[0], 0, 0)
+            return move s
+        }
+    }
+    s.status = "Load failed"
+    move s
+}
+
+fn title(body: str, id: u64) -> str {
+    let end = 0u64
+    while end < body.len && body.byte(end) != 10u8 { end += 1 }
+    let line = std.text.trim_view(body[0..end])
+    if line.len > 0 { return line.to_owned() }
+    if id < 10 { return "Note 000${id}" }
+    if id < 100 { return "Note 00${id}" }
+    if id < 1000 { return "Note 0${id}" }
+    "Note ${id}"
+}
+
+fn sidebar(s: State, mut v: ui.View<Msg>, p: Paper, wide: bool) {
+    let width: ui.Sizing = if wide { .Fixed(280.0) } else { .Fill }
+    let rail = v.style(ui.Style { bg: .Some(p.rail), pad: ui.Insets.xy(14.0, 14.0) })
+    v.col("sidebar", ui.Box { w: width, h: .Fill, gap: 14.0, style: rail }) { mut v =>
+        kit_search(mut v, "search", s.query, p, |move change| .Search(move change))
+        let query = s.query.value
+        v.scroll("list", ui.Box { h: .Fill }) { mut v =>
+            for i in 0..s.book.bodies.len() {
+                let body = s.book.bodies[i]
+                let label = title(body, i + 1)
+                if query.len == 0 || (try std.text.find_fold_from(label, query, 0)).is_ok() ||
+                    (try std.text.find_fold_from(body, query, 0)).is_ok() {
+                    kit_item(mut v, "note-${i}", label, i == s.current, .Select(i), p)
+                }
+            }
+        }
+    }
+}
+
+fn detail(s: State, mut v: ui.View<Msg>, p: Paper, wide: bool) {
+    v.col("detail", ui.Box { h: .Fill, gap: 14.0, pad: ui.Insets.xy(14.0, 14.0) }) { mut v =>
+        v.row("actions", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+            if !wide { kit_button(mut v, "back", "Notes", .Browse, p, .Ghost) }
+            let heading = type_style(mut v, p.ink, 16.0, ui.FACE_SEMIBOLD)
+            v.text_box("title", title(s.book.bodies[s.current], s.current + 1), .Fill, .Hug, heading)
+            v.describe_heading()
+            v.text("status", s.status, type_style(mut v, p.quiet, 13.0, ui.FACE_MEDIUM))
+            kit_button(mut v, "save", "Save", .Save, p, .Primary)
+        }
+        show_editor(s.entry, mut v, "text", "Note")
+    }
+}
+
+fn draw(s: State, env: Env, mut v: ui.View<Msg>) {
+    let p = paper(env.dark)
+    let wide = env.size is .Regular
+    let page = v.style(ui.Style { bg: .Some(p.page), color: .Some(p.ink) })
+    v.row("root", ui.Box { h: .Fill, style: page }) { mut v =>
+        if s.book.bodies.len() == 0 {
+            notice(mut v, "error", s.status, "Cannot open notes", p, true)
+        } else {
+            kit_navigation(mut v, wide, s.browsing,
+                |mut v| sidebar(s, mut v, p, wide), |mut v| detail(s, mut v, p, wide))
+        }
+    }
+}
+
+fn on(mut s: State, msg: Msg, mut cmds: ui.Cmds<Msg>, mut out: Vec<Request>) {
+    if s.book.bodies.len() == 0 { return }
+    match msg {
+        .Search(change) => { let _ = s.query.apply_change(change) }
+        .Browse => { s.browsing = true; s.focus = false }
+        .Select(i) => {
+            s.current = i
+            s.browsing = false
+            let body = s.book.bodies[i]
+            replace_editor(mut s.entry, body, ui.FieldSelection { anchor: body.len, caret: body.len })
+        }
+        .Host(.Edit(change)) => {
+            if apply_edit(mut s.entry, change, mut cmds) {
+                s.book.bodies[s.current] = editor_text(s.entry)
+                s.status = "Edited"
+            }
+        }
+        .Save => {
+            if s.saving { return }
+            s.ticket += 1
+            s.saving = true
+            s.status = "Saving"
+            out.push(.Write { ticket: Ticket { session: s.session, id: s.ticket }, text: std.json.encode(s.book) })
+        }
+        .Host(.Result(t, result)) => {
+            if t.session != s.session || t.id != s.ticket { return }
+            s.saving = false
+            if !(result is .Saved) { s.status = "Save failed" }
+            else if s.status == "Saving" { s.status = "Saved" }
+        }
+        _ => ()
+    }
+}
+
+fn can_back(_s: State) -> bool { false }
+fn save(_s: State) -> Vec<u8> { [] }
+fn load(_bytes: [u8]) -> Option<State> { .None }
+
+fn dynamic_id(s: State, id: ui.Id) -> str {
+    let list = ui.key("root").child("sidebar").child("list")
+    for i in 0..s.book.bodies.len() {
+        let name = "note-${i}"
+        if list.child(name) == id { return name }
+    }
+    ""
+}

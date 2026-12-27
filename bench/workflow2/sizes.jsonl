@@ -1,0 +1,4 @@
+{"app": "hemo", "files": {"app.blood": 1531}, "total": 1531}
+{"app": "tauri", "files": {"web/index.html": 182, "web/notes.js": 523, "web/style.css": 423, "src-tauri/src/main.rs": 514, "src-tauri/build.rs": 12}, "total": 1654}
+{"app": "electron", "files": {"web/index.html": 182, "web/notes.js": 523, "web/style.css": 423, "main.js": 345, "preload.js": 49}, "total": 1522}
+{"app": "flutter", "files": {"lib/main.dart": 1193}, "total": 1193}
