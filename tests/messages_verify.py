@@ -104,11 +104,20 @@ def capture(host, out, name, timeout=15.0, **checks):
 def above_composer(frame, message, composer):
     body = label(frame, message)
     field = control(frame, composer, "editor")
-    body_bottom = body["y"] + body["h"] / 2.0
+    if "fh" not in body:
+        raise VerifyError(f"{message[:32]!r} frame has no full bounds to compare with the composer")
+    full_top = body["fy"] - body["fh"] / 2.0
+    full_bottom = body["fy"] + body["fh"] / 2.0
+    visible_top = body["y"] - body["h"] / 2.0
+    visible_bottom = body["y"] + body["h"] / 2.0
     field_top = field["y"] - field["h"] / 2.0
-    if body_bottom > field_top + 0.5:
+    if visible_top > full_top + 0.5 or visible_bottom < full_bottom - 0.5:
         raise VerifyError(
-            f"{message[:32]!r} bottom at y={body_bottom:.0f} is not above the composer at y={field_top:.0f}")
+            f"{message[:32]!r} is clipped: rows {visible_top:.0f}..{visible_bottom:.0f} of "
+            f"{full_top:.0f}..{full_bottom:.0f} are visible")
+    if full_bottom > field_top + 0.5:
+        raise VerifyError(
+            f"{message[:32]!r} bottom at y={full_bottom:.0f} is not above the composer at y={field_top:.0f}")
     return True
 
 

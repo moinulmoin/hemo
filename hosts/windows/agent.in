@@ -1,10 +1,27 @@
 @derive(std.Json)
-struct WinNode { id: str, uid: u64, name: str, role: u8, x: f32, y: f32, w: f32, h: f32, focused: bool }
+struct WinNode { id: str, uid: u64, name: str, role: u8, x: f32, y: f32, w: f32, h: f32, fx: f32, fy: f32, fw: f32, fh: f32, focused: bool }
 @derive(std.Json)
 struct WinFrame { nodes: Vec<WinNode>, text: str, status: str, pending: u64 }
 extern service DevPipe {
     fn request() -> bool = "win_request"
     fn reply(data: [u8]) = "win_reply"
+}
+fn full_bounds(w: ui.Scene<Msg>, bits: u64) -> ui.Rect {
+    let x: f32 = 0.0
+    let y: f32 = 0.0
+    let fw: f32 = 0.0
+    let fh: f32 = 0.0
+    let cur = bits
+    let first = true
+    for _step in 0..16 {
+        let .Some(sem) = w.a11y.node(ui.Id { bits: cur }) else { break }
+        x = x + sem.bounds.x
+        y = y + sem.bounds.y
+        if first { fw = sem.bounds.w; fh = sem.bounds.h; first = false }
+        if sem.parent.is_none() || sem.parent.bits == cur { break }
+        cur = sem.parent.bits
+    }
+    ui.Rect { x, y, w: fw, h: fh }
 }
 fn win_frame(mut rt: ui.app.Runner<ui.app.Main, Msg>, r: Runtime) needs { Native, DevPipe } {
     if !DevPipe.request() { return }
@@ -22,8 +39,11 @@ fn win_frame(mut rt: ui.app.Runner<ui.app.Main, Msg>, r: Runtime) needs { Native
         let at = n.label_at.to_u64()
         let name = std.text.from_utf8_lossy(bytes[at..at+n.label_len.to_u64()])
         let id = agent_resolve(r.state, ui.Id { bits: n.id })
+        let full = full_bounds(slot.session.scene, n.id)
         items.push(WinNode { id: id.clone(), uid: n.id, name: move name, role: n.role,
-            x: n.x + n.w / 2.0, y: n.y + n.h / 2.0, w: n.w, h: n.h, focused: focused == n.id })
+            x: n.x + n.w / 2.0, y: n.y + n.h / 2.0, w: n.w, h: n.h,
+            fx: full.x + full.w / 2.0, fy: full.y + full.h / 2.0, fw: full.w, fh: full.h,
+            focused: focused == n.id })
     }
     rt.restore_slot(ix, move slot)
     let frame = WinFrame { nodes: move items, text: app_text(r.state), status: app_status(r.state), pending: pending_count(r) }
