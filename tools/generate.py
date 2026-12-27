@@ -104,7 +104,7 @@ def assemble(src, dest, target, mode):
         shutil.rmtree(app)
     app.mkdir(exist_ok=True)
     workspace = dest / "workspace.blood"
-    extra = '"hemo_host", ' if "APP_HOT_HOST" in os.environ else ""
+    extra = '"oneg_host", ' if "APP_HOT_HOST" in os.environ else ""
     members = f'Workspace {{ members: ["{ns}", {extra}"pkg/**"] }}\n'
     if not workspace.exists() or workspace.read_text() != members:
         workspace.write_text(members)
@@ -143,12 +143,12 @@ def reload_package(app, ns, target):
     host.mkdir(exist_ok=True)
     templates = Path("hosts/desktop/reload")
     runtime = app / "runtime.blood"
-    runtime.write_text(runtime.read_text().replace("struct Env {", "struct Env {\n    hemo_preview: HemoPreview = HemoPreview {}"))
+    runtime.write_text(runtime.read_text().replace("struct Env {", "struct Env {\n    oneg_preview: OnegPreview = OnegPreview {}"))
     source = app / "app.blood"
     source.write_text(instrument(source.read_text()))
-    manifest = (app / "package.blood").read_text().replace('symbols: [', 'symbols: ["reload_*", "hemo_run", "hemo_probe", ')
+    manifest = (app / "package.blood").read_text().replace('symbols: [', 'symbols: ["reload_*", "oneg_run", "oneg_probe", ')
     (app / "package.blood").write_text(manifest)
-    native = manifest.replace(f'"{ns}"', '"hemo_host"').replace(f'"{ns}.main"', '"hemo_host.main"')
+    native = manifest.replace(f'"{ns}"', '"oneg_host"').replace(f'"{ns}.main"', '"oneg_host.main"')
     native = native.replace('c_sources: [', 'c_sources: ["loader.c", ')
     (host / "package.blood").write_text(native)
     shutil.copy2(templates / "host.blood", host / "main.blood")

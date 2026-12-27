@@ -143,7 +143,7 @@ def watch(data=None):
                 last = files
                 showing = False
                 try:
-                    hot = TARGET in ("linux", "macos") and metadata()["namespace"] != "hemo_host"
+                    hot = TARGET in ("linux", "macos") and metadata()["namespace"] != "oneg_host"
                     config = [f for f in files if not f[0].endswith(".blood")]
                     if hot:
                         source = (SRC / "app.blood").read_text()

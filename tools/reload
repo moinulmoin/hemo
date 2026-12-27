@@ -4,7 +4,7 @@ if [[ ${APP_REBUILD_HOST:-1} == 1 ]]; then
     (
         cd "$APP_HOT_HOST"
         blood pkg lock
-        blood build --dev --export-rt hemo_host.main -o runner.tmp
+        blood build --dev --export-rt oneg_host.main -o runner.tmp
         if [[ $APP_TARGET == macos ]]; then
             bundle="$APP_NAME.app"
             mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"

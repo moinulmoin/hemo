@@ -7,7 +7,7 @@ on:
       - 'examples/messages/**'
       - 'hosts/**'
       - 'patches/**'
-      - 'pkg/hemo/**'
+      - 'pkg/oneg/**'
       - 'tests/messages_shots.py'
       - 'tests/messages_verify.py'
       - 'tools/**'
@@ -17,7 +17,7 @@ on:
       - 'examples/messages/**'
       - 'hosts/**'
       - 'patches/**'
-      - 'pkg/hemo/**'
+      - 'pkg/oneg/**'
       - 'tests/messages_shots.py'
       - 'tests/messages_verify.py'
       - 'tools/**'
@@ -48,7 +48,7 @@ jobs:
         run: |
           bash install
           tools/build headless release examples/messages
-          ./.hemo/headless/release/messages/Messages
+          ./.oneg/headless/release/messages/Messages
 
   linux:
     runs-on: ubuntu-24.04

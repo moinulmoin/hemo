@@ -34,7 +34,7 @@ def instrument(source):
         value = source[start:end]
         field = 'text.clone()' if value.startswith('"') else 'number.to_f32()'
         parts.extend([source[previous:start],
-                      f'if {env}.hemo_preview.index == {index} {{ {env}.hemo_preview.{field} }} else {{ {value} }}'])
+                      f'if {env}.oneg_preview.index == {index} {{ {env}.oneg_preview.{field} }} else {{ {value} }}'])
         previous = end
     return ''.join(parts) + source[previous:]
 

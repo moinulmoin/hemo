@@ -1,4 +1,4 @@
-namespace hemo_host
+namespace oneg_host
 
 extern service Loader {
     fn run() -> i32 = "reload_main";

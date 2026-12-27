@@ -24,7 +24,7 @@ printf '%s\n' '{"jsonrpc":"2.0","method":"initialize","params":{},"id":1}' |
 for target in headless linux; do
     bin="$out/$target/release/notes/Notes"
     test -x "$bin"
-    if grep -aEq 'APP_AGENT_TOKEN|APP_HOT_LIBRARY|hemo_probe|reload_main' "$bin"; then exit 1; fi
+    if grep -aEq 'APP_AGENT_TOKEN|APP_HOT_LIBRARY|oneg_probe|reload_main' "$bin"; then exit 1; fi
     cmp examples/notes/app.blood "$out/$target/dev/notes/app.blood"
 done
 /usr/bin/python3 tests/protocol.py

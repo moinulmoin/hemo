@@ -144,7 +144,7 @@ KEYS = ("cmd: true means Command on macOS and Ctrl on Windows/Linux. ctrl: true 
         "Control on macOS and Super/Windows on Linux/Windows. opt is Alt/Option. "
         "iOS forwards Escape, Tab and Return, not letter shortcuts. Keep a visible action on iOS and Android.")
 TEXT = ("All five: show_editor uses native text controls on Apple, Windows and Android; "
-        "Linux uses the Hemo editor with IBus. Check focus and composition on the target.")
+        "Linux uses the ONeg editor with IBus. Check focus and composition on the target.")
 BACK = ("Escape on desktop, system Back on Android when can_back is true. "
         "Provide a visible Back control on iOS; do not depend on a hardware key.")
 
@@ -193,7 +193,7 @@ def platforms(name):
     if name.startswith("ui.Wayland"):
         return "Linux Wayland only, not an X11 or cross-platform app API."
     if name.startswith(("ui.Window", "ui.Scene", "ui.Session", "ui.host_", "ui.Menu")):
-        return "Low-level Blood host API, not a portable Hemo app callback. Hemo owns the window and scene."
+        return "Low-level Blood host API, not a portable ONeg app callback. ONeg owns the window and scene."
     if name.startswith(("kit_", "ui.View.button", "ui.View.on_", "ui.View.toggle", "ui.View.action")):
         return "All five: use visible controls for touch on iOS/Android and pointer input on desktop. Allow at least 44 points."
     return ALL + ": shared API; platform preferences and native rendering can differ."

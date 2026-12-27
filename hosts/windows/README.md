@@ -16,28 +16,30 @@ From the checkout in PowerShell:
 ```powershell
 python -X utf8 hosts/windows/cli.py
 $env:Path = "$HOME\.local\bin;$env:Path"
-hemo doctor --package
-hemo new ..\journal --template notes
+oneg doctor --package
+oneg new ..\journal --template notes
 cd ..\journal
-hemo check
-hemo test
-hemo ui run --build --on headless see
-hemo ui run --build --on windows see
-hemo dev
+oneg check
+oneg test
+oneg ui run --build --on headless see
+oneg ui run --build --on windows see
+oneg dev
 ```
 
 Keep the checkout and Python installation. The installer downloads
 checksum-pinned Blood 0.0.24, builds the shared command and writes
-`$HOME\.local\bin\hemo.cmd`. Add that directory to your user PATH for
+`$HOME\.local\bin\oneg.cmd`. Add that directory to your user PATH for
 future sessions. The installer refuses to overwrite a different launcher.
-If you move the checkout or Python, move the old `hemo.cmd` aside first.
+If you move the checkout or Python, move the old `oneg.cmd` aside first.
+An existing `hemo.cmd` from an earlier install is left in place and keeps
+working against this checkout; delete it if you no longer want the old name.
 
 `check` and `test` use native Windows headless executables. `dev` opens
 the app once; close its window or press Ctrl+C before rebuilding. There is
-no Windows live reload or headless watcher. Use `hemo ui run --build --on
-headless see` for a one-off headless run. `hemo build --dev` just builds
+no Windows live reload or headless watcher. Use `oneg ui run --build --on
+headless see` for a one-off headless run. `oneg build --dev` just builds
 the agent-enabled executable.
-`hemo build` prints the path to the unsigned installer; the portable
+`oneg build` prints the path to the unsigned installer; the portable
 executable is beside it. For the counter, omit `--template notes`.
 
 ## Portable build without installing the CLI

@@ -2,6 +2,10 @@
 
 Changes since [0.1.1](release-0.1.1.md).
 
+- Renamed from Hemo to ONeg: the command and slug are `oneg`, the build
+  workspace is `.oneg/`, and a fresh install creates the `oneg` launcher.
+  Apps made with 0.1.0 and 0.1.1 build unchanged; existing `hemo` launchers
+  are left in place and keep working.
 - `Event.Window` now carries the window height as well as its width and focus:
   `.Host(.Window(w, h, focused))`. Apps receive it on every resize (desktop
   and phones), so an app that matches the old two-field `.Host(.Window(w, focused))`

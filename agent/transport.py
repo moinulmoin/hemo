@@ -81,7 +81,7 @@ class Transport:
             if sys.platform == "win32":
                 binary = binary.with_name(binary.name + ".exe")
             if env.get("APP_HOT_LIBRARY"):
-                binary = OUTPUT / self.target / "watch/hemo_host/runner"
+                binary = OUTPUT / self.target / "watch/oneg_host/runner"
             if not binary.is_file():
                 raise Failure("NotBuilt", f"build {self.target} dev first")
             command, cwd = [binary], self.directory
