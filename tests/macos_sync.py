@@ -148,9 +148,16 @@ def main():
                 return
 
             w, h, light_rgb = sample_rgb(light_png, 0.7, 0.5)
-            print(f"Initial: {w}x{h}, editor_center_rgb={light_rgb}")
-            if w < 820 or h < 580:
-                raise AssertionError(f"unexpected screenshot size: {w}x{h}")
+            scale_out = subprocess.run(
+                ["swift", "-e", "import AppKit; print(NSScreen.main?.backingScaleFactor ?? 1.0)"],
+                capture_output=True, text=True,
+            )
+            scale = float(scale_out.stdout.strip()) if scale_out.returncode == 0 and scale_out.stdout.strip() else 1.0
+            min_w = int(820 * scale)
+            min_h = int(580 * scale)
+            print(f"Initial: {w}x{h} (expected >= {min_w}x{min_h} at {scale}x), editor_center_rgb={light_rgb}")
+            if w < min_w or h < min_h:
+                raise AssertionError(f"unexpected screenshot size: {w}x{h} (expected >= {min_w}x{min_h} at {scale}x)")
 
             # 2. Theme toggle while idle (NO extra see() wake before shot!)
             theme = next(n for n in frame["nodes"] if n["id"] == "theme")
@@ -165,6 +172,7 @@ def main():
                 raise AssertionError(
                     f"Editor background stayed stale after theme toggle: light={light_rgb} dark={dark_rgb}"
                 )
+            print("PASS: macOS theme toggle stays in sync without extra wake")
 
             # 3. Resize across compact breakpoint (820x580 -> 500x480) while idle (NO extra see()!)
             ed = next(n for n in frame["nodes"] if n["id"] == "text")
@@ -173,7 +181,7 @@ def main():
             time.sleep(0.2)
             ok, err = resize_window(proc.pid, 500, 480)
             if not ok:
-                print(f"SKIP resize check: AX resize unavailable ({err})")
+                print(f"SKIP: compact resize check unavailable ({err})")
             else:
                 time.sleep(0.45)
                 compact_png = shot()
@@ -186,7 +194,7 @@ def main():
                     raise AssertionError(
                         f"Stale NSTextView overlapped compact view after resize: left={left_rgb} right={right_rgb}"
                     )
-            print("PASS: macOS theme toggle and compact resize stay in sync without extra wake")
+                print("PASS: macOS compact resize stays in sync without extra wake")
         finally:
             proc.kill()
             proc.wait(timeout=5)

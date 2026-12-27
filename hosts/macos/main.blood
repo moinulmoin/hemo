@@ -35,8 +35,10 @@ pub fn main() -> u8 {
 fn mac_turn(mut rt: ui.app.Runner<ui.app.Main, Msg>, mut r: Runtime, mut active: bool) needs { ui.WindowHost, Storage, Apple } {
     let env = environment(.MacOS)
     if env.dark != r.env.dark || env.reduced_motion != r.env.reduced_motion || env.text_scale != r.env.text_scale || env.safe_top != r.env.safe_top {
-        env.size = r.env.size
-        r.env = move env
+        r.env.dark = env.dark
+        r.env.reduced_motion = env.reduced_motion
+        r.env.text_scale = env.text_scale
+        r.env.safe_top = env.safe_top
         rt.invalidate_all()
         rt.wake_now()
     }
