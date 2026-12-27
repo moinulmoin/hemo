@@ -173,7 +173,7 @@ fails; a host that cannot resize a window reports those checks as skipped):
 | `send_message` | typing + Enter appends a bubble, updates preview and count, clears the input |
 | `drafts_per_chat` | each chat keeps its own draft; switching swaps the composer text |
 | `search_title`, `search_no_hash_shortcut`, `search_empty_state`, `search_clear_restores` | case-insensitive filter, no `#N` shortcut, "No matching chats", clearing restores 12 rows |
-| `narrow_layout` | 420×760 shows the thread with `‹ Chats`; back shows the list; tapping a row returns to the thread |
+| `narrow_layout` | 420×620 shows the thread with `‹ Chats`; back shows the list; tapping a row returns to the thread |
 | `resize_anchor`, `resize_tail_pin` | a height change keeps the top row anchored, or keeps the newest bubble pinned at the tail |
 
 Screenshots for every check are written under `--shots` and uploaded by

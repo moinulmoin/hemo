@@ -430,15 +430,29 @@ def run_app(
         return out
 
     try:
-        # 1. Launch: window found, first frame painted, default client size.
-        v = session.view()
-        session.shot("launch", v)
+        tr = thread_rect(g)
+        # 1. Launch: window found at the default client size and the app's own UI painted
+        # (a webview can show its white default background before the page paints).
         cw, ch = session.win.client_w, session.win.client_h
         size_ok = abs(cw - w) <= 2 and abs(ch - h) <= 2
+
+        def launch_ready(cur: View) -> bool:
+            return (
+                near(cur.px(4, 400), RAIL, 14)
+                and near(cur.px(306, 20), RAIL, 14)
+                and cur.count_colour(tr, OUTGOING, tol=16, step=4) > 20
+                and R.frame_range_rgb(cur.f, step=8) > 6.0
+            )
+
+        painted, v = session.wait_until(launch_ready, timeout=12.0)
+        if v is None:
+            v = session.view()
+        session.shot("launch", v)
         session.check(
             "launch",
-            size_ok and R.frame_range_rgb(v.f, step=8) > 6.0,
-            f"client {int(cw)}x{int(ch)} expected {w}x{h}",
+            size_ok and painted,
+            f"client {int(cw)}x{int(ch)} expected {w}x{h}, painted={painted} "
+            f"rail={v.px(4, 400)} header={v.px(306, 20)}",
         )
 
         # 2. Palette and selected row.
@@ -466,7 +480,6 @@ def run_app(
         )
 
         # 3. Thread bubbles on the default chat (Alex).
-        tr = thread_rect(g)
         out_n = v.count_colour(tr, OUTGOING, tol=16, step=2)
         in_n = v.count_colour(tr, INCOMING, tol=10, step=2)
         bg_px = v.px(310, float(g["header_top"]) + 5)
@@ -691,7 +704,7 @@ def run_app(
         )
 
         # 11. Narrow layout and back button (resize the client to 420x760).
-        narrow_w, narrow_h = 420, 760
+        narrow_w, narrow_h = 420, 620
         resized, why = session.resize(narrow_w, narrow_h)
         if not resized:
             reason = f"window resize unavailable on this host: {why}"
