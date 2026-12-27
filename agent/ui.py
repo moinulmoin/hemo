@@ -135,7 +135,7 @@ class Host(Transport):
 
     def action(self, op, node, text=""):
         if self.target == "headless" or self.external:
-            reply = self.request(op, node, text, timeout=30 if self.target == "ios" else 6)
+            reply = self.request(op, node, text, timeout=30 if self.target in ("ios", "android") else 6)
             if self.external and reply.get("ok") is not True:
                 raise Failure("Protocol", "expected action acknowledgement")
             return
@@ -147,6 +147,9 @@ class Host(Transport):
             self.activate(node)
         elif op == "type":
             xdo("type", "--delay", "45", "--", text)
+        elif op == "select":
+            count = int(text or 0)
+            xdo("key", "--delay", "15", "Home", *(["shift+Right"] * count))
         else:
             xdo("key", {"left": "Left", "end": "End", "enter": "Return", "back": "Escape"}[op])
         time.sleep(.075)

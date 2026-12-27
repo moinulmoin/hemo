@@ -17,7 +17,16 @@ struct Editor {
     doc: ui.doc.Document
     selection: ui.FieldSelection
     rows: Vec<Row> = []
+    fields: Vec<ui.TextField> = []
     width: f32 = 0.0
+    shaped_host: u64 = 0
+    shaped_width: f32 = 0.0
+    dirty: bool = false
+    dirty_row: u64 = 0
+    dirty_safe: u64 = 0
+    fields_dirty: bool = false
+    vis_from: u64 = 0
+    vis_to: u64 = 0
     drag: Option<(u64, ui.DragEvent)> = .None
     pending: Option<(u64, Motion)> = .None
 }
@@ -25,7 +34,7 @@ enum Edit {
     Line(u64, u64, u64, ui.FieldChange)
     Key(u64, Motion)
     Move(u64, u64, Motion, ui.FieldSelection)
-    Resize(u64, f32, Vec<Row>, bool)
+    Focus(u64, bool)
     Drag(u64, ui.DragEvent)
     Select(u64, ui.FieldSelection, bool)
     Replace(u64, u64, str, ui.FieldSelection)
@@ -50,6 +59,8 @@ fn local_offset(r: Row, pos: u64) -> u64 {
 fn reflow(mut e: Editor) {
     e.rows.clear()
     e.width = 0.0
+    e.dirty = true
+    e.dirty_row = 0
     let text = e.doc.text()
     let start = 0u64
     for at in 0..text.len {
@@ -82,28 +93,154 @@ fn fitted(sh: ui.Window, text: str, start: u64, end: u64, width: f32) -> u64 nee
     }
     lo
 }
-fn measured_rows(sh: ui.Window, text: str, width: f32) -> Vec<Row> needs { ui.WindowHost } {
-    let rows: Vec<Row> = []
-    let start = 0u64
-    for end in 0..text.len + 1 {
-        if end < text.len && text.byte(end) != 10u8 { continue }
-        while start < end {
-            let fit = fitted(sh, text, start, end, width)
-            if fit == end { break }
-            let cut = fit
-            while cut > start {
-                let b = text.byte(cut - 1)
-                if b == 32u8 || b == 9u8 || b == 45u8 { break }
-                cut -= 1
-            }
-            if cut == start { cut = if fit > start { fit } else { std.text.next_grapheme(text, start) } }
-            rows.push(Row { start, end: cut })
-            start = cut
-        }
-        rows.push(Row { start, end })
-        start = end + 1
+fn wrap_next(sh: ui.Window, text: str, start: u64, width: f32) -> Row needs { ui.WindowHost } {
+    let at = if start > text.len { text.len } else { start }
+    let pend = at
+    while pend < text.len && text.byte(pend) != 10u8 { pend += 1 }
+    if at >= pend { return Row { start: at, end: pend } }
+    let fit = fitted(sh, text, at, pend, width)
+    if fit == pend { return Row { start: at, end: pend } }
+    let cut = fit
+    while cut > at {
+        let b = text.byte(cut - 1)
+        if b == 32u8 || b == 9u8 || b == 45u8 { break }
+        cut -= 1
     }
-    move rows
+    if cut == at { cut = if fit > at { fit } else { std.text.next_grapheme(text, at) } }
+    if cut > pend { cut = pend }
+    Row { start: at, end: cut }
+}
+fn row_next(text: str, r: Row) -> u64 {
+    if r.start >= text.len { return text.len }
+    if r.end < text.len && text.byte(r.end) == 10u8 { r.end + 1 } else { r.end }
+}
+fn row_done(text: str, r: Row) -> bool {
+    if r.start >= text.len { return true }
+    r.end >= text.len
+}
+fn shift_pos(pos: u64, inserted: u64, deleted: u64) -> u64 {
+    if inserted >= deleted {
+        pos + (inserted - deleted)
+    } else {
+        let d = deleted - inserted
+        if pos > d { pos - d } else { 0u64 }
+    }
+}
+fn rows_after_edit(mut e: Editor, at: u64, deleted_len: u64, inserted_len: u64) {
+    let old_len = e.rows.len()
+    if old_len == 0 {
+        reflow(mut e)
+        return
+    }
+    let text = e.doc.text()
+    let first = old_len - 1
+    let found = false
+    for i in 0..old_len {
+        if !found && e.rows[i].end >= at {
+            first = i
+            found = true
+        }
+    }
+    let edit_end = at + deleted_len
+    let last = first
+    for i in first..old_len {
+        if e.rows[i].start <= edit_end { last = i }
+    }
+    let newline = false
+    if inserted_len > 0 && at + inserted_len <= text.len {
+        for k in at..at + inserted_len {
+            if text.byte(k) == 10u8 { newline = true }
+        }
+    }
+    if first == last && !newline {
+        let r = e.rows[first]
+        let new_end = if inserted_len >= deleted_len {
+            r.end + (inserted_len - deleted_len)
+        } else {
+            let d = deleted_len - inserted_len
+            if r.end > d { r.end - d } else { r.start }
+        }
+        e.rows[first] = Row { start: r.start, end: new_end }
+        if e.fields.len() == old_len {
+            let row_text = text[r.start..new_end]
+            if e.fields[first].value != row_text {
+                e.fields[first] = ui.TextField { value: row_text.clone() }
+                e.fields_dirty = true
+            }
+        }
+        for i in first + 1..old_len {
+            let rr = e.rows[i]
+            e.rows[i] = Row {
+                start: shift_pos(rr.start, inserted_len, deleted_len)
+                end: shift_pos(rr.end, inserted_len, deleted_len)
+            }
+        }
+        e.dirty = true
+        e.dirty_row = first
+        e.dirty_safe = first + 1
+        return
+    }
+    let region_start = e.rows[first].start
+    let old_end = e.rows[last].end
+    let region_end = if old_end < at {
+        old_end
+    } else if old_end >= edit_end {
+        shift_pos(old_end, inserted_len, deleted_len)
+    } else {
+        at + inserted_len
+    }
+    let rows: Vec<Row> = []
+    let seg = region_start
+    for pos in region_start..region_end {
+        if text.byte(pos) == 10u8 {
+            rows.push(Row { start: seg, end: pos })
+            seg = pos + 1
+        }
+    }
+    rows.push(Row { start: seg, end: region_end })
+    let old_count = last - first + 1
+    let new_count = rows.len()
+    let has_fields = e.fields.len() == old_len
+    let common = if old_count < new_count { old_count } else { new_count }
+    for j in 0..common {
+        let row = rows[j]
+        let idx = first + j
+        e.rows[idx] = row
+        if has_fields {
+            let row_text = text[row.start..row.end]
+            if e.fields[idx].value != row_text {
+                e.fields[idx] = ui.TextField { value: row_text.clone() }
+            }
+        }
+    }
+    if new_count < old_count {
+        let extra = old_count - new_count
+        for _ in 0..extra {
+            let _ = try e.rows.remove(first + new_count)
+            if has_fields { let _ = try e.fields.remove(first + new_count) }
+        }
+    } else if new_count > old_count {
+        for j in old_count..new_count {
+            let idx = first + j
+            let row = rows[j]
+            if !(try e.rows.insert(idx, row)).is_ok() { return }
+            if has_fields {
+                let row_text = text[row.start..row.end]
+                if !(try e.fields.insert(idx, ui.TextField { value: row_text.clone() })).is_ok() { return }
+            }
+        }
+    }
+    for i in first + new_count..e.rows.len() {
+        let rr = e.rows[i]
+        e.rows[i] = Row {
+            start: shift_pos(rr.start, inserted_len, deleted_len)
+            end: shift_pos(rr.end, inserted_len, deleted_len)
+        }
+    }
+    e.dirty = true
+    e.dirty_row = first
+    e.dirty_safe = first + new_count
+    e.fields_dirty = true
 }
 fn hit_row(sh: ui.Window, text: str, row: Row, x: f32) -> u64 needs { ui.WindowHost } {
     if x <= 0.0 { return row.start }
@@ -123,23 +260,22 @@ fn show_editor(e: Editor, mut v: ui.View<Msg>, key: str, label: str) {
     v.scroll(key, ui.Box { h: .Fill }) { mut v =>
         for i in 0..e.rows.len() {
             let row = e.rows[i]
-            let f = ui.TextField {
-                value: e.doc.text()[row.start..row.end].clone()
-                rev: e.doc.rev() + 1
-                selection: ui.FieldSelection {
-                    anchor: local_offset(row, e.selection.anchor)
-                    caret: local_offset(row, e.selection.caret)
-                }
+            let text = e.doc.text()[row.start..row.end]
+            let f = if i < e.fields.len() && e.fields[i].value == text {
+                e.fields[i].clone()
+            } else {
+                ui.TextField { value: text.clone() }
+            }
+            f.rev = e.doc.rev() + 1
+            f.selection = ui.FieldSelection {
+                anchor: local_offset(row, e.selection.anchor)
+                caret: local_offset(row, e.selection.caret)
             }
             let style = kit_editor_style(mut v)
-            if !f.selection.empty() && i != active_row(e) {
-                let root = v.decl.style_of(v.open[0].to_u64())
-                style = v.style(ui.Style {
-                    color: root.color, bg: .Some(ui.Color.srgb(88u8, 132u8, 255u8, 0.23))
-                    pad: ui.Insets.xy(0.0, 6.0)
-                })
+            let spec = ui.FieldSpec {
+                blank_hint: e.doc.len() > 0, style, font: .Some(ui.Font.sized(16.0, 32u8))
+                show_unfocused_selection: true
             }
-            let spec = ui.FieldSpec { blank_hint: e.doc.len() > 0, style, font: .Some(ui.Font.sized(16.0, 32u8)) }
             v.text_field("line${i}", label, f, spec, |move change| editor_message(index, .Line(index, rev, i, move change)))
             v.on_drag(|ev| .Some(editor_message(index, .Drag(i, ev))))
             v.on_key(.Enter, ui.Mods {}, editor_message(index, .Key(i, .Break)))
@@ -164,7 +300,7 @@ fn commit_document(mut e: Editor, index: u64, op: ui.doc.Edit, mut cmds: ui.Cmds
     let .Some(d) = e.doc.apply(rev, op) else { return false }
     let pos = ui.doc.boundary(e.doc.text(), d.at + d.inserted_len, .After)
     e.selection = ui.FieldSelection { anchor: pos, caret: pos }
-    reflow(mut e)
+    rows_after_edit(mut e, d.at, d.deleted_len, d.inserted_len)
     cmds.focus(row_id(index, active_row(e)))
     true
 }
@@ -234,10 +370,8 @@ fn apply_edit(mut e: Editor, change: Edit, mut cmds: ui.Cmds<Msg>) -> bool {
             cmds.focus(row_id(index, active_row(e)))
             false
         }
-        .Resize(index, width, rows, focused) => {
-            e.width = width
-            e.rows = rows.clone()
-            if focused { cmds.focus(row_id(index, active_row(e))) }
+        .Focus(index, on) => {
+            if on { cmds.focus(row_id(index, active_row(e))) }
             false
         }
         .Drag(i, ev) => {
@@ -258,6 +392,140 @@ fn apply_edit(mut e: Editor, change: Edit, mut cmds: ui.Cmds<Msg>) -> bool {
             changed
         }
     }
+}
+fn replace_rows(mut e: Editor, from: u64, replace_end: u64, rows: Vec<Row>) -> bool {
+    let text = e.doc.text()
+    let old_len = e.rows.len()
+    let has_fields = e.fields.len() == old_len
+    let old_count = replace_end - from
+    let new_count = rows.len()
+    let common = if old_count < new_count { old_count } else { new_count }
+    let changed = false
+    for j in 0..common {
+        let row = rows[j]
+        let idx = from + j
+        let prev = e.rows[idx]
+        e.rows[idx] = row
+        if prev.start != row.start || prev.end != row.end { changed = true }
+        if has_fields {
+            let row_text = text[row.start..row.end]
+            if e.fields[idx].value != row_text {
+                e.fields[idx] = ui.TextField { value: row_text.clone() }
+                e.fields_dirty = true
+                changed = true
+            }
+        }
+    }
+    if new_count < old_count {
+        let extra = old_count - new_count
+        for _ in 0..extra {
+            let _ = try e.rows.remove(from + new_count)
+            if has_fields { let _ = try e.fields.remove(from + new_count) }
+        }
+        changed = true
+    } else if new_count > old_count {
+        for j in old_count..new_count {
+            let idx = from + j
+            let row = rows[j]
+            if !(try e.rows.insert(idx, row)).is_ok() { return changed }
+            if has_fields {
+                let row_text = text[row.start..row.end]
+                if !(try e.fields.insert(idx, ui.TextField { value: row_text.clone() })).is_ok() { return changed }
+            }
+        }
+        changed = true
+    }
+    if changed { e.fields_dirty = true }
+    changed
+}
+fn rewrap(mut e: Editor, sh: ui.Window, wrap_width: f32, field_width: f32) -> bool needs { ui.WindowHost } {
+    let text = e.doc.text()
+    let old_width = e.width
+    let old_len = e.rows.len()
+    let width_changed = old_width != field_width
+    let full = width_changed || old_width <= 8.0 || old_len == 0 || e.dirty_row >= old_len
+    let from = 0u64
+    let safe = old_len
+    let start = 0u64
+    if !full {
+        from = e.dirty_row
+        while from > 0 && !(e.rows[from - 1].end < text.len && text.byte(e.rows[from - 1].end) == 10u8) {
+            from -= 1
+        }
+        safe = if e.dirty_safe >= from && e.dirty_safe <= old_len { e.dirty_safe } else { old_len }
+        start = e.rows[from].start
+    }
+    let computed: Vec<Row> = []
+    let done = false
+    let match_at: Option<u64> = .None
+    while !done {
+        let row = wrap_next(sh, text, start, wrap_width)
+        let next = row_next(text, row)
+        let stop = row_done(text, row)
+        let matched: Option<u64> = .None
+        if !full {
+            for k in safe..old_len {
+                if e.rows[k].start == row.start && e.rows[k].end == row.end {
+                    matched = .Some(k)
+                    break
+                }
+            }
+        }
+        if matched is .Some(k) {
+            match_at = .Some(k)
+            done = true
+        } else {
+            computed.push(row)
+            if stop { done = true } else { start = next }
+        }
+    }
+    let replace_end = match match_at { .Some(k) => k, .None => old_len }
+    let changed = replace_rows(mut e, from, replace_end, computed)
+    if changed { e.fields_dirty = true }
+    e.width = field_width
+    e.dirty = false
+    e.dirty_row = 0
+    e.dirty_safe = 0
+    changed || width_changed
+}
+fn refresh_fields(mut e: Editor, sh: ui.Window, width: f32, vis_from: u64, vis_to: u64) -> bool needs { ui.WindowHost } {
+    let host = sh.host_handle()
+    let font = ui.FieldFont { size: 16.0, face: 32u8 }
+    let changed = e.fields.len() != e.rows.len() || e.shaped_host != host || e.shaped_width != width || e.fields_dirty || e.vis_from != vis_from || e.vis_to != vis_to
+    e.vis_from = vis_from
+    e.vis_to = vis_to
+    if e.fields.len() != e.rows.len() {
+        if e.fields.len() > e.rows.len() {
+            e.fields.truncate(e.rows.len())
+        } else {
+            while e.fields.len() < e.rows.len() { e.fields.push(ui.TextField {}) }
+        }
+    }
+    e.shaped_host = host
+    e.shaped_width = width
+    let text = e.doc.text()
+    for i in 0..e.rows.len() {
+        if i < vis_from || i >= vis_to { continue }
+        let row = e.rows[i]
+        let row_text = text[row.start..row.end]
+        let sel = ui.FieldSelection {
+            anchor: local_offset(row, e.selection.anchor)
+            caret: local_offset(row, e.selection.caret)
+        }
+        if e.fields[i].value != row_text {
+            e.fields[i] = ui.TextField { value: row_text.clone(), selection: sel }
+            e.fields[i].layout(host, font, width)
+            changed = true
+        } else {
+            if e.fields[i].selection.anchor != sel.anchor || e.fields[i].selection.caret != sel.caret {
+                e.fields[i].selection = sel
+                changed = true
+            }
+            e.fields[i].layout(host, font, width)
+        }
+    }
+    e.fields_dirty = false
+    changed
 }
 fn sync_editor(mut rt: ui.app.Runner<ui.app.Main, Msg>, mut r: Runtime) needs { ui.WindowHost, LinuxEditor } {
     if r.env.platform is .Linux {
@@ -289,6 +557,40 @@ fn sync_editor(mut rt: ui.app.Runner<ui.app.Main, Msg>, mut r: Runtime) needs { 
         let focused = slot.session.scene.focused()
         let pending = e.pending
         let action: Option<Edit> = .None
+        let wrapped = false
+        let was_focused = focused == row_id(index, active_row(e))
+        let rect_w = 0.0
+        if bounds is .Some(rect) { rect_w = rect.w }
+        if bounds is .Some(_) && rect_w > 8.0 && r.env.platform is .Linux {
+            if e.width != rect_w || e.dirty || e.rows.len() == 0 {
+                let wrap_width = if rect_w > 4.0 { rect_w - 4.0 } else { rect_w }
+                wrapped = rewrap(mut e, slot.sh, wrap_width, rect_w)
+            }
+        }
+        let field_width = if e.width > 8.0 { e.width } else if rect_w > 8.0 { rect_w } else { 600.0 }
+        let vis_from = 0u64
+        let vis_to = e.rows.len()
+        if bounds is .Some(rect) && rect.h > 0.0 && e.rows.len() > 0 {
+            let found = false
+            let first = 0u64
+            let last = 0u64
+            for i in 0..e.rows.len() {
+                if slot.session.scene.rect_of(row_id(index, i)) is .Some(rr) {
+                    if rr.y + rr.h > rect.y && rr.y < rect.y + rect.h {
+                        if !found {
+                            first = i
+                            found = true
+                        }
+                        last = i + 1
+                    }
+                }
+            }
+            if found {
+                vis_from = first
+                vis_to = last
+            }
+        }
+        let fields_changed = if r.env.platform is .Linux { refresh_fields(mut e, slot.sh, field_width, vis_from, vis_to) } else { false }
         if e.drag is .Some((i, ev)) && i < e.rows.len() && r.env.platform is .Linux {
             let start = hit_row(slot.sh, e.doc.text(), e.rows[i], ev.start_x - ev.rect.x)
             let j = i
@@ -318,14 +620,9 @@ fn sync_editor(mut rt: ui.app.Runner<ui.app.Main, Msg>, mut r: Runtime) needs { 
             }
             e.pending = .None
             set_field_editor(mut r.state, index, e)
-        } else if bounds is .Some(rect) && rect.w > 8.0 && e.width != rect.w && r.env.platform is .Linux {
-            let rows = measured_rows(slot.sh, e.doc.text(), rect.w - 4.0)
-            if e.width == 0.0 && rows.len() == e.rows.len() {
-                e.width = rect.w
-                set_field_editor(mut r.state, index, e)
-            } else {
-                action = .Some(.Resize(index, rect.w, move rows, focused == row_id(index, active_row(e))))
-            }
+        }
+        if wrapped && was_focused && action is .None {
+            action = .Some(.Focus(index, true))
         }
         if bounds is .Some(_) && r.env.platform is .Linux && action is .None {
                 let id = row_id(index, 0).bits
@@ -342,6 +639,11 @@ fn sync_editor(mut rt: ui.app.Runner<ui.app.Main, Msg>, mut r: Runtime) needs { 
                 }
         }
         rt.restore_slot(ix, move slot)
+        if fields_changed || wrapped {
+            set_field_editor(mut r.state, index, e)
+            rt.invalidate_all()
+            rt.wake_now()
+        }
         if action is .Some(a) {
             let _ = rt.send(mut r, ui.app.MAIN, editor_message(index, a.clone()), update)
         }

@@ -23,8 +23,8 @@ jobs:
             libcurl4-openssl-dev libwayland-dev wayland-protocols libxcb1-dev 'libxcb-*-dev' \
             libxkbcommon-dev libxkbcommon-x11-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev \
             mesa-vulkan-drivers xvfb xauth openbox dbus-x11 ibus ibus-hangul libibus-1.0-dev \
-            libatk-bridge2.0-dev python3-pyatspi at-spi2-core xdotool xclip fonts-noto-cjk \
-            fonts-dejavu-core fonts-noto-core fonts-noto-color-emoji fonts-freefont-ttf imagemagick
+            libatk-bridge2.0-dev python3-pyatspi at-spi2-core xdotool xclip x11-xserver-utils \
+            fonts-noto-cjk fonts-dejavu-core fonts-noto-core fonts-noto-color-emoji fonts-freefont-ttf imagemagick
           echo /usr/bin >> "$GITHUB_PATH"
       - name: Compile development and release builds
         run: |
@@ -34,6 +34,7 @@ jobs:
             tools/build "$target" release
             tools/build "$target" dev
           done
+          tools/build linux release examples/messages
       - name: Run tests/check, record Notes once, replay and run library trace on Linux
         run: xvfb-run -a -s '-screen 0 1200x830x24' dbus-run-session -- bash .github/linux.sh
       - name: Report library trace result
@@ -82,6 +83,7 @@ jobs:
         run: |
           tools/build macos dev
           python3 agent/ui.py replay "$RUNNER_TEMP/notes.json" --on macos --json
+          APP_DIR=examples/notes APP_NAMESPACE=notes APP_NAME=Notes python3 tests/field_verify.py --target macos --app notes --shots "$RUNNER_TEMP/field-shots"
       - name: Run the 25-step library trace on macOS
         run: python3 agent/ui.py ui examples/notes/library.json --on macos --json > "$RUNNER_TEMP/library-macos.jsonl"
       - name: Report library trace result
@@ -143,6 +145,8 @@ jobs:
         run: |
           python -X utf8 hosts/windows/native.py dev
           python -X utf8 agent/ui.py replay "$env:RUNNER_TEMP/notes.json" --on windows --json
+          $env:APP_DIR = "examples/notes"; $env:APP_NAMESPACE = "notes"; $env:APP_NAME = "Notes"
+          python -X utf8 tests/field_verify.py --target windows --app notes --shots "$env:RUNNER_TEMP\field-shots"
       - name: Run the 25-step library trace on Windows
         shell: bash
         run: python -X utf8 agent/ui.py ui examples/notes/library.json --on windows --json > "$RUNNER_TEMP/library-windows.jsonl"
