@@ -1,0 +1,6 @@
+{
+  "namespace": "messages",
+  "name": "Messages",
+  "id": "app.messages",
+  "session": "session"
+}

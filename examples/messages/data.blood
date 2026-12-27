@@ -1,0 +1,156 @@
+namespace messages
+
+struct MsgItem {
+    id: u64
+    from_me: bool
+    author: str
+    time: str
+    body: str
+    est_h: f32
+}
+
+struct Chat {
+    id: u64
+    name: str
+    initials: str
+    accent: u32
+    unread: u64
+    time: str
+    count: u64
+    loaded: bool = false
+    messages: Vec<MsgItem> = []
+    preview: str = ""
+    vlist: ui.VList = ui.VList.from(0u64, 0u64, [], [], 580.0, 240.0)
+}
+
+fn template_text(k: u64) -> str {
+    let m = k % 16u64
+    if m == 0u64 { return "Sounds good 👍" }
+    if m == 1u64 { return "Can you check the release artifact before lunch?" }
+    if m == 2u64 { return "Shipped the fix 🚀 All five platform builds are green." }
+    if m == 3u64 { return "We moved the list to a virtualized Fenwick tree so opening 10,000 rows stays instant and memory stays flat across scrolling." }
+    if m == 4u64 { return "こんにちは世界！テストメッセージです。" }
+    if m == 5u64 { return "مرحبا! هذا اختبار للغة العربية." }
+    if m == 6u64 { return "안녕하세요! 한국어 메시지 테스트입니다." }
+    if m == 7u64 { return "Привет! Проверяем кириллицу и длину строки." }
+    if m == 8u64 { return "Café résumé naïve — checking accented Latin glyphs." }
+    if m == 9u64 { return "Quick update: latency dropped from 48 ms to 12 ms on the cold scroll trace, and zero frames came back blank during the stress run." }
+    if m == 10u64 { return "🎉🔥✨ Ready for review!" }
+    if m == 11u64 { return "On my way — 5 mins." }
+    if m == 12u64 { return "Let's keep the design calm: dark slate background, crisp hairlines, generous padding, and legible timestamps on every message bubble." }
+    if m == 13u64 { return "Does the narrow layout switch back to the chat list cleanly when the window drops below 600 logical pixels?" }
+    if m == 14u64 { return "Confirmed on Linux, macOS, Windows, iOS and Android ✅" }
+    "Here is a longer note summarizing what changed this sprint: we unified the message dataset, added deterministic Unicode coverage across Japanese, Arabic, Korean, Cyrillic and emoji, and replaced unbounded rendering with windowing so fast scrolling stays smooth."
+}
+
+fn author_name(i: u64) -> str {
+    let m = (i / 2u64) % 5u64
+    if m == 0u64 { return "Alex" }
+    if m == 1u64 { return "Maya" }
+    if m == 2u64 { return "Yuki" }
+    if m == 3u64 { return "Omar" }
+    "Sara"
+}
+
+fn pad2(n: u64) -> str {
+    if n < 10u64 { "0${n}" } else { "${n}" }
+}
+
+fn msg_time(i: u64) -> str {
+    let h = (i / 4u64) % 24u64
+    let m = (i * 7u64) % 60u64
+    "${pad2(h)}:${pad2(m)}"
+}
+
+fn estimate_row_h(body: str, from_me: bool) -> f32 {
+    let chars = body.len
+    let lines = (chars / 52u64) + 1u64
+    let extra = if from_me { 28.0 } else { 44.0 }
+    extra + lines.to_f32() * 19.0
+}
+
+fn build_messages(count: u64) -> Vec<MsgItem> {
+    let out: Vec<MsgItem> = []
+    for i in 0..count {
+        let from_me = (i % 3u64) == 0u64
+        let body = "${template_text(i)} (#${i + 1u64})"
+        let est_h = estimate_row_h(body, from_me)
+        out.push(MsgItem {
+            id: i + 1u64
+            from_me
+            author: if from_me { "You" } else { author_name(i) }
+            time: msg_time(i)
+            body: move body
+            est_h
+        })
+    }
+    move out
+}
+
+fn last_preview(count: u64) -> str {
+    if count == 0u64 { return "No messages yet" }
+    let i = count - 1u64
+    let text = "${template_text(i)} (#${i + 1u64})"
+    let end = 0u64
+    for _step in 0..32 {
+        if end >= text.len { break }
+        end = std.text.next_grapheme(text, end)
+    }
+    if end < text.len { return "${text[0..end]}…" }
+    move text
+}
+
+fn seed_chats() -> Vec<Chat> {
+    let chats: Vec<Chat> = []
+    chats.push(Chat { id: 0u64, name: "Alex Chen", initials: "AC", accent: 0x3b82f6u32, unread: 0u64, time: "09:42", count: 20u64, preview: last_preview(20u64) })
+    chats.push(Chat { id: 1u64, name: "Engineering", initials: "EN", accent: 0x10b981u32, unread: 3u64, time: "09:41", count: 10000u64, preview: last_preview(10000u64) })
+    chats.push(Chat { id: 2u64, name: "Maya Patel", initials: "MP", accent: 0xf59e0bu32, unread: 1u64, time: "09:18", count: 48u64, preview: last_preview(48u64) })
+    chats.push(Chat { id: 3u64, name: "Design Review", initials: "DR", accent: 0xec4899u32, unread: 0u64, time: "08:55", count: 64u64, preview: last_preview(64u64) })
+    chats.push(Chat { id: 4u64, name: "Tokyo Trip 2027", initials: "TT", accent: 0x8b5cf6u32, unread: 2u64, time: "Yesterday", count: 36u64, preview: last_preview(36u64) })
+    chats.push(Chat { id: 5u64, name: "Sara Lindqvist", initials: "SL", accent: 0x06b6d4u32, unread: 0u64, time: "Yesterday", count: 18u64, preview: last_preview(18u64) })
+    chats.push(Chat { id: 6u64, name: "Release Ops", initials: "RO", accent: 0xf97316u32, unread: 0u64, time: "Mon", count: 120u64, preview: last_preview(120u64) })
+    chats.push(Chat { id: 7u64, name: "Yuki Tanaka", initials: "YT", accent: 0x14b8a6u32, unread: 0u64, time: "Mon", count: 24u64, preview: last_preview(24u64) })
+    chats.push(Chat { id: 8u64, name: "Omar Hassan", initials: "OH", accent: 0x6366f1u32, unread: 0u64, time: "Sun", count: 15u64, preview: last_preview(15u64) })
+    chats.push(Chat { id: 9u64, name: "Book Club", initials: "BC", accent: 0x84cc16u32, unread: 0u64, time: "Dec 22", count: 32u64, preview: last_preview(32u64) })
+    chats.push(Chat { id: 10u64, name: "Hemo Core", initials: "HC", accent: 0xe11d48u32, unread: 0u64, time: "Dec 21", count: 80u64, preview: last_preview(80u64) })
+    chats.push(Chat { id: 11u64, name: "Family", initials: "FM", accent: 0xa855f7u32, unread: 0u64, time: "Dec 19", count: 40u64, preview: last_preview(40u64) })
+    move chats
+}
+
+fn ensure_chat_loaded(mut c: Chat, view_h: f32) {
+    if !c.loaded {
+        c.messages = build_messages(c.count)
+        c.loaded = true
+    }
+    if c.vlist.len() == 0u64 && c.messages.len() > 0u64 {
+        c.vlist = make_vlist(c, view_h)
+    }
+}
+
+fn make_vlist(c: Chat, view_h: f32) -> ui.VList {
+    let n = c.messages.len()
+    let hs: Vec<i64> = []
+    let heads: Vec<bool> = []
+    for i in 0..n {
+        hs.push(ui.engine.units(c.messages[i].est_h))
+        heads.push(false)
+    }
+    let cap = n + 256u64
+    let vl = ui.VList.from(cap, 0u64, hs, heads, view_h, 240.0)
+    // Anchor at bottom (latest messages visible).
+    let _ = vl.scroll_to(vl.rows.total())
+    move vl
+}
+
+fn chat_matches(c: Chat, query: str) -> bool {
+    let q = std.text.trim_view(query)
+    if q.len == 0u64 { return true }
+    if (try std.text.find_fold_from(c.name, q, 0u64)).is_ok() { return true }
+    if (try std.text.find_fold_from(c.preview, q, 0u64)).is_ok() { return true }
+    if c.loaded {
+        for m in c.messages {
+            if (try std.text.find_fold_from(m.body, q, 0u64)).is_ok() { return true }
+        }
+    }
+    false
+}
