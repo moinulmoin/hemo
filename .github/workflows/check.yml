@@ -108,8 +108,13 @@ jobs:
       - name: Run the installed Windows command on a new counter
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
+          $profiles = "$env:RUNNER_TEMP\cli-profiles"
+          $env:USERPROFILE = "$profiles\José"
+          $env:LOCALAPPDATA = "$env:USERPROFILE\Local"
+          $env:TEMP = $env:TMP = "$env:USERPROFILE\Temp"
+          New-Item -Type Directory -Force $env:LOCALAPPDATA, $env:TEMP | Out-Null
           python -X utf8 hosts/windows/cli.py
-          $app = "$HOME\.local\bin\$(Get-Content tools/name).cmd"
+          $app = "$env:USERPROFILE\.local\bin\$(Get-Content tools/name).cmd"
           $doctor = & $app doctor --json | ConvertFrom-Json
           if (!$doctor.ok) { throw 'Windows doctor failed' }
           & $app new "$env:RUNNER_TEMP\test counter"
@@ -117,6 +122,8 @@ jobs:
           & $app check
           & $app test
           & $app ui run --build --on headless see "tap increment" "expect value Count: 1"
+          & $app build --dev
+          if (Get-ChildItem -Force $profiles | Where-Object Name -ne 'José') { throw 'Unexpected profile path' }
       - name: Build Notes with the installed Windows SDK
         run: |
           python -X utf8 hosts/windows/native.py release

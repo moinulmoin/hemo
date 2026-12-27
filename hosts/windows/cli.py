@@ -29,6 +29,9 @@ def main():
     os.chdir(ROOT)
     install = len(sys.argv) == 1
     if install:
+        if str(ROOT).encode("mbcs", "replace").decode("mbcs") != str(ROOT):
+            sys.exit("Windows tar.exe cannot read this checkout path in the system code page. "
+                     "Move the checkout to an ASCII path such as C:\\hemo and run the installer again.")
         launcher = Path.home() / ".local/bin" / (SLUG + ".cmd")
         script = launcher_script()
         if launcher.is_symlink() or (launcher.exists() and (not launcher.is_file() or launcher.read_bytes() != script)):

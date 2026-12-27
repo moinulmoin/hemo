@@ -55,8 +55,8 @@ def visual_studio():
 def toolchain(window=False):
     programs = Path(os.environ["ProgramFiles"])
     setup = visual_studio()
-    env = subprocess.check_output(f'cmd.exe /d /s /c "call "{setup}" -no_logo -arch=x64 -host_arch=x64 >nul && set"',
-                                  encoding="mbcs")
+    env = subprocess.check_output(f'cmd.exe /u /d /s /c "call "{setup}" -no_logo -arch=x64 -host_arch=x64 >nul && set"',
+                                  encoding="utf-16-le")
     for line in env.splitlines():
         key, sep, value = line.partition("=")
         if key and sep:
