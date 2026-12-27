@@ -153,7 +153,8 @@ jobs:
           bash install
           bash .github/ios.sh
       - name: Report library trace result
-        run: python3 agent/trace_report.py "$RUNNER_TEMP/library-ios.jsonl" ios "$GITHUB_STEP_SUMMARY" examples/notes/library.json || true
+        if: always()
+        run: python3 agent/trace_report.py "$RUNNER_TEMP/library-ios.jsonl" ios "$GITHUB_STEP_SUMMARY" examples/notes/library-compact.json
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
           name: library-ios
@@ -179,7 +180,8 @@ jobs:
           bash install
           bash .github/android.sh
       - name: Report library trace result
-        run: python3 agent/trace_report.py "$RUNNER_TEMP/library-android.jsonl" android "$GITHUB_STEP_SUMMARY" examples/notes/library.json || true
+        if: always()
+        run: python3 agent/trace_report.py "$RUNNER_TEMP/library-android.jsonl" android "$GITHUB_STEP_SUMMARY" examples/notes/library-compact.json
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
           name: library-android

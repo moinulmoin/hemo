@@ -77,17 +77,22 @@ def serve(target, active):
                 print(json.dumps(dict(png=base64.b64encode(data).decode())))
                 continue
             temp = folder / "posting"
+            t0 = time.monotonic()
             temp.write_text(json.dumps(dict(q, token=token)))
             temp.replace(folder / "request")
             response = folder / "response"
-            deadline = time.monotonic() + 15
+            deadline = t0 + 15
             while not response.exists():
                 if time.monotonic() >= deadline or (target == "macos" and child.poll() is not None):
+                    if os.getenv("CI"):
+                        print(f"TIMING {target} op={q['op']} TIMEOUT after {time.monotonic() - t0:.3f}s", file=sys.stderr, flush=True)
                     print(json.dumps(dict(error="Timeout", message="Apple host did not respond")))
                     return
                 time.sleep(.005)
             data = response.read_text()
             response.unlink()
+            if os.getenv("CI"):
+                print(f"TIMING {target} op={q['op']} {time.monotonic() - t0:.3f}s", file=sys.stderr, flush=True)
             print(data)
     finally:
         if target == "ios":

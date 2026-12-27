@@ -170,7 +170,7 @@ static void startAgent(void) {
 #if !TARGET_OS_IOS
     __block NSDictionary *inspection;
 #endif
-    timer = [NSTimer scheduledTimerWithTimeInterval:0.016 repeats:YES block:^(NSTimer *unused) {
+    timer = [NSTimer timerWithTimeInterval:0.016 repeats:YES block:^(NSTimer *unused) {
         if (!frame || !nodes.count) return;
 #if !TARGET_OS_IOS
         if (inspection) {
@@ -207,4 +207,5 @@ static void startAgent(void) {
 #endif
         reply(response,command(q));
     }];
+    [[NSRunLoop mainRunLoop] addTimer:timer forMode:NSRunLoopCommonModes];
 }

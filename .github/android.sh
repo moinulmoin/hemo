@@ -24,7 +24,7 @@ for _ in {1..180}; do
         done
         adb shell wm dismiss-keyguard
         hosts/android/check
-        python3 agent/ui.py ui examples/notes/library.json --on android --json > "$RUNNER_TEMP/library-android.jsonl" || true
+        python3 agent/ui.py ui examples/notes/library-compact.json --on android --json > "$RUNNER_TEMP/library-android.jsonl"
         tools/cli replay "$RUNNER_TEMP/notes.json" --on android --json
         hosts/android/check-watch
         exit 0
