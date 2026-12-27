@@ -17,3 +17,19 @@ Use `v.scroll` for overflow; give it bounded height. See the lists guide for
 the same builder syntax and the Blood guide for a complete root column.
 Search `paper` for theme colors, `kit_button` for styled actions,
 `kit_item` for selectable rows and `notice` for a title with an explanation.
+
+## Paper panes
+
+For a two-pane app, use `kit_page` as the root row. Inside it,
+`kit_navigation` chooses which panes to show. `kit_sidebar` fills compact
+windows or uses a 264-point rail at Regular size. `kit_detail` pads the
+editor area. Pass `short` to both to reduce spacing in low windows.
+These builders keep the supplied key without adding another container.
+
+`kit_heading(mut v, "title", title, p, .Section)` includes heading semantics;
+use `.Page` for a larger title. `kit_stripe` draws a decorative accent.
+See `draw`, `sidebar` and `detail` in `examples/notes/app.blood`.
+
+Upgrade note: kit declarations share your app namespace. Rename any local
+`kit_page`, `kit_sidebar`, `kit_detail`, `kit_heading`, `kit_stripe` or
+`HeadingKind` declarations that would collide.
