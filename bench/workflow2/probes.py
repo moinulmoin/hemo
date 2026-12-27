@@ -100,7 +100,12 @@ function list() {""",
 store.load()""",
         )
     else:
-        replace(path, "  list();\n};", "  list();\n  $('#save').click();\n};")
+        replace(path, "note.oninput =", "let autosave;\nnote.oninput =")
+        replace(
+            path,
+            "  list();\n};",
+            "  list();\n  clearTimeout(autosave);\n  autosave = setTimeout(() => $('#save').click(), 300);\n};",
+        )
 
 
 def flutter(task, path, correct):
