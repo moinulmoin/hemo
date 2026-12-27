@@ -1189,7 +1189,7 @@ class PlatformBackend:
         if self._libproc is None:
             return None
         try:
-            buf = ctypes.create_string_buffer(128)
+            buf = ctypes.create_string_buffer(1024)
             rc = self._libproc.proc_pid_rusage(int(pid), 4, buf)
             if rc != 0:
                 return None
