@@ -76,9 +76,11 @@ def request(proc, hwnd, action):
         node = next((n for n in state["nodes"] if n["uid"] == action["uid"]), None)
         if not node or node["role"] != 7:
             raise ValueError("expected a visible button")
-        subprocess.run([sys.executable, Path(__file__).with_name("invoke.py"), str(hwnd)],
-                       env=dict(os.environ, APP_CONTROL=node["name"]), timeout=5, check=True,
-                       stdout=subprocess.DEVNULL)
+        result = subprocess.run([sys.executable, "-X", "utf8", Path(__file__).with_name("invoke.py"), str(hwnd)],
+                                env=dict(os.environ, APP_CONTROL=node["name"]), timeout=5,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, encoding="utf-8", errors="replace")
+        if result.returncode:
+            raise ValueError(result.stderr.strip() or f"UI Automation exited with status {result.returncode}")
     elif op == "back":
         api.SendMessageW(hwnd, 256, 27, 1)
         api.SendMessageW(hwnd, 257, 27, 1)

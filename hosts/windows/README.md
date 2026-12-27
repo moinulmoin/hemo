@@ -76,8 +76,8 @@ python agent/ui.py ui shot --on windows --out notes.png
 ```
 
 The adapter authenticates on inherited pipes, gets semantics from the live
-scene, sends window messages only to the app, and uses Windows PowerShell
-for UI Automation Invoke and PrintWindow. Only dev links `dev.c`. There is no
+scene and sends window messages only to the app. A Python helper calls native
+UI Automation Invoke; PowerShell handles PrintWindow screenshots. Only dev links `dev.c`. There is no
 network listener. The native editor accepts up to 131072 UTF-16 units including
 CRLF; the runtime's separate 65536-byte durable document cap still applies.
 

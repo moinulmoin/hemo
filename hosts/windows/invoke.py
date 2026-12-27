@@ -61,4 +61,7 @@ def invoke(hwnd, name):
 
 
 if __name__ == "__main__":
-    invoke(int(sys.argv[1]), os.environ["APP_CONTROL"])
+    try:
+        invoke(int(sys.argv[1]), os.environ["APP_CONTROL"])
+    except (OSError, ValueError) as error:
+        sys.exit(str(error))
