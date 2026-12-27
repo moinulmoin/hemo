@@ -132,6 +132,55 @@ python3 -m pip install psutil mss pyobjc-framework-Quartz
   Electron, a stable Rust toolchain for Tauri, CocoaPods for Flutter macOS, and
   `bash install` + `bash tools/build macos release examples/messages` for ONeg.
 
+#### Background macOS input through cua-driver
+
+On a Mac someone is using, the default Quartz path would move the real pointer
+and could take keyboard focus. Pass `--input-backend cua-driver` to use the
+installed [cua-driver](https://cua.ai/docs/cua-driver) 0.86.0 background path
+instead; the default stays `native` for hosted runners:
+
+```sh
+curl -fsSL https://cua.ai/driver/install.sh | bash   # once; grant Accessibility + Screen Recording
+python3 bench/messages/run.py --platform macos --input-backend cua-driver \
+  --apps oneg,electron,tauri,flutter --rounds 8 \
+  --out results-macos.json --markdown report-macos.md --machine "bench-macos"
+```
+
+- `--input-backend cua-driver` launches each `.app` with `launch_app` (no
+  foreground activation), moves its window with `set_window_frame` onto a
+  session-owned `agent_display` virtual display so it stays uncovered, and
+  sends click, pixel-targeted `type_text`, `press_key` and scroll through the
+  driver's background tools. The runner never moves the user's pointer or takes
+  focus/clipboard; it ends only its own cua-driver session when done.
+- Click, type, enter and scroll latency timers start at the driver's delivery
+  acknowledgement, not when the command was issued; the command-to-delivery
+  time is recorded as `*_driver_delay_ms` and in `input_events`. Launch-to-first-
+  frame covers the background `launch_app` handshake, window move onto the
+  virtual display and first painted frame. A pid watcher starts peak-memory
+  sampling as soon as the new bundle process appears during `launch_app`
+  (falling back to the `launch_app` reply if it cannot be matched).
+- Delivery is verified visually and per-app: the 10k chat header/thread change,
+  send bubble, focus move after the sidebar-header idle click, and scroll
+  calibration. The runner checks cua-driver `list_windows` `is_on_screen` /
+  `on_current_space` / virtual-display bounds and scroll capture gaps; metrics
+  affected by throttled or unverified frames are marked `‡` (not publishable)
+  instead of being published.
+- Background scroll is refused by cua-driver for Electron/Chromium windows,
+  and a 60 Hz wheel cadence may not be achievable through a background driver.
+  If scroll is refused, fails calibration, or delivers fewer than 45 notches/s,
+  `scroll_fps` / `scroll_blank_pct` are marked `‡` for that app. When any app
+  cannot complete the scroll workload (refused, failed calibration, or fewer
+  than 120 notches delivered), or any app's send cannot be verified, peak
+  memory is marked `‡` for every app so the workload stays comparable; an
+  unverified send also marks idle CPU `‡` for every app. If an app bundle is already
+  running, the round fails before launch instead of attaching to or closing
+  that instance.
+- `--cua-driver-bin PATH` and `--cua-driver-socket PATH` override the binary or
+  daemon socket. cua-driver is macOS-only here. On GitHub's hosted macOS runner
+  cua-driver installs and `launch_app`/`agent_display` work, but the runner has
+  no Accessibility or Screen Recording grants for it, so background input and
+  driver capture cannot be verified there; use a real Mac with permissions.
+
 ### Windows
 
 ```powershell
@@ -243,7 +292,10 @@ CLI options:
 | `--apps-dir DIR` | Base directory for app paths (default repo root). Use with an extracted prebuilt artifact. |
 | `--idle-seconds S` | Idle CPU window after a 3 s settle (default 5 s). |
 | `--skip-scroll` | Skip the fast-scroll FPS/blank measurement (`scroll_fps` and `scroll_blank_pct` become `null`). |
-| `--debug-dir DIR` | Save debug screenshots (launch, placed, 10k, before/after send) and app logs. |
+| `--debug-dir DIR` | Save debug screenshots (launch, placed, 10k, before/after send), app logs and `cua-driver.log`. |
+| `--input-backend {native,cua-driver}` | macOS only; default `native` (Quartz/launch). `cua-driver` uses background launch/click/type/scroll on an `agent_display` virtual display without moving the pointer or taking focus. |
+| `--cua-driver-bin PATH` | cua-driver executable (default `cua-driver` on PATH). |
+| `--cua-driver-socket PATH` | Optional explicit daemon socket passed to `mcp --socket`. |
 
 The runner exits non-zero only if **no** app produced any successful run.
 Per-app failures are recorded in `rows[].errors` (and `status: "failed"` or
@@ -265,7 +317,10 @@ Top-level keys: `runner_version`, `metadata`, `rows`, `summary`.
   `process_count_at_peak`, `idle_cpu_pct`, `scroll_fps`, `scroll_blank_pct`,
   `scroll_fps_approximate`, `scroll_capture_hz`, `scroll_send_hz`,
   `download_size_mb`, `download_bytes`, `unpacked_bytes`, `unpacked_mb`,
-  `status`, `notes`, `errors` (and extra scroll/screenshot fields).
+  `status`, `notes`, `errors` (and extra scroll/screenshot fields). In
+  `cua-driver` mode rows also carry `input_backend`, `*_driver_delay_ms`,
+  `input_events`, `window_state_checks`, `throttled_frames`,
+  `frame_throttle_reasons` and `unpublishable` (metric → reason).
 - `summary.apps[app].metrics[metric]` has `median`, `min`, `max`, `n` and
   `sufficient` over every run that produced a non-null value; `ok_runs`,
   `partial_runs`, `failed_runs` and `retried_runs` count runs per app.
@@ -273,8 +328,12 @@ Top-level keys: `runner_version`, `metadata`, `rows`, `summary`.
   (`ceil(0.75 * rounds)`, at least 3); metrics below it keep their raw stats
   with `sufficient: false` and show `— (n=X)` in Markdown. On a virtualised or
   software-rendered host, `summary.scroll_omitted_reason` is set and the scroll
-  metrics carry `omitted` (raw row values stay in the JSON). Missing values are
-  always `null` plus a reason in `errors` — the runner never synthesises numbers.
+  metrics carry `omitted` (raw row values stay in the JSON). In `cua-driver`
+  mode, `metadata.unpublishable_by_app` and per-metric `omitted` /
+  `unpublishable_reason` mark metrics that could not be measured fairly in the
+  background path; Markdown shows `— ‡` and a “Not publishable” list. Missing
+  values are always `null` plus a reason in `errors` — the runner never
+  synthesises numbers.
 
 All MB values use **MB = 1,000,000 bytes** (decimal), including memory, download
 size and unpacked size.
