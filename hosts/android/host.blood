@@ -10,6 +10,10 @@ priv struct Host {
     priv resumed: bool = true
     priv last_chrome: u32 = 0u32
     priv tree: Vec<u8> = []
+    priv ticks: u64 = 0u64
+    priv measured_hits: u64 = 0u64
+    priv steps: u64 = 0u64
+    priv seen: u64 = 0u64
 }
 extern service Bridge {
     fn register(vm: u64) -> i32 = "register_host";
@@ -133,10 +137,13 @@ pub fn android_event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: 
     let budget = 0u32
     let measured = false
     if kind == ui.engine.EV_TICK {
+        h.ticks += 1u64
         h.surface.step(h.app, handle)
+        h.steps += 1u64
         if sync_measured(mut h.app.state, h.surface.inner.window.slab.v.decl, h.surface.inner.window.slab.laid) {
             h.surface.inner.window.invalidate()
             measured = true
+            h.measured_hits += 1u64
         }
         if h.restore {
             h.restore = false

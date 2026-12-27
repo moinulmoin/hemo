@@ -224,14 +224,17 @@ bool apple_focused(uint64_t uid) {
 #endif
 }
 void apple_node(uint64_t uid, const uint8_t *key, uint64_t k, const uint8_t *p, uint64_t n,
-                uint8_t role, float x, float y, float w, float h, bool focused) {
+                uint8_t role, float x, float y, float w, float h,
+                float fx, float fy, float fw, float fh, bool focused) {
     bounds = CGRectMake(x,y,w,h);
     label = string(p,n);
     sceneFocused = focused;
 #ifdef APP_DEV
     [nodes addObject:[@{@"id":string(key,k), @"uid":@(uid), @"name":label, @"role":@(role),
         @"x":@(CGRectGetMidX(bounds)), @"y":@(CGRectGetMidY(bounds)),
-        @"w":@(bounds.size.width), @"h":@(bounds.size.height), @"focused":@(focused)} mutableCopy]];
+        @"w":@(bounds.size.width), @"h":@(bounds.size.height),
+        @"fx":@(fx + fw / 2.0f), @"fy":@(fy + fh / 2.0f), @"fw":@(fw), @"fh":@(fh),
+        @"focused":@(focused)} mutableCopy]];
 #endif
 }
 void apple_field(uint64_t uid, uint64_t revision, const uint8_t *p, uint64_t n, uint64_t a, uint64_t b, bool focus) {
