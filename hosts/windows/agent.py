@@ -66,17 +66,19 @@ def request(proc, hwnd, action):
     state = frame(proc, hwnd)
     if op == "see":
         return state
-    if op in ("shot", "activate"):
-        node = next((n for n in state["nodes"] if n["uid"] == action["uid"]), None)
-        if op == "activate" and (not node or node["role"] != 7):
-            raise ValueError("expected a visible button")
+    if op == "shot":
         result = subprocess.run(
             ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
-             "-File", Path(__file__).with_suffix(".ps1"), str(hwnd), op],
-            env=dict(os.environ, APP_CONTROL=node["name"] if node else ""),
+             "-File", Path(__file__).with_suffix(".ps1"), str(proc.pid)],
             stdout=subprocess.PIPE, timeout=5, check=True)
-        if op == "shot":
-            return {"png": result.stdout.decode("ascii").strip()}
+        return {"png": result.stdout.decode("ascii").strip()}
+    elif op == "activate":
+        node = next((n for n in state["nodes"] if n["uid"] == action["uid"]), None)
+        if not node or node["role"] != 7:
+            raise ValueError("expected a visible button")
+        subprocess.run([sys.executable, Path(__file__).with_name("invoke.py"), str(hwnd)],
+                       env=dict(os.environ, APP_CONTROL=node["name"]), timeout=5, check=True,
+                       stdout=subprocess.DEVNULL)
     elif op == "back":
         api.SendMessageW(hwnd, 256, 27, 1)
         api.SendMessageW(hwnd, 257, 27, 1)
