@@ -3223,6 +3223,16 @@ def measure_run(
         log_fd = open(log_path, "w")
 
         baseline_screen = backend.shot.grab_screen()
+        # Park the pointer outside the app window so macOS titlebar hover
+        # menus (or window tooltips) from the previous run cannot open over
+        # the sidebar before the next launch.
+        park_x = max(0.0, baseline_screen.width - 20.0)
+        park_y = baseline_screen.height / 2.0
+        try:
+            backend.move_pointer(park_x, park_y)
+            time.sleep(0.05)
+        except Exception:
+            pass
         env = backend.launch_env()
         t0 = time.perf_counter()
         launch_wall = time.time()
@@ -3450,6 +3460,10 @@ def measure_run(
         hx, hy = client_point(win, 150.0, 32.0)
         backend.click(hx, hy)
         row["idle_focus"] = "none (clicked sidebar header)"
+        try:
+            backend.move_pointer(park_x, park_y)
+        except Exception:
+            pass
         time.sleep(3.0)
         cpu0, count0 = backend.tree_cpu_seconds(proc.pid, launch_wall, app_paths.bundle_path)
         t_i0 = time.perf_counter()
