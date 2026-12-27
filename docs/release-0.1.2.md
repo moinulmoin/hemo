@@ -4,22 +4,38 @@ Changes since [0.1.1](release-0.1.1.md).
 
 - Renamed from Hemo to ONeg: the command and slug are `oneg`, the build
   workspace is `.oneg/`, and a fresh install creates the `oneg` launcher.
-  Apps made with 0.1.0 and 0.1.1 build unchanged; existing `hemo` launchers
-  are left in place and keep working.
+  Existing `hemo` launchers are left in place and keep working.
 - New Messages example: a chat app with conversation search, a scrollable
   thread and a multiline composer.
-- Linux text is faster and correct: fallback glyphs for CJK and emoji are
-  cached and drawn whole, wrapped Notes rows keep their layout across edits,
-  and cursor, selection and click positions in single-line fields follow the
-  shaped glyphs.
+- Linux text fixes: fallback glyphs for CJK and emoji are cached and drawn
+  whole, wrapped Notes rows keep their layout across edits, and long Notes
+  typing no longer reshapes every row on each key.
+- Single-line fields across desktop and mobile now place the caret, selection
+  highlight and clicks on the shaped glyphs. Notes search and Messages search
+  and composer get this without calling `TextField.layout`.
 - `Event.Window` now carries the window height as well as its width and focus:
-  `.Host(.Window(w, h, focused))`. Apps receive it on every resize (desktop
-  and phones), so an app that matches the old two-field `.Host(.Window(w, focused))`
-  must add the height. The iOS and Android hosts also report focus through it:
-  `focused` is false while the app is paused, so a resize no longer resumes a
-  paused phone app.
+  `.Host(.Window(w, h, focused))`. It arrives on every resize on desktop and
+  phones; on iOS and Android `focused` is false while the app is paused, so a
+  resize no longer resumes a paused phone app.
 
-Known limits:
+## One change you may need to make
+
+Untouched apps from the 0.1.0 and 0.1.1 blank and Notes templates build as they
+are. If your own app matches the `Window` event, add the window height:
+
+Before:
+
+```blood
+.Host(.Window(w, focused)) => ...
+```
+
+After:
+
+```blood
+.Host(.Window(w, h, focused)) => ...
+```
+
+## Known limits
 
 - On Linux, IBus Hangul composition breaks in a wrapped row, screen-reader
   caret and selection go stale after Home/End or word select, double-click does

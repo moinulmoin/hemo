@@ -1,8 +1,8 @@
 # ONeg
 
-ONeg. The universal donor for apps. One Blood codebase. Every OS.
+The universal donor for apps. One Blood codebase. Every OS.
 
-Native apps in Blood · 0.1.2 preview
+0.1.2 preview
 
 Start with `app.blood` and `app.json`. Put supporting code in sibling `.blood`
 files in the same namespace; reserve `test.blood` for headless tests. The framework
