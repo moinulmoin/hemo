@@ -10,9 +10,6 @@ Changes since [0.1.1](release-0.1.1.md).
 - Linux text fixes: fallback glyphs for CJK and emoji are cached and drawn
   whole, wrapped Notes rows keep their layout across edits, and long Notes
   typing no longer reshapes every row on each key.
-- Linux input fixes: IBus Hangul composition survives wrapped rows,
-  double-click selects words in the Notes editor and single-line fields, and
-  screen-reader caret and selection follow Home/End and word selection.
 - Single-line fields across desktop and mobile now place the caret, selection
   highlight and clicks on the shaped glyphs. Notes search and Messages search
   and composer get this without calling `TextField.layout`.
@@ -36,7 +33,9 @@ After:
 
 ## Known limits
 
-- On Linux, emoji are grey.
+- On Linux, IBus Hangul composition breaks in a wrapped row, screen-reader
+  caret and selection go stale after Home/End or word select, double-click does
+  not select a word, and emoji are grey.
 - Right-to-left text is unsupported everywhere.
 - Phones were tested only in the iOS Simulator and an Android emulator.
 - The Windows installer is unsigned.
