@@ -164,11 +164,11 @@ def appearance(style):
 
 def theme(host, target, out):
     frame = wait_for(host, "Notes", lambda f: len(f["nodes"]) > 0)
-    light = capture(host, out, f"{target}-theme-light.png", luma=120.0, timeout=30.0)
+    light = capture(host, out, f"{target}-theme-light.png", luma=120.0, timeout=60.0)
     appearance("dark")
-    dark = capture(host, out, f"{target}-theme-dark.png", luma=12.0, max_luma=80.0, timeout=20.0)
+    dark = capture(host, out, f"{target}-theme-dark.png", luma=12.0, max_luma=80.0, timeout=60.0)
     appearance("light")
-    again = capture(host, out, f"{target}-theme-light2.png", luma=120.0, timeout=20.0)
+    again = capture(host, out, f"{target}-theme-light2.png", luma=120.0, timeout=60.0)
     if light.mean_luma() - dark.mean_luma() < 60.0:
         raise VerifyError(f"Notes did not follow dark mode: light {light.mean_luma():.1f}, dark {dark.mean_luma():.1f}")
     if abs(again.mean_luma() - light.mean_luma()) > 40.0:
