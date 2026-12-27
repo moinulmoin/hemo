@@ -78,6 +78,8 @@ class Transport:
             command, cwd = [sys.executable, "-u", adapter], ROOT
         else:
             binary = OUTPUT / self.target / "dev" / env.get("APP_NAMESPACE", "notes") / env.get("APP_NAME", "Notes")
+            if sys.platform == "win32":
+                binary = binary.with_name(binary.name + ".exe")
             if env.get("APP_HOT_LIBRARY"):
                 binary = OUTPUT / self.target / "watch/hemo_host/runner"
             if not binary.is_file():

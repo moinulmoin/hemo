@@ -1,9 +1,13 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <stdio.h>
-#include <poll.h>
 #include <string.h>
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <poll.h>
 #include <unistd.h>
+#endif
 
 int32_t agent_attached(void) {
     return getenv("APP_AGENT_TOKEN") != NULL;
@@ -34,8 +38,13 @@ uint64_t agent_read(uint8_t *out, uint64_t cap, int32_t block) {
                 || strlen(buf) != 65 || memcmp(buf, token, 64)) return cap + 1;
         authenticated = 1;
     }
+#ifdef _WIN32
+    DWORD available;
+    if (!block && PeekNamedPipe(GetStdHandle(STD_INPUT_HANDLE), NULL, 0, NULL, &available, NULL) && !available) return 0;
+#else
     struct pollfd fd = {STDIN_FILENO, POLLIN, 0};
     if (!block && poll(&fd, 1, 0) == 0) return 0;
+#endif
     if (!fgets((char *)out, cap, stdin)) return cap + 1;
     size_t n = strlen((char *)out);
     return n && out[n-1] == '\n' ? n : cap + 1;

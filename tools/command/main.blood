@@ -68,6 +68,10 @@ fn scaffold(dest: str, template: str) needs { std.sys.Fs } fails { std.sys.IoErr
 
 fn run(o: Options, args: Vec<str>, stream: bool) -> u8 needs { std.sys.Process, std.sys.Stdio, std.sys.Env, std.sys.ProcSys } {
     if stream {
+        if std.os.target() is .Windows {
+            let _ = try std.sys.Stdio.write_out(std.json.encode(args))
+            return 125
+        }
         let python = std.sys.Env.var("APP_PYTHON") ?? ""
         if (try std.sys.exec_replace(python, args, std.sys.Env.snapshot())).is_ok() { return 0 }
         return report(o, 3, "Toolchain", "Could not launch Python", "Install Python 3.10+ on PATH")
@@ -100,14 +104,15 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys
     let caller = std.sys.Env.var("APP_CALLER") ?? "."
     if o.app == "" {
         o.app = if (try std.sys.Fs.exists("$caller/app.json")).ok() ?? false { caller.clone() } else { "examples/notes" }
-    } else if !std.text.starts_with(o.app, "/") { o.app = "$caller/${o.app}" }
+    } else if !std.path.is_abs_in(std.path.host_flavor(), o.app) { o.app = "$caller/${o.app}" }
     let explicit_target = o.target != ""
     if !explicit_target {
         let host = std.sys.Env.var("APP_SYSTEM") ?? ""
         o.target = if v == "check" || v == "test" { "headless" } else if host == "Darwin" { "macos" }
             else if host == "Linux" { "linux" } else { "windows" }
     }
-    let args: Vec<str> = ["python3", "tools/tasks.py", v.clone(), o.app.clone(), o.target.clone()]
+    let python = if std.os.target() is .Windows { std.sys.Env.var("APP_PYTHON") ?? "python" } else { "python3" }
+    let args: Vec<str> = [python.clone(), "tools/tasks.py", v.clone(), o.app.clone(), o.target.clone()]
     if v == "run" {
         return report(o, 2, "Usage", "Unknown command: run", "Use ui run --on TARGET [--build] 'tap ID' 'expect ID NAME'")
     }
@@ -115,7 +120,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys
         return report(o, 2, "Usage", "Missing docs query", "Try docs state")
     }
     if v == "docs" || v == "ui" || v == "record" || v == "replay" || v == "mcp" {
-        if v == "docs" { args = ["python3", "docs/search.py"] }
+        if v == "docs" { args = [python.clone(), "docs/search.py"] }
         for a in o.rest { args.push(a.clone()) }
         if v != "docs" && explicit_target {
             for arg in o.rest {
@@ -131,7 +136,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys
         if o.rest.len() != 1 || (o.template != "blank" && o.template != "notes") {
             return report(o, 2, "Usage", "Expected a new directory and a valid template", usage)
         }
-        let dest = std.path.join(caller, o.rest[0])
+        let dest = if std.os.target() is .Windows { std.path.join_in(.Windows, caller, o.rest[0]) } else { std.path.join(caller, o.rest[0]) }
         if (try std.sys.Fs.exists(dest)).ok() ?? false {
             return report(o, 2, "Usage", "$dest already exists", "Choose an unused directory")
         }

@@ -486,7 +486,8 @@ def main():
     if inline and args.on not in TARGETS:
         parser.error("ui run requires one target")
     if args.build:
-        built = sp.run([ROOT / "tools/cli", "build", "--app", (ROOT / SOURCE).parent,
+        cli = [sys.executable, ROOT / "hosts/windows/cli.py", "--run"] if sys.platform == "win32" else [ROOT / "tools/cli"]
+        built = sp.run([*cli, "build", "--app", (ROOT / SOURCE).parent,
                         "--target", args.on, "--dev"], stdout=sp.PIPE, stderr=sp.STDOUT, text=True)
         if built.returncode:
             raise Failure("BuildFailed", built.stdout.strip())

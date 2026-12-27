@@ -27,7 +27,10 @@ fn doctor(o: Options) -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Process,
     let t = o.target.clone()
     let deps: Vec<str> = ["python3", "bash", "tar", "curl", "patch"]
     let missing: Vec<str> = []
-    if host == "Linux" && (t == "linux" || t == "headless") {
+    if host == "Windows" && (t == "windows" || t == "headless") {
+        deps = ["blood.exe", "git.exe", "curl.exe", "tar.exe", "clang.exe", "lld-link.exe", "llvm-rc.exe", "magick.exe"]
+        if t == "windows" && (o.package_app || (o.verb == "build" && !o.dev)) { deps.push("makensis.exe") }
+    } else if host == "Linux" && (t == "linux" || t == "headless") {
         deps.push("clang-19")
         deps.push("ld.lld-19")
         deps.push("wayland-scanner")
@@ -120,6 +123,7 @@ fn doctor(o: Options) -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Process,
     for dep in deps {
         if std.sys.which(dep, .AllowScripts) is .None {
             if host == "Linux" { missing.push("sudo apt-get install ${package_name(dep)}") }
+            else if host == "Windows" { missing.push("Install $dep and add it to PATH") }
             else { missing.push("brew install $dep") }
         }
     }

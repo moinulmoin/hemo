@@ -14,6 +14,8 @@ sys.path.insert(0, str(ROOT / "tools"))
 from generate import assemble
 
 BLOOD_SHA = "4ccd1918b849cb54553112a2b00e8241a4e9b2b5f195dd6adef20937a86e1ab2"
+CACHE = ROOT / ("." + (ROOT / "tools/name").read_text().strip())
+SDK = CACHE / "blood-0.0.24-windows"
 
 
 def run(*args, **kwargs):
@@ -52,15 +54,42 @@ def toolchain():
     return programs / "Git/bin/bash.exe"
 
 
+def compiler():
+    CACHE.mkdir(exist_ok=True)
+    binary = CACHE / "blood-0.0.24-windows-x86_64.zip"
+    fetch(binary, f"https://github.com/anomalyco/blood/releases/download/v0.0.24/{binary.name}", BLOOD_SHA)
+    with zipfile.ZipFile(binary) as release:
+        release.extractall(SDK)
+    os.environ["PATH"] = str(SDK / "bin") + os.pathsep + os.environ["PATH"]
+    run("blood.exe", "--version")
+
+
+def headless(app, env):
+    shutil.copy2(ROOT / "hosts/windows/storage.c", app)
+    shutil.copy2(ROOT / "pkg" / CACHE.name[1:] / "win_device.c", app)
+    shutil.copy2(ROOT / "hosts/macos/headless/presentation.c", app)
+    (app / "identity.h").write_text(f'#define APP_ID L"{env["APP_ID"]}"\n')
+    package = app / "package.blood"
+    package.write_text(package.read_text().replace('common: Link { c_sources: [',
+        'windows: Link { c_sources: ["win_device.c", "presentation.c", ').replace(
+        'libs: ["curl"]', 'libs: ["advapi32", "winhttp", "shell32"]'))
+    run("blood", "pkg", "lock", cwd=app)
+    flags = [] if env["APP_MODE"] == "release" else ["--dev"]
+    run("blood", "build", env["APP_NAMESPACE"] + ".main", *flags, "-o", env["APP_NAME"] + ".exe", cwd=app)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("release", "dev"))
+    parser.add_argument("mode", choices=("release", "dev", "check"))
+    parser.add_argument("--headless", action="store_true")
     parser.add_argument("--app", type=Path, default=ROOT / "examples/notes")
     parser.add_argument("--installer", action="store_true")
     args = parser.parse_args()
     if sys.platform != "win32":
         parser.error("On Linux and macOS use tools/build windows")
-    if args.installer and args.mode != "release":
+    if args.mode == "check" and not args.headless:
+        parser.error("check requires --headless")
+    if args.installer and (args.mode != "release" or args.headless):
         parser.error("--installer requires release mode")
     src = args.app.resolve()
     os.chdir(ROOT)
@@ -69,17 +98,14 @@ def main():
     rev = pins["rev"]
     if pins["version"] != "0.0.24":
         raise SystemExit("Update Windows Blood archive checksum")
-    cache = ROOT / ("." + Path("tools/name").read_text().strip())
-    dest = cache / "windows" / args.mode
+    target = "headless" if args.headless else "windows"
+    dest = CACHE / target / args.mode
     dest.mkdir(parents=True, exist_ok=True)
-    binary = cache / "blood-0.0.24-windows-x86_64.zip"
-    fetch(binary, f"https://github.com/anomalyco/blood/releases/download/v0.0.24/{binary.name}", BLOOD_SHA)
-    sdk = cache / "blood-0.0.24-windows"
-    with zipfile.ZipFile(binary) as release:
-        release.extractall(sdk)
-    os.environ["PATH"] = str(sdk / "bin") + os.pathsep + os.environ["PATH"]
-    run("blood.exe", "--version")
-    source = cache / f"{rev}.tar.gz"
+    if not (SDK / "bin/blood.exe").is_file() or not os.environ.get("APP_ROOT"):
+        compiler()
+    else:
+        os.environ["PATH"] = str(SDK / "bin") + os.pathsep + os.environ["PATH"]
+    source = CACHE / f"{rev}.tar.gz"
     fetch(source, f"https://codeload.github.com/anomalyco/blood/tar.gz/{rev}", pins["source_sha"])
     if (dest / "pkg").exists():
         shutil.rmtree(dest / "pkg")
@@ -90,8 +116,12 @@ def main():
         if f"{hashlib.sha256(data).hexdigest()}  {patch.as_posix()}" not in checksums:
             raise SystemExit(f"Invalid Windows host patch checksum: {patch}")
         run("git.exe", "apply", "--directory=" + dest.relative_to(ROOT).as_posix(), "-", input=data)
-    env = assemble(src, dest, "windows", args.mode)
+    env = assemble(src, dest, target, args.mode)
     app = Path(env["APP_DEST"])
+    if args.headless:
+        headless(app, env)
+        print(app / (env["APP_NAME"] + ".exe"))
+        return
     compiler = app / "clang-native.exe"
     clang = shutil.which("clang.exe")
     run(clang, "clang-native.c", "-o", compiler, cwd=app)

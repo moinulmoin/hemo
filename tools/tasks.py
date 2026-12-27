@@ -54,9 +54,19 @@ def build(mode):
                 raise Failure(f"SigningRequired: set {key} for release or use --dev", 3)
     folder = OUT / TARGET / mode
     app = folder / d["namespace"]
-    run(["tools/build", TARGET, mode, SRC])
+    if sys.platform == "win32":
+        args = [sys.executable, "hosts/windows/native.py", mode, "--app", SRC]
+        if TARGET == "headless":
+            args.append("--headless")
+        elif mode == "release":
+            args.append("--installer")
+        run(args)
+    else:
+        run(["tools/build", TARGET, mode, SRC])
     ext = {"windows": ".exe", "macos": ".app", "ios": ".app"}.get(TARGET, "")
     artifact = app / ("view.apk" if TARGET == "android" else d["name"] + ext)
+    if sys.platform == "win32" and TARGET == "headless":
+        artifact = app / (d["name"] + ".exe")
     if mode == "release" and TARGET in ("macos", "ios"):
         artifact = app / (d["name"] + (".dmg" if TARGET == "macos" else ".xcarchive"))
     if mode == "release" and TARGET == "windows":
@@ -80,6 +90,8 @@ def check():
                 if re.search(r'\bv\.\w+\(\s*""|\b(?:w|h):\s*\.Px\(\s*-', line.split("//")[0]):
                     raise Failure(f"{source}:{n}: Layout: use a stable nonempty key and nonnegative dimensions")
     with tempfile.TemporaryDirectory() as tmp:
+        if sys.platform == "win32":
+            os.environ["APP_FILES_DIR"] = tmp
         run([binary], Path(tmp))
 
 
@@ -203,8 +215,19 @@ def main():
         if "--out" in OPTIONS and OPTIONS.index("--out") + 1 < len(OPTIONS):
             i = OPTIONS.index("--out") + 1
             OPTIONS[i] = str(CALLER / OPTIONS[i])
-        os.execv(sys.executable, [sys.executable, "agent/ui.py", VERB, *OPTIONS])
+        cmd = [sys.executable, "agent/ui.py", VERB, *OPTIONS]
+        if sys.platform == "win32":
+            sys.exit(subprocess.call(cmd))
+        os.execv(sys.executable, cmd)
     if VERB == "dev":
+        if sys.platform == "win32" and TARGET == "windows":
+            with subprocess.Popen([build("dev")]) as app:
+                event("running", pid=app.pid)
+                try:
+                    sys.exit(app.wait())
+                finally:
+                    if app.poll() is None:
+                        app.terminate()
         for _, kind, fields in watch():
             event(kind, **fields)
         return
