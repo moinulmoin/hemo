@@ -41,11 +41,17 @@ def serve(target, active):
         identifier = plistlib.loads((app / "Info.plist").read_bytes())["CFBundleIdentifier"]
         if os.environ["APP_AGENT_REOPEN"] != "1":
             if os.getenv("CI"):
-                print("Installing simulator app", file=sys.stderr)
+                print("Installing simulator app", file=sys.stderr, flush=True)
+            t_install = time.monotonic()
             sp.check_call(sim + ["install", device, app], stdout=sys.stderr)
+            if os.getenv("CI"):
+                print(f"TIMING ios simctl_install {time.monotonic() - t_install:.3f}s", file=sys.stderr, flush=True)
         if os.getenv("CI"):
-            print("Locating simulator data container", file=sys.stderr)
+            print("Locating simulator data container", file=sys.stderr, flush=True)
+        t_container = time.monotonic()
         container = Path(sp.check_output(sim + ["get_app_container", device, identifier, "data"], text=True).strip())
+        if os.getenv("CI"):
+            print(f"TIMING ios simctl_container {time.monotonic() - t_container:.3f}s", file=sys.stderr, flush=True)
         folder = (container / "Library" / "Application Support" / "dev" if watch else
                   container / "Library" / "Caches" / ("test-" + store.name))
         folder.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -62,8 +68,11 @@ def serve(target, active):
     if target == "ios":
         env = dict(os.environ, SIMCTL_CHILD_APP_FILES_DIR=str(folder), SIMCTL_CHILD_APP_AGENT_TOKEN=token)
         if os.getenv("CI"):
-            print("Launching simulator app", file=sys.stderr)
+            print("Launching simulator app", file=sys.stderr, flush=True)
+        t_launch = time.monotonic()
         sp.check_call(sim + ["launch", "--terminate-running-process", device, identifier], env=env, stdout=sys.stderr)
+        if os.getenv("CI"):
+            print(f"TIMING ios simctl_launch {time.monotonic() - t_launch:.3f}s", file=sys.stderr, flush=True)
     else:
         child = sp.Popen([app / "Contents" / "MacOS" / name], stdout=sys.stderr)
     try:
@@ -78,6 +87,8 @@ def serve(target, active):
                 continue
             temp = folder / "posting"
             t0 = time.monotonic()
+            if os.getenv("CI"):
+                print(f"TIMING {target} op={q['op']} send", file=sys.stderr, flush=True)
             temp.write_text(json.dumps(dict(q, token=token)))
             temp.replace(folder / "request")
             response = folder / "response"
