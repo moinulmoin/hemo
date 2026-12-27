@@ -156,6 +156,18 @@ float apple_scale(void) {
     return [NSFont preferredFontForTextStyle:NSFontTextStyleBody options:@{}].pointSize / 13;
 #endif
 }
+float apple_safe_top(void) {
+#if TARGET_OS_IOS
+    return 0.0f;
+#else
+    NSWindow *w = window();
+    if (!w) return 28.0f;
+    NSRect content = w.contentView.bounds;
+    NSRect layout = w.contentLayoutRect;
+    float inset = (float)(NSMaxY(content) - NSMaxY(layout));
+    return inset > 0.0f ? inset : 28.0f;
+#endif
+}
 uint64_t apple_draft(uint8_t *out, uint64_t cap) {
     NSData *data = [NSData dataWithContentsOfFile:draft];
     if (data.length > cap) return 0;

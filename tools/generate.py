@@ -26,6 +26,8 @@ def descriptor(src):
     require(re.fullmatch(r"[A-Za-z][A-Za-z0-9 _-]{0,62}", d["name"]) and not d["name"].endswith(" "), "invalid display name")
     require(re.fullmatch(r"[a-z][a-z0-9]*(\.[a-z][a-z0-9]*)+", d["id"]), "expected reverse DNS id")
     require(re.fullmatch(r"[a-z0-9_.-]{0,96}", d.get("launchFiles", "")), "invalid launchFiles prefix")
+    if "underTitlebar" in d:
+        require(type(d["underTitlebar"]) is bool, "invalid underTitlebar flag")
     for key in ("session", "status", "focus"):
         if key in d:
             require(re.fullmatch(ident, d[key]), f"invalid {key} field")
@@ -54,6 +56,7 @@ def bindings(d, source):
     yield f'namespace {d["namespace"]}'
     yield f'fn launch_prefix() -> str {{ "{d.get("launchFiles", "")}" }}'
     yield f'fn window_title() -> str {{ "{d["name"]}" }}'
+    yield f'fn under_titlebar() -> bool {{ {"true" if d.get("underTitlebar", False) else "false"} }}'
     hooks = set(re.findall(r"^\s*(?:pub\s+)?fn\s+(restore|started)\s*\(", source, re.M))
     restore = "restore(mut s, draft)" if "restore" in hooks else "s = draft.clone()"
     started = "started(mut s, mut out)" if "started" in hooks else ""

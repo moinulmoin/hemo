@@ -262,8 +262,9 @@ fn apply_edit(mut e: Editor, change: Edit, mut cmds: ui.Cmds<Msg>) -> bool {
 fn sync_editor(mut rt: ui.app.Runner<ui.app.Main, Msg>, mut r: Runtime) needs { ui.WindowHost, LinuxEditor } {
     if r.env.platform is .Linux {
         let dark = LinuxEditor.dark() != 0
-        if r.env.dark != dark { r.env.dark = dark; rt.invalidate_all() }
+        if r.env.dark != dark { r.env.dark = dark; rt.invalidate_all(); rt.wake_now() }
         if rt.find_slot(ui.app.MAIN) is .Some(ix) && rt.take_slot(ix) is .Some(slot) {
+            let needs_step = !(slot.session.scene.pending is .Idle)
             let nodes: Vec<ui.engine.A11yNode> = []
             ui.ios.visible(slot.session.scene, mut nodes)
             for n in nodes {
@@ -277,6 +278,7 @@ fn sync_editor(mut rt: ui.app.Runner<ui.app.Main, Msg>, mut r: Runtime) needs { 
             }
             LinuxEditor.present()
             rt.restore_slot(ix, move slot)
+            if needs_step { rt.wake_now() }
         }
     }
     for index in 0..editor_count() {

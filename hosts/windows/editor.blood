@@ -73,9 +73,11 @@ pub fn main() -> u8 {
             }
             let .Some(ix) = rt.find_slot(ui.app.MAIN) else { continue }
             let .Some(slot) = rt.take_slot(ix) else { continue }
+            let needs_step = !(slot.session.scene.pending is .Idle)
             let ok = project(slot.session.scene, r.state)
             let focus = slot.session.scene.focused().bits
             rt.restore_slot(ix, move slot)
+            if needs_step { rt.wake_now() }
             if !ok { return 4u8 }
             for i in 0..editor_count() {
                 let sel: [u64; 2] = [0, 0]

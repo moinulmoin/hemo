@@ -6,6 +6,7 @@ struct Env {
     platform: Platform
     size: SizeClass = .Compact
     height: f32 = 0.0
+    safe_top: f32 = 0.0
     dark: bool = true
     text_scale: f32 = 1.0
     reduced_motion: bool = false
@@ -132,6 +133,12 @@ fn service_step(mut r: Runtime) -> Option<Msg> needs { Storage } {
 impl ui.App<Msg> for Runtime {
     fn draw(r: Runtime, mut v: ui.View<Msg>) {
         notes.draw(r.state, r.env, mut v)
+        if r.env.platform is .MacOS && r.env.safe_top > 0.0 && !under_titlebar() && v.decl.len() > 0u64 {
+            let root_pad = v.decl.pad[0]
+            if root_pad.top < r.env.safe_top {
+                v.decl.pad[0] = ui.Insets { top: r.env.safe_top, right: root_pad.right, bottom: root_pad.bottom, left: root_pad.left }
+            }
+        }
         if can_back(r.state) { v.key(.Escape, ui.Mods {}, .Host(.Back)) }
     }
     fn on(mut r: Runtime, msg: Msg, mut cmds: ui.Cmds<Msg>) {
