@@ -1,0 +1,151 @@
+namespace notes
+
+@derive(std.Json)
+struct DocumentIndex { version: u64, serial: u64, selected: u64 }
+
+enum DocumentTask { Idle, Import, Repair, Save, Delete }
+struct DocumentQueue {
+    next_id: u64 = 0
+    task: DocumentTask = .Idle
+    plan: Vec<DeviceAction> = []
+    waiting: bool = false
+    removing: bool = false
+    again: bool = false
+}
+
+struct OpenDocuments { book: DocumentBook, queue: DocumentQueue }
+
+fn index_file(b: DocumentBook, id: u64) -> DeviceAction {
+    .WriteFile("${launch_prefix()}index", std.json.encode(DocumentIndex { version: 1, serial: b.serial, selected: id }))
+}
+
+fn file_number(name: str, prefix: str) -> Option<u64> {
+    if !name.starts_with(prefix) { return .None }
+    let n = (try std.text.parse_u64(name[prefix.len..])).ok()?
+    if n == 0 || n > 999999999 || name != "${prefix}${n}" { return .None }
+    .Some(n)
+}
+
+fn open_documents(launch: Launch, decode: |str| -> Option<DocumentBook>) -> Option<OpenDocuments> {
+    if launch.read_error { return .None }
+    let imported = false
+    let index: Option<DocumentIndex> = .None
+    for file in launch.files {
+        if file.key == "${launch_prefix()}imported" { imported = true }
+        if file.key == "${launch_prefix()}index" { index = (try std.json.decode<DocumentIndex>(file.value)).ok() }
+    }
+    let migrate = !imported && launch.text.len > 0
+    let b = if migrate { decode(launch.text)? } else { seed_documents() }
+    if !valid_book(b) { return .None }
+    let active = current_id(b)
+    let plan: Vec<DeviceAction> = []
+    let task: DocumentTask = .Idle
+    if migrate {
+        let present: Vec<u8> = []
+        present.resize_u8(DOCUMENT_SEEDS + 1, 0u8)
+        for row in b.rows {
+            if row.id <= DOCUMENT_SEEDS { present[row.id] = 1u8 }
+            if row.id > DOCUMENT_SEEDS || row.body.len > 0 {
+                plan.push(.WriteFile("${launch_prefix()}${row.id}", row.body.clone()))
+            }
+        }
+        for i in 1u64..(DOCUMENT_SEEDS + 1) {
+            if present[i] == 0 { plan.push(.WriteFile("${launch_prefix()}gone-${i}", "")) }
+        }
+        for file in launch.files {
+            if file_number(file.key, launch_prefix()) is .Some(id) {
+                let i = find_row(b, id)?
+                if b.rows[i].body != file.value { return .None }
+            }
+        }
+        plan.push(index_file(b, active))
+        plan.push(.WriteFile("${launch_prefix()}imported", "1"))
+        task = .Import
+    } else {
+        let seeds: Vec<u8> = []
+        seeds.resize_u8(DOCUMENT_SEEDS + 1, 0u8)
+        for file in launch.files {
+            if file_number(file.key, launch_prefix()) is .Some(id) {
+                if id <= DOCUMENT_SEEDS {
+                    b.rows[id - 1].body = file.value.clone()
+                    seeds[id] = 1u8
+                } else {
+                    b.rows.push(TextDocument { id, body: file.value.clone() })
+                    if id > b.serial { b.serial = id }
+                }
+            } else if file_number(file.key, "${launch_prefix()}gone-") is .Some(id) {
+                if id <= DOCUMENT_SEEDS && seeds[id] == 0 { seeds[id] = 2u8 }
+            }
+        }
+        for j in 0u64..DOCUMENT_SEEDS {
+            let id = DOCUMENT_SEEDS - j
+            if seeds[id] == 2 { let _ = try b.rows.remove(id - 1) }
+        }
+        let repair = true
+        if index is .Some(meta) && meta.version == 1 && meta.serial >= b.serial && meta.serial <= 999999999 {
+            b.serial = meta.serial
+            active = meta.selected
+            repair = false
+        }
+        order_rows(mut b, active)
+        if launch.files.len() > 0 && (repair || current_id(b) != active) {
+            plan.push(index_file(b, current_id(b)))
+            task = .Repair
+        }
+    }
+    .Some(OpenDocuments { book: move b, queue: DocumentQueue { task, plan: move plan } })
+}
+
+fn send_document_action(mut queue: DocumentQueue, session: u64, mut out: Vec<Request>) {
+    let .Some(action) = (try queue.plan.pop()).ok() else { return }
+    queue.removing = action is .DeleteFile(_)
+    queue.waiting = true
+    queue.next_id += 1
+    out.push(.Device(Ticket { session: session, id: queue.next_id }, move action))
+}
+
+fn start_documents(mut queue: DocumentQueue, session: u64, mut out: Vec<Request>) {
+    if queue.waiting || queue.plan.len() == 0 { return }
+    queue.plan.reverse()
+    send_document_action(mut queue, session, mut out)
+}
+
+fn write_documents(mut queue: DocumentQueue, book: DocumentBook, changes: Vec<u64>, deleting: bool,
+                   session: u64, mut out: Vec<Request>) -> bool {
+    if queue.waiting {
+        if !deleting { queue.again = true }
+        return false
+    }
+    let id = current_id(book)
+    if id == 0 { return false }
+    for n in changes {
+        if n == id { continue }
+        if find_row(book, n) is .Some(i) {
+            queue.plan.push(.WriteFile("${launch_prefix()}${n}", book.rows[i].body.clone()))
+        }
+    }
+    if deleting {
+        queue.task = .Delete
+        let next = if book.rows.len() < 2 { 0u64 }
+            else if book.current == 0 { book.rows[1].id } else { book.rows[0].id }
+        queue.plan.push(index_file(book, next))
+        if id <= DOCUMENT_SEEDS { queue.plan.push(.WriteFile("${launch_prefix()}gone-${id}", "")) }
+        queue.plan.push(.DeleteFile("${launch_prefix()}${id}"))
+    } else {
+        queue.task = .Save
+        queue.plan.push(.WriteFile("${launch_prefix()}${id}", current_body(book)))
+        queue.plan.push(index_file(book, id))
+    }
+    start_documents(mut queue, session, mut out)
+    true
+}
+
+fn document_result(mut queue: DocumentQueue, session: u64, t: Ticket, outcome: Outcome,
+                   mut out: Vec<Request>) -> Option<bool> {
+    if !queue.waiting || t.session != session || t.id != queue.next_id { return .None }
+    queue.waiting = false
+    let ok = outcome is .Saved || (queue.removing && outcome is .Failed(.NotFound))
+    if ok && queue.plan.len() > 0 { send_document_action(mut queue, session, mut out); return .None }
+    queue.plan = []
+    .Some(ok)
+}

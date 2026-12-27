@@ -1,19 +1,12 @@
 namespace notes
 
 @derive(std.Json)
-struct Snapshot { version: u64, book: Book, anchor: u64, caret: u64, focus: bool, query: str, browsing: bool, flipped: bool, changes: Vec<u64> }
+struct Snapshot { version: u64, book: DocumentBook, anchor: u64, caret: u64, focus: bool, query: str, browsing: bool, flipped: bool, changes: Vec<u64> }
 
 fn encode_draft(s: State) -> Vec<u8> {
     if s.blocked || s.queue.task is .Delete { return [] }
     let sel = editor_selection(s.entry)
-    let subset = Book { serial: s.book.serial }
-    let active = current_id(s.book)
-    for n in s.changes {
-        if n == active { continue }
-        if find_row(s.book, n) is .Some(i) { subset.rows.push(s.book.rows[i].clone()) }
-    }
-    if active > 0 { subset.rows.push(s.book.rows[s.book.current].clone()) }
-    order_rows(mut subset, active)
+    let subset = document_subset(s.book, s.changes)
     std.bytes.of_str(std.json.encode(Snapshot {
         version: 3, book: move subset, anchor: sel.anchor, caret: sel.caret, focus: s.focus
         query: s.query.value.clone(), browsing: s.browsing, flipped: s.flipped, changes: s.changes.clone()
@@ -39,17 +32,7 @@ fn decode_draft(bytes: [u8]) -> Option<State> {
 fn merge_draft(mut s: State, draft: State) {
     if s.blocked { return }
     let active = current_id(draft.book)
-    for row in draft.book.rows {
-        if find_row(s.book, row.id) is .Some(i) {
-            if s.book.rows[i].body.len == 0 || draft.changes.contains(row.id) {
-                s.book.rows[i].body = row.body.clone()
-            }
-        } else if draft.changes.contains(row.id) {
-            s.book.rows.push(row.clone())
-        }
-    }
-    if draft.book.serial > s.book.serial { s.book.serial = draft.book.serial }
-    order_rows(mut s.book, active)
+    merge_documents(mut s.book, draft.book, draft.changes)
     let text = current_body(s.book)
     let sel = if current_id(s.book) == active && text == current_body(draft.book) {
         editor_selection(draft.entry)

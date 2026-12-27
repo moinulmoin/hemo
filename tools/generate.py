@@ -26,6 +26,10 @@ def descriptor(src):
     require(re.fullmatch(r"[A-Za-z][A-Za-z0-9 _-]{0,62}", d["name"]) and not d["name"].endswith(" "), "invalid display name")
     require(re.fullmatch(r"[a-z][a-z0-9]*(\.[a-z][a-z0-9]*)+", d["id"]), "expected reverse DNS id")
     require(re.fullmatch(r"[a-z0-9_.-]{0,96}", d.get("launchFiles", "")), "invalid launchFiles prefix")
+    if "documentSeeds" in d:
+        count = d["documentSeeds"]
+        require(type(count) is int and 0 <= count <= 100000, "expected 0 to 100000 documentSeeds")
+        require(1 <= len(d.get("launchFiles", "")) <= 82, "documents require a launchFiles prefix of 1 to 82 characters")
     for key in ("session", "status", "focus"):
         if key in d:
             require(re.fullmatch(ident, d[key]), f"invalid {key} field")
@@ -53,6 +57,8 @@ def bindings(d, source):
     text = f'editor_text(s.{fields[0]["field"]})' if fields else '""'
     yield f'namespace {d["namespace"]}'
     yield f'fn launch_prefix() -> str {{ "{d.get("launchFiles", "")}" }}'
+    if "documentSeeds" in d:
+        yield f'const DOCUMENT_SEEDS: u64 = {d["documentSeeds"]}'
     yield f'fn window_title() -> str {{ "{d["name"]}" }}'
     hooks = set(re.findall(r"^\s*(?:pub\s+)?fn\s+(restore|started)\s*\(", source, re.M))
     restore = "restore(mut s, draft)" if "restore" in hooks else "s = draft.clone()"
@@ -169,6 +175,8 @@ def generate(src, app, target, mode, d, runtime):
     copy(runtime, "*.h")
     copy(runtime, "win_device.c" if target == "windows" else "storage.c")
     copy("kit")
+    if "documentSeeds" in d:
+        copy("kit/documents")
     host = Path("hosts") / target
     if target in ("ios", "macos"):
         copy(runtime, "apple_device.m")

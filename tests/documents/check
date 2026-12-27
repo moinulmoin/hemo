@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+tools/cli new "$tmp/app"
+cp tests/documents/test.blood "$tmp/app/"
+for count in 0 2; do
+    printf '{"namespace":"hello","name":"Cards","id":"test.cards","launchFiles":"card-","documentSeeds":%s}\n' "$count" > "$tmp/app/app.json"
+    tools/cli test --app "$tmp/app"
+done

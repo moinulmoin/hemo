@@ -18,6 +18,10 @@ def reference():
         sources[path] = runtime
     for path in sorted((ROOT / "kit").glob("*.blood")):
         sources[path] = None
+    for path in sorted((ROOT / "kit/documents").glob("*.blood")):
+        sources[path] = ("TextDocument DocumentBook DocumentTask DocumentQueue OpenDocuments "
+                         "open_documents seed_documents start_documents write_documents document_result "
+                         "document_subset merge_documents current_body current_id find_row valid_book")
     for path, names in sources.items():
         source = path.read_text(encoding="utf-8")
         for m in re.finditer(r"^(?:pub )?(fn|struct|enum) (\w+)", source, re.M):

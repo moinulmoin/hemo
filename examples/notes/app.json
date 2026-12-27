@@ -3,6 +3,7 @@
   "name": "Notes",
   "id": "app.notes",
   "launchFiles": "note-",
+  "documentSeeds": 1000,
   "editors": [{"field": "entry", "path": "root/detail/text"}],
   "session": "session",
   "focus": "focus",

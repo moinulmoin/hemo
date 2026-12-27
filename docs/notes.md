@@ -11,8 +11,8 @@ If the change belongs inside a shared widget, use the kit function below instead
 | Change | File | Function |
 | --- | --- | --- |
 | UI, shortcuts, control IDs and events | examples/notes/app.blood | Start with `draw` or `on`; `detail` owns editor actions. |
-| Filtering, titles and selection | examples/notes/notebook.blood | Look for `Book`, `Note` and `note_title`. |
-| Disk reads, writes and migration | examples/notes/note_store.blood | Follow the request and its completion. |
+| Filtering, titles and selection | examples/notes/notebook.blood | Look for `note_title`, `matching_rows` and `select_note`. |
+| Disk reads, writes and migration | examples/notes/note_store.blood | Follow `legacy_book`, `persist` and `finish_write`; see `docs documents` for the shared store. |
 | Draft restoration | examples/notes/note_draft.blood | Check the snapshot version and fields. |
 | Shared controls | kit/paper.blood | Start with `kit_item`, `kit_search` or `kit_button`. |
 | Palette and styles | kit/theme.blood | Start with `paper`. |

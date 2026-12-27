@@ -1,0 +1,33 @@
+namespace hello
+
+pub fn main() -> u8 {
+    let empty = seed_documents()
+    assert empty.rows.len() == DOCUMENT_SEEDS
+    let launch = Launch {
+        session: 9
+        files: [
+            MemoryItem { key: "card-4", value: "four" },
+            MemoryItem { key: "card-gone-1", value: "" },
+            MemoryItem { key: "card-3", value: "three" }
+        ]
+    }
+    let .Some(docs) = open_documents(launch, |_text| .None) else { return 1u8 }
+    assert docs.book.serial == 4 && current_id(docs.book) == 4
+    assert docs.book.rows[1].body == "three"
+    assert find_row(docs.book, 1) is .None
+    if DOCUMENT_SEEDS == 2 { assert docs.book.rows[2].id == 2 }
+    let out: Vec<Request> = []
+    start_documents(mut docs.queue, 9, mut out)
+    assert out[0] is .Device(_, .WriteFile(key, _)) && key == "card-index"
+    let stale = Ticket { session: 8, id: 1 }
+    assert document_result(mut docs.queue, 9, stale, .Saved, mut out) is .None
+    assert docs.queue.waiting
+    let repair = Ticket { session: 9, id: 1 }
+    assert document_result(mut docs.queue, 9, repair, .Saved, mut out) is .Some(true)
+    assert write_documents(mut docs.queue, docs.book, [3], false, 9, mut out)
+    assert out[1] is .Device(_, .WriteFile(key, value)) && key == "card-3" && value == "three"
+    let first = Ticket { session: 9, id: 2 }
+    assert document_result(mut docs.queue, 9, first, .Failed(.Io), mut out) is .Some(false)
+    assert docs.queue.plan.len() == 0 && !docs.queue.waiting && out.len() == 2
+    0u8
+}

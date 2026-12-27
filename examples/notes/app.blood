@@ -3,7 +3,7 @@ namespace notes
 struct State {
     session: u64 = 0
     entry: Editor
-    book: Book
+    book: DocumentBook
     status: str = "Ready"
     focus: bool = false
     blocked: bool = false
@@ -12,7 +12,7 @@ struct State {
     query: ui.TextField = ui.TextField {}
     confirming: bool = false
     changes: Vec<u64> = []
-    queue: WriteQueue = WriteQueue {}
+    queue: DocumentQueue = DocumentQueue {}
 }
 
 enum Msg {
@@ -25,7 +25,7 @@ fn init(launch: Launch) -> State {
     if !launch.read_error && open_notebook(launch) is .Some(s) {
         return move s
     }
-    State { session: launch.session, entry: editor("", 0, 0), book: Book {}, blocked: true, status: "Read failed" }
+    State { session: launch.session, entry: editor("", 0, 0), book: DocumentBook {}, blocked: true, status: "Read failed" }
 }
 
 fn draw(s: State, env: Env, mut v: ui.View<Msg>) {
@@ -34,8 +34,7 @@ fn draw(s: State, env: Env, mut v: ui.View<Msg>) {
     let height = if env.height > 0.0 { env.height } else { v.height() }
     let short = height > 0.0 && height < 220.0
     let field = if env.platform is .Linux || env.platform is .Headless { editor_id().child("line0") } else { editor_id() }
-    let page = v.style(ui.Style { bg: .Some(p.page), color: .Some(p.ink) })
-    v.row("root", ui.Box { h: .Fill, style: page }) { mut v =>
+    kit_page(mut v, "root", p) { mut v =>
         if s.blocked {
             notice(mut v, "error", "Cannot open notes", "Check the file before saving.", p, true)
         } else if s.queue.task is .Import {
@@ -76,7 +75,7 @@ fn on(mut s: State, msg: Msg, mut cmds: ui.Cmds<Msg>, mut out: Vec<Request>) {
         .New(field) => {
             if s.book.serial == 999999999 { s.status = "Too large"; return }
             s.book.serial += 1
-            if !(try s.book.rows.insert(0, Note { id: s.book.serial, body: "" })).is_ok() { return }
+            if !(try s.book.rows.insert(0, TextDocument { id: s.book.serial, body: "" })).is_ok() { return }
             s.query.set("")
             select_note(mut s, 0)
             cmds.focus(field)
@@ -121,23 +120,16 @@ fn on(mut s: State, msg: Msg, mut cmds: ui.Cmds<Msg>, mut out: Vec<Request>) {
 
 fn can_back(s: State) -> bool { !s.blocked && (s.confirming || !s.browsing || s.query.value.len > 0) }
 
-fn started(mut s: State, mut out: Vec<Request>) { start_writes(mut s, mut out) }
+fn started(mut s: State, mut out: Vec<Request>) { start_documents(mut s.queue, s.session, mut out) }
 fn save(s: State) -> Vec<u8> { encode_draft(s) }
 fn load(bytes: [u8]) -> Option<State> { decode_draft(bytes) }
 fn restore(mut s: State, draft: State) { merge_draft(mut s, draft) }
 
 fn sidebar(s: State, mut v: ui.View<Msg>, p: Paper, env: Env, field: ui.Id, short: bool) {
-    let wide = env.size is .Regular
-    let edge = if short { 4.0 } else { 16.0 }
-    let top = if env.platform is .MacOS { 28.0 } else { edge }
-    let rail = v.style(ui.Style { bg: .Some(p.rail), pad: ui.Insets { top, left: 16.0, right: 16.0, bottom: edge } })
-    let width: ui.Sizing = if wide { .Fixed(264.0) } else { .Fill }
-    v.col("sidebar", ui.Box { w: width, h: .Fill, gap: if short { 4.0 } else { 12.0 }, style: rail }) { mut v =>
+    kit_sidebar(mut v, "sidebar", p, env, short) { mut v =>
         if !short || s.book.rows.len() == 0 {
             v.row("top", ui.Box { align: .Center }) { mut v =>
-                let heading = type_style(mut v, p.ink, 27.0, ui.FACE_BOLD)
-                v.text_box("heading", "Notes", .Fill, .Hug, heading)
-                v.describe_heading()
+                kit_heading(mut v, "heading", "Notes", p, .Page)
                 kit_button(mut v, "new", "+ New", .New(field), p, .Primary)
             }
         }
@@ -170,9 +162,7 @@ fn sidebar(s: State, mut v: ui.View<Msg>, p: Paper, env: Env, field: ui.Id, shor
 }
 
 fn detail(s: State, mut v: ui.View<Msg>, p: Paper, wide: bool, short: bool) {
-    let inset = if wide { 24.0 } else { 14.0 }
-    let pad = ui.Insets.xy(inset, if short { 4.0 } else { 16.0 })
-    v.col("detail", ui.Box { h: .Fill, gap: if short { 4.0 } else { 14.0 }, pad }) { mut v =>
+    kit_detail(mut v, "detail", wide, short) { mut v =>
         if s.book.rows.len() == 0 {
             notice(mut v, "empty", "No notes yet", "Choose New to start writing.", p, false)
         } else {
@@ -187,12 +177,8 @@ fn detail(s: State, mut v: ui.View<Msg>, p: Paper, wide: bool, short: bool) {
                 ui.kit.divider_h(mut v, "rule", p.theme)
                 let row = s.book.rows[s.book.current]
                 v.row("meta", ui.Box { align: .Center, h: .Fixed(34.0), gap: 10.0 }) { mut v =>
-                    let stripe = v.style(ui.Style { bg: .Some(p.accent), radius: 2.0 })
-                    v.rect("stripe", ui.Box { w: .Fixed(4.0), h: .Fixed(22.0), style: stripe })
-                    v.decorative()
-                    let heading = type_style(mut v, p.ink, 21.0, ui.FACE_SEMIBOLD)
-                    v.text_box("title", note_title(row), .Fill, .Hug, heading)
-                    v.describe_heading()
+                    kit_stripe(mut v, "stripe", p)
+                    kit_heading(mut v, "title", note_title(row), p, .Section)
                     let count = if row.body.len == 0 { 0u64 } else { std.text.count(row.body, "\n") + 1 }
                     let info = type_style(mut v, p.quiet, 13.0, ui.FACE_REGULAR)
                     v.text("lines", if count == 1 { "1 line" } else { "${count} lines" }, info)

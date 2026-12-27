@@ -1,0 +1,78 @@
+namespace notes
+
+@derive(std.Json)
+struct TextDocument { id: u64, body: str }
+@derive(std.Json)
+struct DocumentBook { version: u64 = 1, serial: u64 = DOCUMENT_SEEDS, current: u64 = 0, rows: Vec<TextDocument> = [] }
+
+fn current_body(book: DocumentBook) -> str {
+    if book.rows.len() == 0 { return "" }
+    book.rows[book.current].body.clone()
+}
+
+fn current_id(b: DocumentBook) -> u64 {
+    if b.rows.len() == 0 { return 0 }
+    b.rows[b.current].id
+}
+
+fn find_row(b: DocumentBook, id: u64) -> Option<u64> {
+    for i in 0..b.rows.len() { if b.rows[i].id == id { return .Some(i) } }
+    .None
+}
+
+fn order_rows(mut b: DocumentBook, id: u64) {
+    b.rows.sort_by(|a: TextDocument, other: TextDocument| -> std.Ordering {
+        if a.id <= DOCUMENT_SEEDS && other.id <= DOCUMENT_SEEDS { a.id.cmp(other.id) } else { other.id.cmp(a.id) }
+    })
+    b.current = 0
+    if find_row(b, id) is .Some(i) { b.current = i }
+}
+
+fn valid_book(book: DocumentBook) -> bool {
+    if book.version != 1 || book.serial < DOCUMENT_SEEDS || book.serial > 999999999 { return false }
+    if book.current != 0 && book.current >= book.rows.len() { return false }
+    let previous = book.serial + 1
+    for row in book.rows {
+        if row.id == 0 || row.id > book.serial { return false }
+        if previous <= DOCUMENT_SEEDS {
+            if row.id <= previous || row.id > DOCUMENT_SEEDS { return false }
+        } else if row.id >= previous { return false }
+        previous = row.id
+    }
+    true
+}
+
+fn seed_documents() -> DocumentBook {
+    let book = DocumentBook {}
+    for id in 1u64..(DOCUMENT_SEEDS + 1) {
+        book.rows.push(TextDocument { id, body: "" })
+    }
+    move book
+}
+
+fn document_subset(book: DocumentBook, changes: Vec<u64>) -> DocumentBook {
+    let subset = DocumentBook { serial: book.serial }
+    let active = current_id(book)
+    for n in changes {
+        if n == active { continue }
+        if find_row(book, n) is .Some(i) { subset.rows.push(book.rows[i].clone()) }
+    }
+    if active > 0 { subset.rows.push(book.rows[book.current].clone()) }
+    order_rows(mut subset, active)
+    move subset
+}
+
+fn merge_documents(mut book: DocumentBook, draft: DocumentBook, changes: Vec<u64>) {
+    let active = current_id(draft)
+    for row in draft.rows {
+        if find_row(book, row.id) is .Some(i) {
+            if book.rows[i].body.len == 0 || changes.contains(row.id) {
+                book.rows[i].body = row.body.clone()
+            }
+        } else if changes.contains(row.id) {
+            book.rows.push(row.clone())
+        }
+    }
+    if draft.serial > book.serial { book.serial = draft.serial }
+    order_rows(mut book, active)
+}
