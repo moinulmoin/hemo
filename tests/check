@@ -13,6 +13,10 @@ tools/cli new "$tmp/notes" --template notes --json > /dev/null
 for source in examples/notes/*.blood; do
     cmp "$source" "$tmp/notes/${source##*/}"
 done
+# Apps made with 0.1.1 do not declare sync_measured; the generator supplies the default.
+for app in "$tmp/counter" "$tmp/notes"; do
+    tools/cli build --target headless --dev --app "$app" --json > /dev/null
+done
 printf '%s\n' '{"jsonrpc":"2.0","method":"initialize","params":{},"id":1}' |
     tools/cli mcp --json |
     python3 -c 'import json,sys; assert "tools" in json.load(sys.stdin)["result"]["capabilities"]'

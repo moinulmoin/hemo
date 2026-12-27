@@ -25,5 +25,3 @@ fn load(bytes: [u8]) -> Option<State> {
     let text = try { std.text.from_utf8_slice(bytes)? } catch { std.Malformed => return .None }
     (try std.json.decode<State>(text)).ok()
 }
-// No virtual list to measure; the host hands laid list rows to apps that have one.
-fn sync_measured(mut _s: State, _decl: ui.engine.Decl, _laid: ui.engine.Laid) -> bool { false }
