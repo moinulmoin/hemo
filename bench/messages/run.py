@@ -1,0 +1,3310 @@
+#!/usr/bin/env python3
+"""Messages benchmark runner for Hemo, Electron, Tauri and Flutter.
+
+See bench/messages/SPEC.md and bench/messages/README.md for the methodology.
+Python 3.11+, stdlib + psutil; mss is optional (platform screenshot fallbacks).
+"""
+
+from __future__ import annotations
+
+import argparse
+import ctypes
+import ctypes.util
+import datetime as _dt
+import json
+import math
+import os
+import platform as _platform
+import re
+import shutil
+import signal
+import socket
+import statistics
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import zipfile
+import zlib
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Iterable, Optional
+
+try:
+    import psutil
+except ImportError as exc:  # pragma: no cover - dependency check
+    sys.stderr.write("run.py requires psutil: python3 -m pip install psutil\n")
+    raise SystemExit(2) from exc
+
+RUNNER_VERSION = "1.0.0"
+MB = 1_000_000.0
+
+CONTENT_W = 1080
+CONTENT_H = 720
+
+# Content-relative rectangles (the runner adds the measured client origin).
+THREAD_RECT = (316, 80, 1064 - 316, 640 - 80)  # x, y, w, h
+SIDEBAR_CROP = (8, 8, 284, 172)
+SUBTITLE_CROP_LINUX = (360, 34, 180, 22)
+SUBTITLE_CROP_MACOS = (360, 52, 180, 22)
+
+ROW0 = (150, 133)
+ROW1_LINUX_WINDOWS = (150, 192)
+ROW1_MACOS = (149, 208)
+COMPOSER_INPUT = (400, 680)
+SEND_BUTTON = (1010, 680)
+TOP_BUTTON = (955, 44)
+LATEST_BUTTON = (1020, 44)
+THREAD_CENTER = (690, 360)
+
+BG_RGB = (0x11, 0x13, 0x18)  # #111318
+
+FIRST_FRAME_BASELINE_DIFF = 0.5
+SIDEBAR_RANGE_MIN = 12.0
+OPEN_DIFF_THRESHOLD = 2.0
+HEADER_DIFF_THRESHOLD = 0.3
+SCROLL_DIFF_THRESHOLD = 1.0
+SCROLL_CAPTURE_TARGET_HZ = 60.0
+SCROLL_APPROX_HZ = 55.0
+BLANK_RANGE_MAX = 3
+BLANK_MEAN_TOL = 12.0
+
+FIRST_FRAME_TIMEOUT = 30.0
+OPEN_TIMEOUT = 5.0
+SEND_TIMEOUT = 1.5
+
+ALL_APPS = ["hemo", "electron", "tauri", "flutter"]
+PLATFORMS = ["linux", "macos", "windows"]
+
+SUMMARY_METRICS = [
+    "launch_to_first_frame_ms",
+    "launch_memory_mb",
+    "open_10k_chat_ms",
+    "peak_memory_mb",
+    "idle_cpu_pct",
+    "scroll_fps",
+    "scroll_blank_pct",
+    "download_size_mb",
+    "unpacked_bytes",
+]
+
+SOFTWARE_GPU_RE = re.compile(
+    r"llvmpipe|lavapipe|softpipe|swiftshader|swrast|software rasterizer|"
+    r"microsoft basic render|basic display adapter|\bwarp\b|virgl",
+    re.I,
+)
+
+
+class MetricError(RuntimeError):
+    pass
+
+
+class BuildError(RuntimeError):
+    pass
+
+
+# ---------------------------------------------------------------------------
+# Small utilities
+
+
+def run_cmd(argv: list[str], timeout: float = 5.0) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        argv,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        timeout=timeout,
+        errors="replace",
+    )
+
+
+def sleep_until(deadline: float) -> None:
+    while True:
+        remaining = deadline - time.perf_counter()
+        if remaining <= 0:
+            return
+        time.sleep(min(remaining, 0.05))
+
+
+def read_file_tail(path: Path, max_chars: int = 800) -> str:
+    try:
+        data = path.read_text(errors="replace")
+    except OSError:
+        return ""
+    data = data.strip()
+    return data[-max_chars:]
+
+
+def safe_float(value: Any) -> Optional[float]:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)) and math.isfinite(value):
+        return float(value)
+    return None
+
+
+# ---------------------------------------------------------------------------
+# Raw screen frames (BGRA or RGB), pixel checks, PNG writer
+
+
+@dataclass
+class Frame:
+    width: int
+    height: int
+    raw: Any  # bytes / bytearray / memoryview
+    stride: int = 4
+    order: str = "BGRA"  # "BGRA" (4 bytes) or "RGB" (3 bytes)
+
+    def offsets(self) -> tuple[int, int, int]:
+        if self.stride == 4:
+            return (2, 1, 0)  # B G R A
+        return (0, 1, 2)  # R G B
+
+    def crop(self, x: int, y: int, w: int, h: int) -> "Frame":
+        x = max(0, min(int(x), self.width))
+        y = max(0, min(int(y), self.height))
+        w = max(1, min(int(w), self.width - x))
+        h = max(1, min(int(h), self.height - y))
+        row_bytes = w * self.stride
+        out = bytearray(row_bytes * h)
+        raw = self.raw
+        for yy in range(h):
+            src = ((y + yy) * self.width + x) * self.stride
+            out[yy * row_bytes : (yy + 1) * row_bytes] = raw[src : src + row_bytes]
+        return Frame(w, h, bytes(out), self.stride, self.order)
+
+
+def mean_abs_diff(a: Frame, b: Frame, step: int = 8) -> float:
+    """Mean absolute RGB difference on a subsampled grid (0..255)."""
+    if a.width != b.width or a.height != b.height:
+        return 255.0
+    ra, rb = a.raw, b.raw
+    sa, sb = a.stride, b.stride
+    w, h = a.width, a.height
+    total = 0
+    n = 0
+    for y in range(0, h, step):
+        base_a = y * w * sa
+        base_b = y * w * sb
+        for x in range(0, w, step):
+            ia = base_a + x * sa
+            ib = base_b + x * sb
+            total += (
+                abs(ra[ia] - rb[ib])
+                + abs(ra[ia + 1] - rb[ib + 1])
+                + abs(ra[ia + 2] - rb[ib + 2])
+            )
+            n += 3
+    return total / n if n else 0.0
+
+
+def frame_range_rgb(frame: Frame, step: int = 4) -> float:
+    """Largest per-channel range (max-min) over a subsampled grid."""
+    ro, go, bo = frame.offsets()
+    raw = frame.raw
+    stride = frame.stride
+    w, h = frame.width, frame.height
+    lo = [255, 255, 255]
+    hi = [0, 0, 0]
+    for y in range(0, h, step):
+        base = y * w * stride
+        for x in range(0, w, step):
+            i = base + x * stride
+            r = raw[i + ro]
+            g = raw[i + go]
+            b = raw[i + bo]
+            if r < lo[0]:
+                lo[0] = r
+            if r > hi[0]:
+                hi[0] = r
+            if g < lo[1]:
+                lo[1] = g
+            if g > hi[1]:
+                hi[1] = g
+            if b < lo[2]:
+                lo[2] = b
+            if b > hi[2]:
+                hi[2] = b
+    return float(max(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]))
+
+
+def frame_mean_rgb(frame: Frame, step: int = 8) -> tuple[float, float, float]:
+    ro, go, bo = frame.offsets()
+    raw = frame.raw
+    stride = frame.stride
+    w, h = frame.width, frame.height
+    sr = sg = sb = 0
+    n = 0
+    for y in range(0, h, step):
+        base = y * w * stride
+        for x in range(0, w, step):
+            i = base + x * stride
+            sr += raw[i + ro]
+            sg += raw[i + go]
+            sb += raw[i + bo]
+            n += 1
+    if not n:
+        return (0.0, 0.0, 0.0)
+    return (sr / n, sg / n, sb / n)
+
+
+def is_blank_background(frame: Frame, step: int = 8) -> bool:
+    """True when the crop is a single uniform colour matching #111318."""
+    if frame_range_rgb(frame, step=step) > BLANK_RANGE_MAX:
+        return False
+    mr, mg, mb = frame_mean_rgb(frame, step=step)
+    return (
+        abs(mr - BG_RGB[0]) <= BLANK_MEAN_TOL
+        and abs(mg - BG_RGB[1]) <= BLANK_MEAN_TOL
+        and abs(mb - BG_RGB[2]) <= BLANK_MEAN_TOL
+    )
+
+
+def frame_to_rgb_bytes(frame: Frame) -> bytes:
+    if frame.stride == 3 and frame.order == "RGB":
+        return bytes(frame.raw)
+    ro, go, bo = frame.offsets()
+    raw = frame.raw
+    stride = frame.stride
+    n = frame.width * frame.height
+    out = bytearray(n * 3)
+    if stride == 4:
+        for i in range(n):
+            j = i * 4
+            k = i * 3
+            out[k] = raw[j + ro]
+            out[k + 1] = raw[j + go]
+            out[k + 2] = raw[j + bo]
+    else:
+        for i in range(n):
+            j = i * 3
+            out[j] = raw[j + ro]
+            out[j + 1] = raw[j + go]
+            out[j + 2] = raw[j + bo]
+    return bytes(out)
+
+
+def write_png(path: Path, frame: Frame) -> None:
+    """Minimal dependency-free RGB PNG writer (filter 0)."""
+    w, h = frame.width, frame.height
+    rgb = frame_to_rgb_bytes(frame)
+    rows = bytearray()
+    row_len = w * 3
+    for y in range(h):
+        rows.append(0)
+        rows.extend(rgb[y * row_len : (y + 1) * row_len])
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return (
+            struct.pack(">I", len(data))
+            + kind
+            + data
+            + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+        )
+
+    png = b"\x89PNG\r\n\x1a\n"
+    png += chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+    png += chunk(b"IDAT", zlib.compress(bytes(rows), 6))
+    png += chunk(b"IEND", b"")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(png)
+
+
+# ---------------------------------------------------------------------------
+# Screenshot backends
+
+
+class ScreenshotBackend:
+    def __init__(self, platform: str):
+        self.platform = platform
+        self.scale = 1.0
+        self.origin_x = 0.0
+        self.origin_y = 0.0
+        self.backend = "unavailable"
+        self._mss = None
+        self._screen_size: Optional[tuple[int, int]] = None
+        try:
+            import mss  # type: ignore
+
+            self._mss = mss.MSS()
+            self.backend = "mss"
+            if platform == "macos":
+                logical = macos_logical_screen()
+                mon = self._mss.monitors[0]
+                if logical and logical[0] > 0 and mon["width"] > logical[0]:
+                    self.scale = round(mon["width"] / logical[0], 3)
+            mon = self._mss.monitors[0]
+            self.origin_x = float(mon.get("left", 0)) / self.scale
+            self.origin_y = float(mon.get("top", 0)) / self.scale
+            return
+        except Exception:
+            self._mss = None
+        # Fallbacks when mss is not installed/usable.
+        if platform == "linux":
+            if shutil.which("import"):
+                self.backend = "imagemagick-import"
+            else:
+                self.backend = "unavailable"
+        elif platform == "macos":
+            if shutil.which("screencapture"):
+                self.backend = "screencapture-bmp"
+                logical = macos_logical_screen()
+                if logical:
+                    self._logical_screen = logical
+                else:
+                    self._logical_screen = None
+                self.scale = 1.0
+        elif platform == "windows":
+            self.backend = "gdi-bitblt"
+
+    def grab(self, x: float, y: float, w: float, h: float) -> Frame:
+        if self._mss is not None:
+            left = int(round(x * self.scale))
+            top = int(round(y * self.scale))
+            width = max(1, int(round(w * self.scale)))
+            height = max(1, int(round(h * self.scale)))
+            shot = self._mss.grab(
+                {"left": left, "top": top, "width": width, "height": height}
+            )
+            return Frame(width, height, bytes(shot.raw), 4, "BGRA")
+        if self.platform == "linux":
+            return self._grab_linux_import(x, y, w, h)
+        if self.platform == "macos":
+            return self._grab_macos_screencapture(x, y, w, h)
+        if self.platform == "windows":
+            return self._grab_windows_gdi(x, y, w, h)
+        raise MetricError("no screenshot backend available")
+
+    def grab_screen(self) -> Frame:
+        if self._mss is not None:
+            mon = self._mss.monitors[0]
+            shot = self._mss.grab(mon)
+            self._screen_size = (int(shot.width), int(shot.height))
+            return Frame(int(shot.width), int(shot.height), bytes(shot.raw), 4, "BGRA")
+        if self.platform == "linux":
+            sw, sh = self._linux_screen_size()
+            return self._grab_linux_import(0, 0, sw, sh)
+        if self.platform == "macos":
+            frame = self._grab_macos_screencapture(None, None, None, None)
+            logical = getattr(self, "_logical_screen", None)
+            if logical and logical[0] > 0 and frame.width > logical[0]:
+                self.scale = round(frame.width / logical[0], 3)
+            self._screen_size = (frame.width, frame.height)
+            return frame
+        if self.platform == "windows":
+            user32 = ctypes.windll.user32
+            sw = int(user32.GetSystemMetrics(0))
+            sh = int(user32.GetSystemMetrics(1))
+            self._screen_size = (sw, sh)
+            return self._grab_windows_gdi(0, 0, sw, sh)
+        raise MetricError("no screenshot backend available")
+
+    def crop_screen(self, screen: Frame, x: float, y: float, w: float, h: float) -> Frame:
+        px = int(round((x - self.origin_x) * self.scale))
+        py = int(round((y - self.origin_y) * self.scale))
+        pw = max(1, int(round(w * self.scale)))
+        ph = max(1, int(round(h * self.scale)))
+        return screen.crop(px, py, pw, ph)
+
+    def logical_crop(self, frame: Frame, x: float, y: float, w: float, h: float) -> Frame:
+        return frame.crop(
+            int(round(x * self.scale)),
+            int(round(y * self.scale)),
+            max(1, int(round(w * self.scale))),
+            max(1, int(round(h * self.scale))),
+        )
+
+    def _linux_screen_size(self) -> tuple[int, int]:
+        if self._screen_size:
+            return self._screen_size
+        try:
+            out = run_cmd(["xdotool", "getdisplaygeometry"], timeout=2).stdout.split()
+            if len(out) >= 2:
+                self._screen_size = (int(out[0]), int(out[1]))
+                return self._screen_size
+        except Exception:
+            pass
+        try:
+            out = run_cmd(["xwininfo", "-root"], timeout=2).stdout
+            mw = re.search(r"Width:\s*(\d+)", out)
+            mh = re.search(r"Height:\s*(\d+)", out)
+            if mw and mh:
+                self._screen_size = (int(mw.group(1)), int(mh.group(1)))
+                return self._screen_size
+        except Exception:
+            pass
+        raise MetricError("cannot determine screen size for ImageMagick screenshot fallback")
+
+    def _grab_linux_import(self, x: float, y: float, w: float, h: float) -> Frame:
+        if not shutil.which("import"):
+            raise MetricError("mss not installed and ImageMagick import not found")
+        cmd = [
+            "import",
+            "-window",
+            "root",
+            "-crop",
+            f"{int(round(w))}x{int(round(h))}+{int(round(x))}+{int(round(y))}",
+            "+repage",
+            "-depth",
+            "8",
+            "rgb:-",
+        ]
+        res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        if res.returncode != 0:
+            raise MetricError(
+                "ImageMagick import failed: " + res.stderr.decode(errors="replace")[:200]
+            )
+        width, height = int(round(w)), int(round(h))
+        expected = width * height * 3
+        raw = res.stdout
+        if len(raw) < expected:
+            raise MetricError(f"ImageMagick import returned {len(raw)} bytes, expected {expected}")
+        return Frame(width, height, raw[:expected], 3, "RGB")
+
+    def _grab_macos_screencapture(
+        self, x: Optional[float], y: Optional[float], w: Optional[float], h: Optional[float]
+    ) -> Frame:
+        if not shutil.which("screencapture"):
+            raise MetricError("mss not installed and screencapture not found")
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "shot.bmp"
+            cmd = ["screencapture", "-x", "-t", "bmp"]
+            if x is not None and y is not None and w is not None and h is not None:
+                cmd += ["-R", f"{int(round(x))},{int(round(y))},{int(round(w))},{int(round(h))}"]
+            cmd.append(str(path))
+            res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            if res.returncode != 0 or not path.exists():
+                raise MetricError(
+                    "screencapture failed: " + res.stderr.decode(errors="replace")[:200]
+                )
+            return parse_bmp(path.read_bytes())
+
+    def _grab_windows_gdi(self, x: float, y: float, w: float, h: float) -> Frame:
+        try:
+            user32 = ctypes.windll.user32
+            gdi32 = ctypes.windll.gdi32
+        except Exception as exc:
+            raise MetricError(f"Windows GDI unavailable: {exc}") from exc
+        ix, iy, iw, ih = int(round(x)), int(round(y)), max(1, int(round(w))), max(1, int(round(h)))
+        user32.GetDC.restype = ctypes.c_void_p
+        gdi32.CreateCompatibleDC.restype = ctypes.c_void_p
+        gdi32.CreateCompatibleDC.argtypes = [ctypes.c_void_p]
+        gdi32.CreateCompatibleBitmap.restype = ctypes.c_void_p
+        gdi32.CreateCompatibleBitmap.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int]
+        gdi32.SelectObject.restype = ctypes.c_void_p
+        gdi32.SelectObject.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        gdi32.BitBlt.argtypes = [
+            ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+            ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_uint32,
+        ]
+        gdi32.GetDIBits.argtypes = [
+            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint, ctypes.c_uint,
+            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint,
+        ]
+        gdi32.DeleteObject.argtypes = [ctypes.c_void_p]
+        gdi32.DeleteDC.argtypes = [ctypes.c_void_p]
+        user32.ReleaseDC.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+
+        hdc = user32.GetDC(None)
+        mem = gdi32.CreateCompatibleDC(hdc)
+        bmp = gdi32.CreateCompatibleBitmap(hdc, iw, ih)
+        old = gdi32.SelectObject(mem, bmp)
+        SRCCOPY = 0x00CC0020
+        ok = gdi32.BitBlt(mem, 0, 0, iw, ih, hdc, ix, iy, SRCCOPY)
+        if not ok:
+            gdi32.SelectObject(mem, old)
+            gdi32.DeleteObject(bmp)
+            gdi32.DeleteDC(mem)
+            user32.ReleaseDC(None, hdc)
+            raise MetricError("GDI BitBlt failed")
+
+        class BITMAPINFOHEADER(ctypes.Structure):
+            _fields_ = [
+                ("biSize", ctypes.c_uint32),
+                ("biWidth", ctypes.c_int32),
+                ("biHeight", ctypes.c_int32),
+                ("biPlanes", ctypes.c_uint16),
+                ("biBitCount", ctypes.c_uint16),
+                ("biCompression", ctypes.c_uint32),
+                ("biSizeImage", ctypes.c_uint32),
+                ("biXPelsPerMeter", ctypes.c_int32),
+                ("biYPelsPerMeter", ctypes.c_int32),
+                ("biClrUsed", ctypes.c_uint32),
+                ("biClrImportant", ctypes.c_uint32),
+            ]
+
+        bih = BITMAPINFOHEADER()
+        bih.biSize = ctypes.sizeof(BITMAPINFOHEADER)
+        bih.biWidth = iw
+        bih.biHeight = -ih  # top-down
+        bih.biPlanes = 1
+        bih.biBitCount = 32
+        bih.biCompression = 0  # BI_RGB
+        buf = ctypes.create_string_buffer(iw * ih * 4)
+        lines = gdi32.GetDIBits(mem, bmp, 0, ih, buf, ctypes.byref(bih), 0)
+        gdi32.SelectObject(mem, old)
+        gdi32.DeleteObject(bmp)
+        gdi32.DeleteDC(mem)
+        user32.ReleaseDC(None, hdc)
+        if lines != ih:
+            raise MetricError("GDI GetDIBits failed")
+        return Frame(iw, ih, bytes(buf.raw), 4, "BGRA")
+
+
+def parse_bmp(data: bytes) -> Frame:
+    if data[:2] != b"BM":
+        raise MetricError("not a BMP file")
+    pixel_offset = struct.unpack_from("<I", data, 10)[0]
+    header_size = struct.unpack_from("<I", data, 14)[0]
+    width = struct.unpack_from("<i", data, 18)[0]
+    height_raw = struct.unpack_from("<i", data, 22)[0]
+    bpp = struct.unpack_from("<H", data, 28)[0]
+    compression = struct.unpack_from("<I", data, 30)[0]
+    if compression not in (0, 3) or bpp not in (24, 32):
+        raise MetricError(f"unsupported BMP format bpp={bpp} compression={compression}")
+    top_down = height_raw < 0
+    height = abs(height_raw)
+    bytes_per_px = bpp // 8
+    row_stride = ((width * bytes_per_px + 3) // 4) * 4
+    out = bytearray(width * height * 3)
+    for y in range(height):
+        src_row = y if top_down else (height - 1 - y)
+        src = pixel_offset + src_row * row_stride
+        dst = y * width * 3
+        for x in range(width):
+            p = src + x * bytes_per_px
+            b = data[p]
+            g = data[p + 1]
+            r = data[p + 2]
+            q = dst + x * 3
+            out[q] = r
+            out[q + 1] = g
+            out[q + 2] = b
+    return Frame(width, height, bytes(out), 3, "RGB")
+
+
+# ---------------------------------------------------------------------------
+# GPU / machine metadata
+
+
+def is_software_renderer(name: Optional[str]) -> Optional[bool]:
+    if not name:
+        return None
+    return bool(SOFTWARE_GPU_RE.search(name))
+
+
+def detect_gpu(platform: str) -> tuple[Optional[str], Optional[str], Optional[bool]]:
+    """Return (renderer, source, software_gpu)."""
+    if platform == "linux":
+        for argv, source, regex in (
+            (["vulkaninfo", "--summary"], "vulkaninfo", r"deviceName\s*=\s*(.+)"),
+            (["glxinfo", "-B"], "glxinfo", r"(?:OpenGL renderer string|Device):\s*(.+)"),
+        ):
+            if not shutil.which(argv[0]):
+                continue
+            try:
+                res = run_cmd(argv, timeout=6)
+                text = (res.stdout or "") + "\n" + (res.stderr or "")
+                m = re.search(regex, text)
+                if m:
+                    name = m.group(1).strip()
+                    # glxinfo may include a trailing "(0x...)" PCI id; keep the readable name.
+                    name = re.sub(r"\s*\(0x[0-9a-fA-F]+\)\s*$", "", name)
+                    return name, source, is_software_renderer(name)
+            except Exception:
+                continue
+        if shutil.which("lspci"):
+            try:
+                res = run_cmd(["lspci"], timeout=4)
+                for line in res.stdout.splitlines():
+                    if re.search(r"VGA compatible controller|3D controller|Display controller", line):
+                        name = line.split(":", 2)[-1].strip()
+                        return name, "lspci", is_software_renderer(name)
+            except Exception:
+                pass
+        return None, "unavailable", None
+    if platform == "macos":
+        try:
+            res = run_cmd(["system_profiler", "SPDisplaysDataType", "-json"], timeout=15)
+            info = json.loads(res.stdout or "{}")
+            items = info.get("SPDisplaysDataType") or []
+            names = []
+            for item in items:
+                for key in ("sppci_model", "_name", "spdisplays_vendor"):
+                    val = item.get(key)
+                    if val:
+                        names.append(str(val))
+                        break
+            if names:
+                name = "; ".join(dict.fromkeys(names))
+                return name, "system_profiler", is_software_renderer(name)
+        except Exception:
+            pass
+        return None, "unavailable", None
+    if platform == "windows":
+        try:
+            ps = (
+                "Get-CimInstance Win32_VideoController | "
+                "Select-Object -ExpandProperty Name"
+            )
+            res = run_cmd(
+                ["powershell", "-NoProfile", "-Command", ps], timeout=15
+            )
+            names = [ln.strip() for ln in res.stdout.splitlines() if ln.strip()]
+            if names:
+                name = "; ".join(dict.fromkeys(names))
+                return name, "Win32_VideoController", is_software_renderer(name)
+        except Exception:
+            pass
+        return None, "unavailable", None
+    return None, "unavailable", None
+
+
+def detect_cpu_model(platform: str) -> Optional[str]:
+    if platform == "linux":
+        try:
+            for line in Path("/proc/cpuinfo").read_text(errors="replace").splitlines():
+                if line.lower().startswith("model name"):
+                    return line.split(":", 1)[1].strip()
+        except OSError:
+            pass
+        return _platform.processor() or None
+    if platform == "macos":
+        try:
+            res = run_cmd(["sysctl", "-n", "machdep.cpu.brand_string"], timeout=3)
+            if res.stdout.strip():
+                return res.stdout.strip()
+        except Exception:
+            pass
+        return _platform.processor() or None
+    if platform == "windows":
+        try:
+            res = run_cmd(
+                ["powershell", "-NoProfile", "-Command", "(Get-CimInstance Win32_Processor | Select-Object -First 1 -ExpandProperty Name)"],
+                timeout=10,
+            )
+            if res.stdout.strip():
+                return res.stdout.strip()
+        except Exception:
+            pass
+        return _platform.processor() or None
+    return _platform.processor() or None
+
+
+def detect_os_release(platform: str) -> str:
+    if platform == "linux":
+        try:
+            for line in Path("/etc/os-release").read_text(errors="replace").splitlines():
+                if line.startswith("PRETTY_NAME="):
+                    return line.split("=", 1)[1].strip().strip('"')
+        except OSError:
+            pass
+    if platform == "macos":
+        try:
+            res = run_cmd(["sw_vers", "-productVersion"], timeout=3)
+            if res.stdout.strip():
+                return f"macOS {res.stdout.strip()}"
+        except Exception:
+            pass
+    return _platform.platform()
+
+
+def detect_virtualized(platform: str) -> Optional[str]:
+    if platform == "linux" and shutil.which("systemd-detect-virt"):
+        try:
+            res = run_cmd(["systemd-detect-virt"], timeout=3)
+            val = (res.stdout or "").strip()
+            if val:
+                return val
+        except Exception:
+            pass
+    if platform == "macos":
+        try:
+            res = run_cmd(["sysctl", "-n", "kern.hv_vmm_present"], timeout=3)
+            val = res.stdout.strip()
+            if val in ("0", "1"):
+                return "vm" if val == "1" else "none"
+        except Exception:
+            pass
+    return None
+
+
+def macos_logical_screen() -> Optional[tuple[int, int]]:
+    try:
+        script = 'tell application "Finder" to get bounds of window of desktop'
+        res = run_cmd(["osascript", "-e", script], timeout=3)
+        nums = [int(float(x)) for x in re.findall(r"-?\d+(?:\.\d+)?", res.stdout)]
+        if len(nums) >= 4:
+            return (nums[2] - nums[0], nums[3] - nums[1])
+    except Exception:
+        pass
+    return None
+
+
+def git_commit_info(repo_root: Path) -> tuple[Optional[str], Optional[bool]]:
+    try:
+        sha = run_cmd(["git", "-C", str(repo_root), "rev-parse", "HEAD"], timeout=3).stdout.strip()
+        status = run_cmd(["git", "-C", str(repo_root), "status", "--porcelain"], timeout=3).stdout
+        return (sha or None, bool(status.strip()) if sha else None)
+    except Exception:
+        sha = os.environ.get("GITHUB_SHA") or None
+        return (sha, None)
+
+
+# ---------------------------------------------------------------------------
+# Window info and platform backends
+
+
+@dataclass
+class WindowInfo:
+    handle: Any
+    client_x: float
+    client_y: float
+    client_w: float
+    client_h: float
+    outer_x: float = 0.0
+    outer_y: float = 0.0
+    outer_w: float = 0.0
+    outer_h: float = 0.0
+    method: str = ""
+
+
+class LinuxX11:
+    """Minimal libX11 bindings for true root-window client geometry."""
+
+    def __init__(self) -> None:
+        self.lib = None
+        self.dpy = None
+        try:
+            name = ctypes.util.find_library("X11") or "libX11.so.6"
+            lib = ctypes.CDLL(name)
+            lib.XOpenDisplay.restype = ctypes.c_void_p
+            lib.XOpenDisplay.argtypes = [ctypes.c_char_p]
+            lib.XDefaultRootWindow.restype = ctypes.c_ulong
+            lib.XDefaultRootWindow.argtypes = [ctypes.c_void_p]
+            lib.XTranslateCoordinates.restype = ctypes.c_int
+            lib.XTranslateCoordinates.argtypes = [
+                ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong,
+                ctypes.c_int, ctypes.c_int,
+                ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_int),
+                ctypes.POINTER(ctypes.c_ulong),
+            ]
+            lib.XGetGeometry.restype = ctypes.c_int
+            lib.XGetGeometry.argtypes = [
+                ctypes.c_void_p, ctypes.c_ulong, ctypes.POINTER(ctypes.c_ulong),
+                ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_int),
+                ctypes.POINTER(ctypes.c_uint), ctypes.POINTER(ctypes.c_uint),
+                ctypes.POINTER(ctypes.c_uint), ctypes.POINTER(ctypes.c_uint),
+            ]
+            dpy = lib.XOpenDisplay(None)
+            if not dpy:
+                return
+            self.lib = lib
+            self.dpy = ctypes.c_void_p(dpy)
+            self.root = lib.XDefaultRootWindow(self.dpy)
+        except Exception:
+            self.lib = None
+            self.dpy = None
+
+    def geometry(self, wid: int) -> Optional[tuple[int, int, int, int]]:
+        if self.lib is None or self.dpy is None:
+            return None
+        try:
+            dx = ctypes.c_int()
+            dy = ctypes.c_int()
+            child = ctypes.c_ulong()
+            ok = self.lib.XTranslateCoordinates(
+                self.dpy, ctypes.c_ulong(wid), ctypes.c_ulong(self.root), 0, 0,
+                ctypes.byref(dx), ctypes.byref(dy), ctypes.byref(child),
+            )
+            if not ok:
+                return None
+            root = ctypes.c_ulong()
+            gx = ctypes.c_int()
+            gy = ctypes.c_int()
+            ww = ctypes.c_uint()
+            hh = ctypes.c_uint()
+            bw = ctypes.c_uint()
+            depth = ctypes.c_uint()
+            ok = self.lib.XGetGeometry(
+                self.dpy, ctypes.c_ulong(wid), ctypes.byref(root),
+                ctypes.byref(gx), ctypes.byref(gy), ctypes.byref(ww),
+                ctypes.byref(hh), ctypes.byref(bw), ctypes.byref(depth),
+            )
+            if not ok:
+                return None
+            return (int(dx.value), int(dy.value), int(ww.value), int(hh.value))
+        except Exception:
+            return None
+
+
+class PlatformBackend:
+    def __init__(self, platform: str, repo_root: Path):
+        self.platform = platform
+        self.repo_root = repo_root
+        if platform == "windows":
+            self._init_windows_dpi()
+        self.shot = ScreenshotBackend(platform)
+        self.detection_method = ""
+        self.placement_method = ""
+        self.input_method = ""
+        self.wheel_method = ""
+        self.memory_method = ""
+        self.size_method = ""
+        self.x11: Optional[LinuxX11] = None
+        self._x11_dpy = None
+        self._xtst = None
+        self._cg = None
+        self._last_pointer = (0.0, 0.0)
+        self._quartz = None
+        self._macos_window_method = ""
+        self._macos_poll_interval = 0.005
+
+        if platform == "linux":
+            if not shutil.which("xdotool"):
+                raise MetricError("xdotool is required on Linux (apt-get install xdotool)")
+            if not os.environ.get("DISPLAY"):
+                raise MetricError("DISPLAY is not set; run under X11/Xvfb (see README)")
+            self.x11 = LinuxX11()
+            self.detection_method = "xdotool search (--pid / --name filtered by _NET_WM_PID) + window-region diff vs baseline + non-uniform sidebar crop"
+            self.placement_method = "xdotool windowmove 0 0 / windowsize 1080 720; client origin from XTranslateCoordinates (xwininfo fallback)"
+            self.input_method = "xdotool mousemove/click/type/key (XTEST)"
+            self.memory_method = "Linux /proc/<pid>/smaps_rollup Pss (psutil pss fallback)"
+            self.size_method = "tar.xz preset 6"
+            self._init_xtest()
+        elif platform == "macos":
+            try:
+                import Quartz  # type: ignore
+
+                self._quartz = Quartz
+                self._macos_window_method = "Quartz CGWindowListCopyWindowInfo"
+                self._macos_poll_interval = 0.005
+            except Exception:
+                self._quartz = None
+                if shutil.which("osascript"):
+                    self._macos_window_method = "osascript System Events"
+                    self._macos_poll_interval = 0.06
+                else:
+                    self._macos_window_method = "psutil fd heuristic + default centered bounds"
+                    self._macos_poll_interval = 0.05
+            self._init_macos_cg()
+            self.detection_method = f"{self._macos_window_method} + window-region diff vs baseline + non-uniform sidebar crop"
+            self.placement_method = "rely on app default content 1080x720; read CGWindowList/System Events bounds and compute content origin (titlebar offset from measured outer height); optional System Events move"
+            self.input_method = "Quartz CGEvent via ctypes CoreGraphics (mouse move/click/scroll/keyboard)"
+            self.memory_method = "macOS footprint -p phys_footprint (psutil uss fallback)"
+            self.size_method = "ditto -c -k --sequesterRsrc --keepParent (ZIP)"
+        elif platform == "windows":
+            self.detection_method = "ctypes EnumWindows + GetWindowThreadProcessId + window-region diff vs baseline + non-uniform sidebar crop"
+            self.placement_method = "ctypes SetWindowPos iterated to client origin (0,0) and client size 1080x720"
+            self.input_method = "ctypes SetCursorPos/mouse_event (click, wheel -200) + SendInput (unicode keys, Enter)"
+            self.memory_method = "psutil memory_full_info().uss (private working set)"
+            self.size_method = "zip -r (deflate; Python zipfile fallback)"
+        else:
+            raise MetricError(f"unsupported platform {platform}")
+
+        self.wheel_method = self._wheel_description()
+
+    # -- input setup -------------------------------------------------------
+
+    def _init_xtest(self) -> None:
+        try:
+            x11 = ctypes.CDLL(ctypes.util.find_library("X11") or "libX11.so.6")
+            xtst = ctypes.CDLL(ctypes.util.find_library("Xtst") or "libXtst.so.6")
+            x11.XOpenDisplay.restype = ctypes.c_void_p
+            x11.XOpenDisplay.argtypes = [ctypes.c_char_p]
+            x11.XFlush.argtypes = [ctypes.c_void_p]
+            xtst.XTestFakeButtonEvent.argtypes = [
+                ctypes.c_void_p, ctypes.c_uint, ctypes.c_int, ctypes.c_ulong,
+            ]
+            dpy = x11.XOpenDisplay(None)
+            if dpy:
+                self._x11_dpy = ctypes.c_void_p(dpy)
+                self._x11_lib = x11
+                self._xtst = xtst
+        except Exception:
+            self._xtst = None
+
+    def _init_macos_cg(self) -> None:
+        try:
+            cg = ctypes.CDLL(
+                "/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics"
+            )
+            cf = ctypes.CDLL(
+                "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation"
+            )
+
+            class CGPoint(ctypes.Structure):
+                _fields_ = [("x", ctypes.c_double), ("y", ctypes.c_double)]
+
+            cg.CGEventCreateMouseEvent.restype = ctypes.c_void_p
+            cg.CGEventCreateMouseEvent.argtypes = [
+                ctypes.c_void_p, ctypes.c_uint32, CGPoint, ctypes.c_uint32,
+            ]
+            cg.CGEventCreateScrollWheelEvent.restype = ctypes.c_void_p
+            cg.CGEventCreateScrollWheelEvent.argtypes = [
+                ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_int32,
+            ]
+            try:
+                cg.CGEventCreateScrollWheelEvent2.restype = ctypes.c_void_p
+                cg.CGEventCreateScrollWheelEvent2.argtypes = [
+                    ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32,
+                    ctypes.c_int32, ctypes.c_int32, ctypes.c_int32,
+                ]
+            except Exception:
+                pass
+            cg.CGEventCreateKeyboardEvent.restype = ctypes.c_void_p
+            cg.CGEventCreateKeyboardEvent.argtypes = [
+                ctypes.c_void_p, ctypes.c_uint16, ctypes.c_bool,
+            ]
+            cg.CGEventKeyboardSetUnicodeString.restype = None
+            cg.CGEventKeyboardSetUnicodeString.argtypes = [
+                ctypes.c_void_p, ctypes.c_ulong, ctypes.c_void_p,
+            ]
+            cg.CGEventPost.argtypes = [ctypes.c_uint32, ctypes.c_void_p]
+            cg.CGEventPost.restype = None
+            cf.CFRelease.argtypes = [ctypes.c_void_p]
+            cf.CFRelease.restype = None
+            self._cg = cg
+            self._cf = cf
+            self._CGPoint = CGPoint
+        except Exception:
+            self._cg = None
+
+    def _init_windows_dpi(self) -> None:
+        try:
+            ctypes.windll.shcore.SetProcessDpiAwareness(2)
+        except Exception:
+            try:
+                ctypes.windll.user32.SetProcessDPIAware()
+            except Exception:
+                pass
+
+    def _wheel_description(self) -> str:
+        if self.platform == "linux":
+            return "XTestFakeButtonEvent button 5 press/release (one wheel notch per step; xdotool click 5 fallback)"
+        if self.platform == "macos":
+            return "Quartz CGEventCreateScrollWheelEvent pixel unit, -200 per step"
+        return "mouse_event MOUSEEVENTF_WHEEL, delta -200 per step"
+
+    # -- launch environment ------------------------------------------------
+
+    def launch_env(self) -> dict[str, str]:
+        env = os.environ.copy()
+        if self.platform == "linux":
+            env.pop("WAYLAND_DISPLAY", None)
+            env.setdefault("GDK_BACKEND", "x11")
+            env.setdefault("QT_QPA_PLATFORM", "xcb")
+            env.setdefault("WINIT_UNIX_BACKEND", "x11")
+            env.setdefault("ELECTRON_OZONE_PLATFORM_HINT", "x11")
+        return env
+
+    # -- process tree ------------------------------------------------------
+
+    def descendant_pids(self, pid: int) -> list[int]:
+        pids = [pid]
+        try:
+            root = psutil.Process(pid)
+            for child in root.children(recursive=True):
+                pids.append(child.pid)
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            pass
+        return pids
+
+    def collect_tree(
+        self, pid: int, launch_time: float, bundle_path: Optional[Path] = None
+    ) -> list[psutil.Process]:
+        procs: dict[int, psutil.Process] = {}
+        try:
+            root = psutil.Process(pid)
+            procs[pid] = root
+            for child in root.children(recursive=True):
+                if child.pid != pid:
+                    procs[child.pid] = child
+        except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
+            pass
+
+        if self.platform in ("linux", "macos"):
+            pgid = None
+            try:
+                pgid = os.getpgid(pid)
+            except OSError:
+                pgid = None
+            bundle_str = str(bundle_path) if bundle_path else None
+            try:
+                for proc in psutil.process_iter(["pid", "pgid", "create_time", "exe", "cmdline", "status"]):
+                    try:
+                        info = proc.info
+                        p = info["pid"]
+                        if p in procs or p == os.getpid():
+                            continue
+                        if info.get("status") == psutil.STATUS_ZOMBIE:
+                            continue
+                        matched = False
+                        if pgid is not None and pgid == pid and info.get("pgid") == pgid:
+                            ct = info.get("create_time") or 0
+                            if ct >= launch_time - 2.0:
+                                matched = True
+                        if not matched and self.platform == "macos" and bundle_str:
+                            exe = info.get("exe") or ""
+                            cmdline = " ".join(info.get("cmdline") or [])
+                            if bundle_str in exe or bundle_str in cmdline:
+                                matched = True
+                        if matched:
+                            procs[p] = proc
+                    except (psutil.NoSuchProcess, psutil.AccessDenied):
+                        continue
+            except Exception:
+                pass
+
+        out = []
+        for p in procs.values():
+            try:
+                if p.is_running() and p.status() != psutil.STATUS_ZOMBIE:
+                    out.append(p)
+            except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
+                continue
+        return out
+
+    def process_footprint(self, proc: psutil.Process) -> tuple[Optional[int], str]:
+        pid = proc.pid
+        if self.platform == "linux":
+            try:
+                text = Path(f"/proc/{pid}/smaps_rollup").read_text(errors="replace")
+                m = re.search(r"^Pss:\s+(\d+)\s+kB", text, re.M)
+                if m:
+                    return int(m.group(1)) * 1024, "smaps_rollup_pss"
+            except OSError:
+                pass
+            try:
+                return int(proc.memory_full_info().pss), "psutil_pss"
+            except Exception:
+                try:
+                    return int(proc.memory_info().rss), "psutil_rss"
+                except Exception:
+                    return None, "unavailable"
+        if self.platform == "macos":
+            if shutil.which("footprint"):
+                try:
+                    res = run_cmd(["footprint", "-p", str(pid)], timeout=1.0)
+                    text = (res.stdout or "") + "\n" + (res.stderr or "")
+                    m = re.search(r"Footprint:[^\n]*\((\d+)\s+bytes\)", text, re.I)
+                    if m:
+                        return int(m.group(1)), "footprint_phys_footprint"
+                    m = re.search(r"Footprint:\s*([0-9.]+)\s*(B|bytes|KB|MB|GB)", text, re.I)
+                    if m:
+                        val = float(m.group(1))
+                        unit = m.group(2).lower()
+                        factor = {"b": 1.0, "bytes": 1.0, "kb": 1024.0, "mb": 1024.0 ** 2, "gb": 1024.0 ** 3}[unit]
+                        return int(val * factor), "footprint_phys_footprint"
+                    m = re.search(r"phys_footprint[^0-9]*([0-9]+)", text, re.I)
+                    if m:
+                        return int(m.group(1)), "footprint_phys_footprint"
+                except Exception:
+                    pass
+            try:
+                return int(proc.memory_full_info().uss), "psutil_uss_fallback"
+            except Exception:
+                try:
+                    return int(proc.memory_info().rss), "psutil_rss_fallback"
+                except Exception:
+                    return None, "unavailable"
+        # Windows
+        try:
+            return int(proc.memory_full_info().uss), "psutil_uss_private_working_set"
+        except Exception:
+            try:
+                return int(proc.memory_info().rss), "psutil_rss_fallback"
+            except Exception:
+                return None, "unavailable"
+
+    def tree_memory(
+        self, pid: int, launch_time: float, bundle_path: Optional[Path] = None
+    ) -> Optional[dict[str, Any]]:
+        procs = self.collect_tree(pid, launch_time, bundle_path)
+        if not procs:
+            return None
+        total = 0
+        breakdown = []
+        methods = set()
+        for proc in procs:
+            try:
+                nbytes, method = self.process_footprint(proc)
+            except (psutil.NoSuchProcess, psutil.AccessDenied):
+                continue
+            if nbytes is None:
+                continue
+            total += nbytes
+            methods.add(method)
+            try:
+                name = proc.name()
+            except Exception:
+                name = "?"
+            breakdown.append(
+                {
+                    "pid": proc.pid,
+                    "name": name,
+                    "memory_mb": round(nbytes / MB, 3),
+                    "bytes": nbytes,
+                    "method": method,
+                }
+            )
+        if not breakdown:
+            return None
+        return {
+            "bytes": total,
+            "mb": total / MB,
+            "processes": breakdown,
+            "process_count": len(breakdown),
+            "method": ",".join(sorted(methods)),
+        }
+
+    def tree_cpu_seconds(
+        self, pid: int, launch_time: float, bundle_path: Optional[Path] = None
+    ) -> tuple[Optional[float], int]:
+        procs = self.collect_tree(pid, launch_time, bundle_path)
+        if not procs:
+            return None, 0
+        total = 0.0
+        count = 0
+        for proc in procs:
+            try:
+                ct = proc.cpu_times()
+                total += float(ct.user) + float(ct.system)
+                count += 1
+            except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
+                continue
+        return (total if count else None), count
+
+    def terminate_tree(
+        self, proc: subprocess.Popen, launch_time: float, bundle_path: Optional[Path] = None
+    ) -> None:
+        pid = proc.pid
+        if self.platform == "windows":
+            try:
+                subprocess.run(
+                    ["taskkill", "/PID", str(pid), "/T", "/F"],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=10,
+                )
+            except Exception:
+                pass
+            for p in self.collect_tree(pid, launch_time, bundle_path):
+                try:
+                    p.kill()
+                except Exception:
+                    pass
+            try:
+                proc.wait(timeout=3)
+            except Exception:
+                pass
+            return
+
+        # Unix: collect helpers before killing, terminate the process group, then
+        # SIGKILL anything left.
+        pids = [p.pid for p in self.collect_tree(pid, launch_time, bundle_path)]
+        if pid not in pids:
+            pids.append(pid)
+        try:
+            pgid = os.getpgid(pid)
+        except OSError:
+            pgid = None
+        if pgid is not None:
+            try:
+                os.killpg(pgid, signal.SIGTERM)
+            except OSError:
+                pass
+        for p in pids:
+            try:
+                os.kill(p, signal.SIGTERM)
+            except OSError:
+                pass
+        deadline = time.time() + 2.0
+        while time.time() < deadline:
+            if proc.poll() is not None and not any(psutil.pid_exists(p) for p in pids):
+                break
+            time.sleep(0.05)
+        remaining = []
+        for p in pids:
+            if not psutil.pid_exists(p):
+                continue
+            try:
+                if psutil.Process(p).status() == psutil.STATUS_ZOMBIE:
+                    continue
+            except Exception:
+                continue
+            remaining.append(p)
+        if remaining:
+            if pgid is not None:
+                try:
+                    os.killpg(pgid, signal.SIGKILL)
+                except OSError:
+                    pass
+            for p in remaining:
+                try:
+                    os.kill(p, signal.SIGKILL)
+                except OSError:
+                    pass
+        try:
+            proc.wait(timeout=2)
+        except Exception:
+            pass
+
+    # -- window detection / placement -------------------------------------
+
+    def find_window(self, pid: int, tree_pids: list[int]) -> Optional[WindowInfo]:
+        if self.platform == "linux":
+            return self._linux_find_window(pid, tree_pids)
+        if self.platform == "macos":
+            return self._macos_find_window(pid, tree_pids)
+        return self._windows_find_window(pid, tree_pids)
+
+    def _linux_window_geom(self, wid: int) -> Optional[tuple[int, int, int, int]]:
+        if self.x11 is not None:
+            g = self.x11.geometry(wid)
+            if g:
+                return g
+        try:
+            out = run_cmd(["xwininfo", "-id", str(wid)], timeout=1.0).stdout
+            if "IsViewable" not in out:
+                return None
+            def grab(key: str) -> Optional[int]:
+                m = re.search(rf"{re.escape(key)}:\s*(-?\d+)", out)
+                return int(m.group(1)) if m else None
+            x = grab("Absolute upper-left X")
+            y = grab("Absolute upper-left Y")
+            w = grab("Width")
+            h = grab("Height")
+            if None not in (x, y, w, h):
+                return (x, y, w, h)  # type: ignore[return-value]
+        except Exception:
+            pass
+        return None
+
+    def _linux_find_window(self, pid: int, tree_pids: list[int]) -> Optional[WindowInfo]:
+        candidates: list[int] = []
+        for p in tree_pids:
+            try:
+                res = run_cmd(["xdotool", "search", "--onlyvisible", "--pid", str(p)], timeout=1.0)
+                for tok in res.stdout.split():
+                    if tok.isdigit():
+                        candidates.append(int(tok))
+            except Exception:
+                continue
+            if candidates:
+                break
+        if not candidates:
+            try:
+                res = run_cmd(
+                    ["xdotool", "search", "--onlyvisible", "--name", "^Messages$"], timeout=1.0
+                )
+                for tok in res.stdout.split():
+                    if not tok.isdigit():
+                        continue
+                    wid = int(tok)
+                    try:
+                        xp = run_cmd(["xprop", "-id", str(wid), "_NET_WM_PID"], timeout=1.0).stdout
+                        m = re.search(r"=\s*(\d+)", xp)
+                        if m and int(m.group(1)) in tree_pids:
+                            candidates.append(wid)
+                    except Exception:
+                        continue
+            except Exception:
+                pass
+        for wid in dict.fromkeys(candidates):
+            geom = self._linux_window_geom(wid)
+            if geom and geom[2] >= 200 and geom[3] >= 150:
+                x, y, w, h = geom
+                return WindowInfo(
+                    handle=wid,
+                    client_x=x,
+                    client_y=y,
+                    client_w=w,
+                    client_h=h,
+                    outer_x=x,
+                    outer_y=y,
+                    outer_w=w,
+                    outer_h=h,
+                    method="xdotool search + XTranslateCoordinates/xwininfo",
+                )
+        return None
+
+    def _macos_window_bounds_quartz(self, pids: list[int]) -> Optional[tuple[float, float, float, float]]:
+        if self._quartz is None:
+            return None
+        try:
+            Q = self._quartz
+            opts = int(getattr(Q, "kCGWindowListOptionOnScreenOnly", 1)) | int(
+                getattr(Q, "kCGWindowListExcludeDesktopElements", 16)
+            )
+            infos = Q.CGWindowListCopyWindowInfo(opts, int(getattr(Q, "kCGNullWindowID", 0)))
+            best = None
+            for info in infos:
+                owner = info.get("kCGWindowOwnerPID")
+                if owner not in pids:
+                    continue
+                layer = info.get("kCGWindowLayer", 0)
+                if layer not in (0, None):
+                    continue
+                b = info.get("kCGWindowBounds") or {}
+                bw = float(b.get("Width", 0))
+                bh = float(b.get("Height", 0))
+                if bw < 200 or bh < 150:
+                    continue
+                name = info.get("kCGWindowName") or ""
+                score = 1 if name == "Messages" else 0
+                if best is None or score > best[0] or (score == best[0] and bw * bh > best[1] * best[2]):
+                    best = (score, bw, bh, float(b.get("X", 0)), float(b.get("Y", 0)))
+            if best:
+                _, bw, bh, bx, by = best
+                return (bx, by, bw, bh)
+        except Exception:
+            return None
+        return None
+
+    def _macos_window_bounds_osascript(self, pid: int) -> Optional[tuple[float, float, float, float]]:
+        script = (
+            'tell application "System Events"\n'
+            f'  tell (first process whose unix id is {pid})\n'
+            '    set p to position of window 1\n'
+            '    set s to size of window 1\n'
+            '    return ((item 1 of p) as string) & "," & ((item 2 of p) as string) & "," & '
+            '((item 1 of s) as string) & "," & ((item 2 of s) as string)\n'
+            '  end tell\n'
+            'end tell'
+        )
+        try:
+            res = run_cmd(["osascript", "-e", script], timeout=1.5)
+            nums = [float(x) for x in re.findall(r"-?\d+(?:\.\d+)?", res.stdout)]
+            if len(nums) >= 4:
+                return (nums[0], nums[1], nums[2], nums[3])
+        except Exception:
+            pass
+        return None
+
+    def _macos_find_window(self, pid: int, tree_pids: list[int]) -> Optional[WindowInfo]:
+        bounds = self._macos_window_bounds_quartz(tree_pids)
+        method = "Quartz CGWindowList"
+        if bounds is None:
+            bounds = self._macos_window_bounds_osascript(pid)
+            method = "osascript System Events"
+        if bounds is None:
+            # Documented last-resort heuristic: wait until the process exists and
+            # assume the default 1080x720 content window centered on the screen.
+            try:
+                proc = psutil.Process(pid)
+                if proc.status() == psutil.STATUS_ZOMBIE:
+                    return None
+            except Exception:
+                return None
+            logical = macos_logical_screen() or (1920, 1080)
+            bx = max(0.0, (logical[0] - CONTENT_W) / 2.0)
+            by = max(0.0, (logical[1] - CONTENT_H) / 2.0)
+            bounds = (bx, by, float(CONTENT_W), float(CONTENT_H))
+            method = "psutil fd heuristic + default centered bounds"
+        bx, by, bw, bh = bounds
+        # CGWindowList/System Events bounds include the titlebar. Content is
+        # bottom-anchored, so with the contract's 1080x720 content size the
+        # content origin is below any titlebar area.
+        cx = bx + max(0.0, (bw - CONTENT_W) / 2.0)
+        cy = by + max(0.0, bh - CONTENT_H)
+        cw = min(bw, float(CONTENT_W))
+        ch = min(bh, float(CONTENT_H))
+        return WindowInfo(
+            handle=None,
+            client_x=cx,
+            client_y=cy,
+            client_w=cw,
+            client_h=ch,
+            outer_x=bx,
+            outer_y=by,
+            outer_w=bw,
+            outer_h=bh,
+            method=method,
+        )
+
+    def _windows_enum_windows(self, pids: list[int]) -> list[tuple[int, str, int, int, int, int]]:
+        try:
+            user32 = ctypes.windll.user32
+        except Exception:
+            return []
+        from ctypes import wintypes
+
+        LPARAM_T = getattr(wintypes, "LPARAM", ctypes.c_ssize_t)
+        WNDENUMPROC = ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, LPARAM_T)
+        user32.EnumWindows.argtypes = [WNDENUMPROC, LPARAM_T]
+        user32.EnumWindows.restype = wintypes.BOOL
+        user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+        user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+        user32.IsWindowVisible.argtypes = [wintypes.HWND]
+        user32.IsWindowVisible.restype = wintypes.BOOL
+        user32.GetWindowTextLengthW.argtypes = [wintypes.HWND]
+        user32.GetWindowTextLengthW.restype = ctypes.c_int
+        user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+        user32.GetWindowTextW.restype = ctypes.c_int
+        user32.GetClientRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+        user32.GetClientRect.restype = wintypes.BOOL
+        user32.ClientToScreen.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.POINT)]
+        user32.ClientToScreen.restype = wintypes.BOOL
+        user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+        user32.GetWindowRect.restype = wintypes.BOOL
+
+        results: list[tuple[int, str, int, int, int, int]] = []
+
+        def callback(hwnd, _lparam):
+            try:
+                pid = wintypes.DWORD()
+                user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+                if pid.value not in pids:
+                    return True
+                if not user32.IsWindowVisible(hwnd):
+                    return True
+                length = user32.GetWindowTextLengthW(hwnd)
+                buf = ctypes.create_unicode_buffer(length + 1)
+                user32.GetWindowTextW(hwnd, buf, length + 1)
+                title = buf.value
+                cr = wintypes.RECT()
+                user32.GetClientRect(hwnd, ctypes.byref(cr))
+                cw, ch = cr.right - cr.left, cr.bottom - cr.top
+                if cw < 200 or ch < 150:
+                    return True
+                pt = wintypes.POINT(0, 0)
+                user32.ClientToScreen(hwnd, ctypes.byref(pt))
+                wr = wintypes.RECT()
+                user32.GetWindowRect(hwnd, ctypes.byref(wr))
+                results.append((int(hwnd), title, int(pt.x), int(pt.y), int(cw), int(ch)))
+            except Exception:
+                pass
+            return True
+
+        try:
+            user32.EnumWindows(WNDENUMPROC(callback), 0)
+        except Exception:
+            pass
+        return results
+
+    def _windows_find_window(self, pid: int, tree_pids: list[int]) -> Optional[WindowInfo]:
+        cands = self._windows_enum_windows(tree_pids)
+        if not cands:
+            return None
+        cands.sort(key=lambda c: (0 if c[1] == "Messages" else 1, -(c[4] * c[5])))
+        hwnd, title, cx, cy, cw, ch = cands[0]
+        try:
+            user32 = ctypes.windll.user32
+            from ctypes import wintypes
+
+            user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+            wr = wintypes.RECT()
+            user32.GetWindowRect(hwnd, ctypes.byref(wr))
+            ox, oy, ow, oh = wr.left, wr.top, wr.right - wr.left, wr.bottom - wr.top
+        except Exception:
+            ox, oy, ow, oh = cx, cy, cw, ch
+        return WindowInfo(
+            handle=hwnd,
+            client_x=float(cx),
+            client_y=float(cy),
+            client_w=float(cw),
+            client_h=float(ch),
+            outer_x=float(ox),
+            outer_y=float(oy),
+            outer_w=float(ow),
+            outer_h=float(oh),
+            method="EnumWindows + GetClientRect/ClientToScreen",
+        )
+
+    def place_window(self, win: WindowInfo, pid: int) -> WindowInfo:
+        if self.platform == "linux":
+            return self._linux_place(win)
+        if self.platform == "macos":
+            return self._macos_place(win, pid)
+        return self._windows_place(win)
+
+    def _linux_place(self, win: WindowInfo) -> WindowInfo:
+        wid = str(win.handle)
+        try:
+            subprocess.run(["xdotool", "windowmove", wid, "0", "0"], timeout=2)
+            subprocess.run(["xdotool", "windowsize", wid, str(CONTENT_W), str(CONTENT_H)], timeout=2)
+        except Exception as exc:
+            raise MetricError(f"xdotool placement failed: {exc}") from exc
+        deadline = time.time() + 3.0
+        last = None
+        while time.time() < deadline:
+            geom = self._linux_window_geom(int(win.handle))
+            if geom:
+                last = geom
+                if abs(geom[2] - CONTENT_W) <= 1 and abs(geom[3] - CONTENT_H) <= 1:
+                    # Let the WM settle the origin for one extra poll.
+                    time.sleep(0.05)
+                    geom2 = self._linux_window_geom(int(win.handle))
+                    if geom2:
+                        last = geom2
+                    break
+            time.sleep(0.03)
+        if last is None:
+            raise MetricError("window disappeared while placing it")
+        try:
+            subprocess.run(["xdotool", "windowactivate", "--sync", wid], timeout=2)
+        except Exception:
+            try:
+                subprocess.run(["xdotool", "windowfocus", wid], timeout=2)
+            except Exception:
+                pass
+        x, y, w, h = last
+        return WindowInfo(
+            handle=win.handle,
+            client_x=x,
+            client_y=y,
+            client_w=w,
+            client_h=h,
+            outer_x=x,
+            outer_y=y,
+            outer_w=w,
+            outer_h=h,
+            method="xdotool windowmove/windowsize + XTranslateCoordinates",
+        )
+
+    def _macos_place(self, win: WindowInfo, pid: int) -> WindowInfo:
+        # Best-effort move to the top-left below the menu bar; keep the app's
+        # default 1080x720 content size. All coordinates come from measured bounds.
+        try:
+            script = (
+                'tell application "System Events"\n'
+                f'  tell (first process whose unix id is {pid})\n'
+                '    set position of window 1 to {0, 25}\n'
+                '  end tell\n'
+                'end tell'
+            )
+            run_cmd(["osascript", "-e", script], timeout=1.5)
+        except Exception:
+            pass
+        time.sleep(0.2)
+        new_win = self._macos_find_window(pid, [pid])
+        if new_win is None:
+            return win
+        try:
+            subprocess.run(["osascript", "-e", 'tell application "System Events" to set frontmost of (first process whose unix id is %d) to true' % pid], timeout=1.5)
+        except Exception:
+            pass
+        new_win.method = win.method
+        return new_win
+
+    def _windows_place(self, win: WindowInfo) -> WindowInfo:
+        try:
+            user32 = ctypes.windll.user32
+            from ctypes import wintypes
+
+            user32.GetClientRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+            user32.GetClientRect.restype = wintypes.BOOL
+            user32.ClientToScreen.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.POINT)]
+            user32.ClientToScreen.restype = wintypes.BOOL
+            user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+            user32.GetWindowRect.restype = wintypes.BOOL
+            user32.SetWindowPos.argtypes = [
+                wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int,
+                ctypes.c_int, ctypes.c_int, ctypes.c_uint,
+            ]
+            user32.SetWindowPos.restype = wintypes.BOOL
+            user32.SetForegroundWindow.argtypes = [wintypes.HWND]
+            user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+            hwnd = win.handle
+            SWP_NOZORDER = 0x0004
+            SWP_NOACTIVATE = 0x0010
+            for _ in range(4):
+                cr = wintypes.RECT()
+                user32.GetClientRect(hwnd, ctypes.byref(cr))
+                cw, ch = cr.right - cr.left, cr.bottom - cr.top
+                pt = wintypes.POINT(0, 0)
+                user32.ClientToScreen(hwnd, ctypes.byref(pt))
+                wr = wintypes.RECT()
+                user32.GetWindowRect(hwnd, ctypes.byref(wr))
+                if abs(pt.x) <= 1 and abs(pt.y) <= 1 and abs(cw - CONTENT_W) <= 1 and abs(ch - CONTENT_H) <= 1:
+                    break
+                ww, wh = wr.right - wr.left, wr.bottom - wr.top
+                new_x = wr.left - pt.x
+                new_y = wr.top - pt.y
+                new_w = ww + (CONTENT_W - cw)
+                new_h = wh + (CONTENT_H - ch)
+                user32.SetWindowPos(
+                    hwnd, None, int(new_x), int(new_y), int(new_w), int(new_h),
+                    SWP_NOZORDER | SWP_NOACTIVATE,
+                )
+                time.sleep(0.06)
+            user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+            user32.SetForegroundWindow(hwnd)
+            time.sleep(0.05)
+            cr = wintypes.RECT()
+            user32.GetClientRect(hwnd, ctypes.byref(cr))
+            cw, ch = cr.right - cr.left, cr.bottom - cr.top
+            pt = wintypes.POINT(0, 0)
+            user32.ClientToScreen(hwnd, ctypes.byref(pt))
+            wr = wintypes.RECT()
+            user32.GetWindowRect(hwnd, ctypes.byref(wr))
+            return WindowInfo(
+                handle=hwnd,
+                client_x=float(pt.x),
+                client_y=float(pt.y),
+                client_w=float(cw),
+                client_h=float(ch),
+                outer_x=float(wr.left),
+                outer_y=float(wr.top),
+                outer_w=float(wr.right - wr.left),
+                outer_h=float(wr.bottom - wr.top),
+                method="SetWindowPos + GetClientRect/ClientToScreen",
+            )
+        except Exception as exc:
+            raise MetricError(f"Windows placement failed: {exc}") from exc
+
+    # -- input -------------------------------------------------------------
+
+    def _macos_mouse_event(self, etype: int, x: float, y: float, button: int = 0) -> None:
+        if self._cg is None:
+            return
+        ev = self._cg.CGEventCreateMouseEvent(
+            None, etype, self._CGPoint(float(x), float(y)), button
+        )
+        if ev:
+            self._cg.CGEventPost(0, ev)
+            self._cf.CFRelease(ev)
+
+    def _macos_key_event(self, keycode: int, down: bool) -> None:
+        if self._cg is None:
+            return
+        ev = self._cg.CGEventCreateKeyboardEvent(None, keycode, bool(down))
+        if ev:
+            self._cg.CGEventPost(0, ev)
+            self._cf.CFRelease(ev)
+
+    def move_pointer(self, x: float, y: float) -> None:
+        self._last_pointer = (float(x), float(y))
+        if self.platform == "linux":
+            subprocess.run(
+                ["xdotool", "mousemove", "--sync", str(int(round(x))), str(int(round(y)))],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2,
+            )
+        elif self.platform == "macos":
+            self._macos_mouse_event(5, x, y)  # kCGEventMouseMoved
+        else:
+            try:
+                ctypes.windll.user32.SetCursorPos(int(round(x)), int(round(y)))
+            except Exception:
+                pass
+
+    def click_here(self) -> None:
+        if self.platform == "linux":
+            subprocess.run(
+                ["xdotool", "click", "1"],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2,
+            )
+        elif self.platform == "macos":
+            x, y = self._last_pointer
+            self._macos_mouse_event(1, x, y)  # kCGEventLeftMouseDown
+            time.sleep(0.01)
+            self._macos_mouse_event(2, x, y)  # kCGEventLeftMouseUp
+        else:
+            try:
+                user32 = ctypes.windll.user32
+                user32.mouse_event(0x0002, 0, 0, 0, 0)  # LEFTDOWN
+                time.sleep(0.01)
+                user32.mouse_event(0x0004, 0, 0, 0, 0)  # LEFTUP
+            except Exception:
+                pass
+
+    def click(self, x: float, y: float) -> None:
+        self.move_pointer(x, y)
+        time.sleep(0.03)
+        self.click_here()
+
+    def type_text(self, text: str) -> None:
+        if self.platform == "linux":
+            subprocess.run(
+                ["xdotool", "type", "--delay", "12", "--", text],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5,
+            )
+        elif self.platform == "macos":
+            keycodes = {
+                "a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7,
+                "c": 8, "v": 9, "b": 11, "q": 12, "w": 13, "e": 14, "r": 15,
+                "y": 16, "t": 17, "1": 18, "2": 19, "3": 20, "4": 21, "6": 22,
+                "5": 23, "=": 24, "9": 25, "7": 26, "-": 27, "8": 28, "0": 29,
+                "]": 30, "o": 31, "u": 32, "[": 33, "i": 34, "p": 35, "l": 37,
+                "j": 38, "'": 39, "k": 40, ";": 41, "\\": 42, ",": 43, "/": 44,
+                "n": 45, "m": 46, ".": 47, " ": 49,
+            }
+            for ch in text:
+                if ch in keycodes and self._cg is not None:
+                    kc = keycodes[ch]
+                    self._macos_key_event(kc, True)
+                    time.sleep(0.006)
+                    self._macos_key_event(kc, False)
+                    time.sleep(0.006)
+                elif self._cg is not None:
+                    for down in (True, False):
+                        ev = self._cg.CGEventCreateKeyboardEvent(None, 0, down)
+                        if ev:
+                            buf = (ctypes.c_uint16 * 1)(ord(ch))
+                            self._cg.CGEventKeyboardSetUnicodeString(
+                                ev, 1, ctypes.cast(buf, ctypes.c_void_p)
+                            )
+                            self._cg.CGEventPost(0, ev)
+                            self._cf.CFRelease(ev)
+                        time.sleep(0.006)
+        else:
+            self._windows_send_unicode(text)
+
+    def press_enter(self) -> None:
+        if self.platform == "linux":
+            subprocess.run(
+                ["xdotool", "key", "Return"],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2,
+            )
+        elif self.platform == "macos":
+            self._macos_key_event(36, True)  # kVK_Return
+            time.sleep(0.01)
+            self._macos_key_event(36, False)
+        else:
+            self._windows_send_vk(0x0D)
+
+    def _windows_send_unicode(self, text: str) -> None:
+        try:
+            from ctypes import wintypes
+
+            ULONG_PTR = ctypes.c_size_t
+
+            class KEYBDINPUT(ctypes.Structure):
+                _fields_ = [
+                    ("wVk", wintypes.WORD),
+                    ("wScan", wintypes.WORD),
+                    ("dwFlags", wintypes.DWORD),
+                    ("time", wintypes.DWORD),
+                    ("dwExtraInfo", ULONG_PTR),
+                ]
+
+            class MOUSEINPUT(ctypes.Structure):
+                _fields_ = [
+                    ("dx", wintypes.LONG),
+                    ("dy", wintypes.LONG),
+                    ("mouseData", wintypes.DWORD),
+                    ("dwFlags", wintypes.DWORD),
+                    ("time", wintypes.DWORD),
+                    ("dwExtraInfo", ULONG_PTR),
+                ]
+
+            class _INPUTUNION(ctypes.Union):
+                _fields_ = [("ki", KEYBDINPUT), ("mi", MOUSEINPUT)]
+
+            class INPUT(ctypes.Structure):
+                _anonymous_ = ("u",)
+                _fields_ = [("type", wintypes.DWORD), ("u", _INPUTUNION)]
+
+            user32 = ctypes.windll.user32
+            user32.SendInput.argtypes = [wintypes.UINT, ctypes.POINTER(INPUT), ctypes.c_int]
+            user32.SendInput.restype = wintypes.UINT
+            KEYEVENTF_KEYUP = 0x0002
+            KEYEVENTF_UNICODE = 0x0004
+            inputs = []
+            for ch in text:
+                for flags in (KEYEVENTF_UNICODE, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP):
+                    inp = INPUT()
+                    inp.type = 1  # INPUT_KEYBOARD
+                    inp.ki = KEYBDINPUT(0, ord(ch), flags, 0, 0)
+                    inputs.append(inp)
+                time.sleep(0.004)
+            if inputs:
+                arr = (INPUT * len(inputs))(*inputs)
+                user32.SendInput(len(inputs), arr, ctypes.sizeof(INPUT))
+        except Exception:
+            pass
+
+    def _windows_send_vk(self, vk: int) -> None:
+        try:
+            from ctypes import wintypes
+
+            ULONG_PTR = ctypes.c_size_t
+
+            class KEYBDINPUT(ctypes.Structure):
+                _fields_ = [
+                    ("wVk", wintypes.WORD),
+                    ("wScan", wintypes.WORD),
+                    ("dwFlags", wintypes.DWORD),
+                    ("time", wintypes.DWORD),
+                    ("dwExtraInfo", ULONG_PTR),
+                ]
+
+            class MOUSEINPUT(ctypes.Structure):
+                _fields_ = [
+                    ("dx", wintypes.LONG),
+                    ("dy", wintypes.LONG),
+                    ("mouseData", wintypes.DWORD),
+                    ("dwFlags", wintypes.DWORD),
+                    ("time", wintypes.DWORD),
+                    ("dwExtraInfo", ULONG_PTR),
+                ]
+
+            class _INPUTUNION(ctypes.Union):
+                _fields_ = [("ki", KEYBDINPUT), ("mi", MOUSEINPUT)]
+
+            class INPUT(ctypes.Structure):
+                _anonymous_ = ("u",)
+                _fields_ = [("type", wintypes.DWORD), ("u", _INPUTUNION)]
+
+            user32 = ctypes.windll.user32
+            user32.SendInput.argtypes = [wintypes.UINT, ctypes.POINTER(INPUT), ctypes.c_int]
+            user32.SendInput.restype = wintypes.UINT
+            KEYEVENTF_KEYUP = 0x0002
+            inputs = []
+            for flags in (0, KEYEVENTF_KEYUP):
+                inp = INPUT()
+                inp.type = 1
+                inp.ki = KEYBDINPUT(vk, 0, flags, 0, 0)
+                inputs.append(inp)
+            arr = (INPUT * len(inputs))(*inputs)
+            user32.SendInput(len(inputs), arr, ctypes.sizeof(INPUT))
+        except Exception:
+            pass
+
+    def wheel_step(self) -> None:
+        if self.platform == "linux":
+            if self._xtst is not None and self._x11_dpy is not None:
+                self._xtst.XTestFakeButtonEvent(self._x11_dpy, 5, 1, 0)
+                self._xtst.XTestFakeButtonEvent(self._x11_dpy, 5, 0, 0)
+                self._x11_lib.XFlush(self._x11_dpy)
+                return
+            subprocess.run(
+                ["xdotool", "click", "5"],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=1,
+            )
+        elif self.platform == "macos":
+            if self._cg is not None:
+                if hasattr(self._cg, "CGEventCreateScrollWheelEvent2"):
+                    ev = self._cg.CGEventCreateScrollWheelEvent2(None, 0, 1, -200, 0, 0)
+                else:
+                    ev = self._cg.CGEventCreateScrollWheelEvent(None, 0, 1, -200)
+                if ev:
+                    self._cg.CGEventPost(0, ev)
+                    self._cf.CFRelease(ev)
+        else:
+            try:
+                user32 = ctypes.windll.user32
+                user32.mouse_event.argtypes = [
+                    ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint32,
+                    ctypes.c_uint32, ctypes.c_size_t,
+                ]
+                user32.mouse_event(0x0800, 0, 0, ctypes.c_uint32((-200) & 0xFFFFFFFF), 0)
+            except Exception:
+                pass
+
+    def press_button(self, x: float, y: float) -> None:
+        self.click(x, y)
+
+
+# ---------------------------------------------------------------------------
+# Peak memory sampler
+
+
+class PeakSampler(threading.Thread):
+    def __init__(
+        self,
+        backend: PlatformBackend,
+        pid: int,
+        launch_wall: float,
+        t0_mono: float,
+        bundle_path: Optional[Path],
+        interval: float = 0.1,
+    ):
+        super().__init__(daemon=True)
+        self.backend = backend
+        self.pid = pid
+        self.launch_wall = launch_wall
+        self.t0_mono = t0_mono
+        self.bundle_path = bundle_path
+        self.interval = interval
+        self.stop_event = threading.Event()
+        self.max_bytes: Optional[int] = None
+        self.max_at_ms: Optional[float] = None
+        self.max_process_count: Optional[int] = None
+        self.samples = 0
+        self.sample_times: list[float] = []
+        self.errors: list[str] = []
+
+    def run(self) -> None:
+        next_t = time.perf_counter()
+        while not self.stop_event.is_set():
+            try:
+                now = time.perf_counter()
+                res = self.backend.tree_memory(self.pid, self.launch_wall, self.bundle_path)
+                if res is not None:
+                    self.samples += 1
+                    self.sample_times.append(now)
+                    if self.max_bytes is None or res["bytes"] > self.max_bytes:
+                        self.max_bytes = res["bytes"]
+                        self.max_at_ms = (now - self.t0_mono) * 1000.0
+                        self.max_process_count = res["process_count"]
+            except Exception as exc:
+                if len(self.errors) < 5:
+                    self.errors.append(f"{type(exc).__name__}: {exc}")
+            next_t += self.interval
+            wait = next_t - time.perf_counter()
+            if wait > 0:
+                self.stop_event.wait(wait)
+            else:
+                next_t = time.perf_counter()
+
+    def stop(self, timeout: float = 3.0) -> None:
+        self.stop_event.set()
+        self.join(timeout=timeout)
+
+    def achieved_interval_ms(self) -> Optional[float]:
+        if len(self.sample_times) < 2:
+            return None
+        deltas = [
+            (b - a) * 1000.0
+            for a, b in zip(self.sample_times, self.sample_times[1:])
+        ]
+        return statistics.median(deltas)
+
+
+# ---------------------------------------------------------------------------
+# App definitions, builds and sizes
+
+
+@dataclass
+class AppPaths:
+    app: str
+    executable: Path
+    executable_rel: str
+    size_target: Path
+    size_target_rel: str
+    is_dir_size: bool
+    bundle_path: Optional[Path]
+    build_command: str
+    build_steps: list[tuple[Path, list[str]]]
+    flutter_target: Optional[str] = None
+
+
+def resolve_app_paths(
+    app: str, platform: str, apps_dir: Path, repo_root: Path
+) -> AppPaths:
+    def under(rel: str) -> Path:
+        return apps_dir / rel
+
+    if app == "hemo":
+        if platform == "linux":
+            exe_rel = ".hemo/linux/release/messages/Messages"
+            size_rel = ".hemo/linux/release/messages"
+        elif platform == "macos":
+            exe_rel = ".hemo/macos/release/messages/Messages.app/Contents/MacOS/Messages"
+            size_rel = ".hemo/macos/release/messages"
+        else:
+            exe_rel = ".hemo/windows/release/messages/Messages.exe"
+            size_rel = ".hemo/windows/release/messages"
+        build_command = f"bash tools/build {platform} release examples/messages"
+        build_steps = [
+            (
+                repo_root,
+                ["bash", "tools/build", platform, "release", "examples/messages"],
+            )
+        ]
+        bundle = (
+            under(".hemo/macos/release/messages/Messages.app")
+            if platform == "macos"
+            else None
+        )
+        return AppPaths(
+            app=app,
+            executable=under(exe_rel),
+            executable_rel=exe_rel,
+            size_target=under(size_rel),
+            size_target_rel=size_rel,
+            is_dir_size=True,
+            bundle_path=bundle,
+            build_command=build_command,
+            build_steps=build_steps,
+        )
+
+    if app == "electron":
+        if platform == "linux":
+            exe_rel = "bench/messages/electron/dist/Messages-linux-x64/Messages"
+            size_rel = "bench/messages/electron/dist/Messages-linux-x64"
+            bundle = None
+        elif platform == "macos":
+            arch = "arm64" if _platform.machine().lower() in ("arm64", "aarch64") else "x64"
+            chosen = f"Messages-darwin-{arch}"
+            for cand in ("Messages-darwin-arm64", "Messages-darwin-x64"):
+                if (under("bench/messages/electron/dist") / cand).exists():
+                    chosen = cand
+                    break
+            exe_rel = f"bench/messages/electron/dist/{chosen}/Messages.app/Contents/MacOS/Messages"
+            size_rel = f"bench/messages/electron/dist/{chosen}"
+            bundle = under(f"bench/messages/electron/dist/{chosen}/Messages.app")
+        else:
+            exe_rel = "bench/messages/electron/dist/Messages-win32-x64/Messages.exe"
+            size_rel = "bench/messages/electron/dist/Messages-win32-x64"
+            bundle = None
+        electron_dir = repo_root / "bench/messages/electron"
+        build_command = "cd bench/messages/electron && npm ci && npm run build"
+        build_steps = [
+            (electron_dir, ["npm", "ci"]),
+            (electron_dir, ["npm", "run", "build"]),
+        ]
+        return AppPaths(
+            app=app,
+            executable=under(exe_rel),
+            executable_rel=exe_rel,
+            size_target=under(size_rel),
+            size_target_rel=size_rel,
+            is_dir_size=True,
+            bundle_path=bundle,
+            build_command=build_command,
+            build_steps=build_steps,
+        )
+
+    if app == "tauri":
+        if platform == "windows":
+            exe_rel = "bench/messages/tauri/target/release/messages.exe"
+        else:
+            exe_rel = "bench/messages/tauri/target/release/messages"
+        tauri_dir = repo_root / "bench/messages/tauri"
+        build_command = "cd bench/messages/tauri && cargo build --release --locked"
+        build_steps = [(tauri_dir, ["cargo", "build", "--release", "--locked"])]
+        return AppPaths(
+            app=app,
+            executable=under(exe_rel),
+            executable_rel=exe_rel,
+            size_target=under(exe_rel),
+            size_target_rel=exe_rel,
+            is_dir_size=False,
+            bundle_path=None,
+            build_command=build_command,
+            build_steps=build_steps,
+        )
+
+    if app == "flutter":
+        if platform == "linux":
+            exe_rel = "bench/messages/flutter/generated/build/linux/x64/release/bundle/messages"
+            size_rel = "bench/messages/flutter/generated/build/linux/x64/release/bundle"
+            bundle = None
+        elif platform == "macos":
+            exe_rel = "bench/messages/flutter/generated/build/macos/Build/Products/Release/messages.app/Contents/MacOS/messages"
+            size_rel = "bench/messages/flutter/generated/build/macos/Build/Products/Release/messages.app"
+            bundle = under(size_rel)
+        else:
+            exe_rel = "bench/messages/flutter/generated/build/windows/x64/runner/Release/messages.exe"
+            size_rel = "bench/messages/flutter/generated/build/windows/x64/runner/Release"
+            bundle = None
+        flutter_dir = repo_root / "bench/messages/flutter"
+        generated = flutter_dir / "generated"
+        py = "python3" if shutil.which("python3") else sys.executable
+        flutter_target = platform
+        build_command = (
+            "cd bench/messages/flutter && python3 prepare.py && cd generated && "
+            f"flutter build {flutter_target} --release"
+        )
+        build_steps = [
+            (flutter_dir, [py, "prepare.py"]),
+            (generated, ["flutter", "build", flutter_target, "--release"]),
+        ]
+        return AppPaths(
+            app=app,
+            executable=under(exe_rel),
+            executable_rel=exe_rel,
+            size_target=under(size_rel),
+            size_target_rel=size_rel,
+            is_dir_size=True,
+            bundle_path=bundle,
+            build_command=build_command,
+            build_steps=build_steps,
+            flutter_target=flutter_target,
+        )
+
+    raise MetricError(f"unknown app {app}")
+
+
+def run_build(app_paths: AppPaths) -> None:
+    print(f"[build] {app_paths.app}: {app_paths.build_command}", flush=True)
+    for cwd, argv in app_paths.build_steps:
+        cmd = list(argv)
+        if os.name == "nt" and cmd and cmd[0] in ("npm", "flutter", "cargo"):
+            if cmd[0] == "cargo":
+                cargo = shutil.which("cargo")
+                if cargo:
+                    cmd[0] = cargo
+            else:
+                cmd = ["cmd", "/c"] + cmd
+        if cmd[0] == "bash" and not shutil.which("bash"):
+            raise BuildError("bash is required to build hemo")
+        if cmd[0] == "python3" and not shutil.which("python3"):
+            cmd[0] = sys.executable
+        res = subprocess.run(cmd, cwd=str(cwd))
+        if res.returncode != 0:
+            raise BuildError(
+                f"build step failed ({res.returncode}): {' '.join(argv)} (cwd {cwd})"
+            )
+
+
+def measure_unpacked_bytes(path: Path) -> int:
+    if path.is_file():
+        return path.stat().st_size
+    total = 0
+    for root, dirs, files in os.walk(path, followlinks=False):
+        for name in files:
+            fp = Path(root) / name
+            try:
+                st = fp.lstat()
+            except OSError:
+                continue
+            if fp.is_symlink():
+                continue
+            total += st.st_size
+    return total
+
+
+def measure_compressed_size(path: Path, platform: str) -> tuple[int, str]:
+    parent = path.parent
+    name = path.name
+    with tempfile.TemporaryDirectory(prefix="messages-size-") as td:
+        out = Path(td) / (name + (".tar.xz" if platform == "linux" else ".zip"))
+        if platform == "linux":
+            if shutil.which("tar") and shutil.which("xz"):
+                res = subprocess.run(
+                    ["tar", "-C", str(parent), "-cJf", str(out), name],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.PIPE,
+                )
+                if res.returncode == 0 and out.exists():
+                    return out.stat().st_size, "tar.xz preset 6 (tar -cJf)"
+            # Python lzma preset 6 fallback.
+            import tarfile
+
+            with tarfile.open(out, "w:xz", preset=6) as tf:
+                tf.add(str(path), arcname=name)
+            return out.stat().st_size, "tar.xz preset 6 (python tarfile)"
+        if platform == "macos":
+            if shutil.which("ditto"):
+                argv = ["ditto", "-c", "-k", "--sequesterRsrc"]
+                if path.is_dir():
+                    argv.append("--keepParent")
+                argv += [str(path), str(out)]
+                res = subprocess.run(argv, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+                if res.returncode == 0 and out.exists():
+                    return out.stat().st_size, "ditto -c -k --sequesterRsrc --keepParent (ZIP)"
+            with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zf:
+                if path.is_dir():
+                    for root, dirs, files in os.walk(path):
+                        for fn in files:
+                            fp = Path(root) / fn
+                            zf.write(fp, str(Path(name) / fp.relative_to(path)))
+                else:
+                    zf.write(path, name)
+            return out.stat().st_size, "python zipfile deflate fallback"
+        # Windows
+        if shutil.which("zip"):
+            if path.is_dir():
+                argv = ["zip", "-r", "-q", str(out), name]
+            else:
+                argv = ["zip", "-q", str(out), name]
+            res = subprocess.run(argv, cwd=str(parent), stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+            if res.returncode == 0 and out.exists():
+                return out.stat().st_size, "zip -r (deflate)"
+        with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zf:
+            if path.is_dir():
+                for root, dirs, files in os.walk(path):
+                    for fn in files:
+                        fp = Path(root) / fn
+                        zf.write(fp, str(Path(name) / fp.relative_to(path)))
+            else:
+                zf.write(path, name)
+        return out.stat().st_size, "python zipfile deflate fallback"
+
+
+def measure_app_size(
+    app_paths: AppPaths, platform: str
+) -> tuple[Optional[int], Optional[int], Optional[str], Optional[str]]:
+    """Return (download_bytes, unpacked_bytes, method, error)."""
+    target = app_paths.size_target
+    if not target.exists():
+        return None, None, None, f"size target missing: {target}"
+    try:
+        unpacked = measure_unpacked_bytes(target)
+        compressed, method = measure_compressed_size(target, platform)
+        return compressed, unpacked, method, None
+    except Exception as exc:
+        return None, None, None, f"size measurement failed: {type(exc).__name__}: {exc}"
+
+
+# ---------------------------------------------------------------------------
+# Measurement run
+
+
+def client_point(win: WindowInfo, x: float, y: float) -> tuple[float, float]:
+    return (win.client_x + x, win.client_y + y)
+
+
+def grab_thread(backend: PlatformBackend, win: WindowInfo) -> Frame:
+    x, y, w, h = THREAD_RECT
+    return backend.shot.grab(win.client_x + x, win.client_y + y, w, h)
+
+
+def grab_subtitle(backend: PlatformBackend, win: WindowInfo) -> Frame:
+    rect = SUBTITLE_CROP_MACOS if backend.platform == "macos" else SUBTITLE_CROP_LINUX
+    x, y, w, h = rect
+    return backend.shot.grab(win.client_x + x, win.client_y + y, w, h)
+
+
+def save_debug_png(
+    backend: PlatformBackend,
+    debug_dir: Optional[Path],
+    path: Path,
+    frame: Optional[Frame] = None,
+    region: Optional[tuple[float, float, float, float]] = None,
+) -> Optional[str]:
+    if debug_dir is None:
+        return None
+    try:
+        if frame is None:
+            if region is None:
+                frame = backend.shot.grab_screen()
+            else:
+                frame = backend.shot.grab(*region)
+        write_png(path, frame)
+        return str(path)
+    except Exception:
+        return None
+
+
+def wait_for_first_frame(
+    backend: PlatformBackend,
+    proc: subprocess.Popen,
+    t0: float,
+    baseline_screen: Frame,
+    launch_wall: float,
+    log_path: Path,
+) -> tuple[WindowInfo, float, Frame]:
+    deadline = time.perf_counter() + FIRST_FRAME_TIMEOUT
+    baseline_crop_cache: dict[tuple[int, int, int, int], Frame] = {}
+    poll = backend._macos_poll_interval if backend.platform == "macos" else 0.005
+    while time.perf_counter() < deadline:
+        if proc.poll() is not None:
+            tail = read_file_tail(log_path)
+            raise MetricError(
+                f"app exited before first frame (code {proc.returncode}){': ' + tail if tail else ''}"
+            )
+        pids = backend.descendant_pids(proc.pid)
+        win = backend.find_window(proc.pid, pids)
+        if win is not None and win.client_w >= 250 and win.client_h >= 180:
+            key = (
+                int(round(win.client_x)),
+                int(round(win.client_y)),
+                int(round(win.client_w)),
+                int(round(win.client_h)),
+            )
+            base_crop = baseline_crop_cache.get(key)
+            if base_crop is None:
+                base_crop = backend.shot.crop_screen(
+                    baseline_screen, win.client_x, win.client_y, win.client_w, win.client_h
+                )
+                baseline_crop_cache[key] = base_crop
+            frame = backend.shot.grab(
+                win.client_x, win.client_y, win.client_w, win.client_h
+            )
+            diff = mean_abs_diff(base_crop, frame, step=8)
+            nonblank = frame_range_rgb(frame, step=8) > 6.0
+            sidebar = backend.shot.logical_crop(frame, *SIDEBAR_CROP)
+            sidebar_nonuniform = frame_range_rgb(sidebar, step=4) > SIDEBAR_RANGE_MIN
+            if (
+                diff > FIRST_FRAME_BASELINE_DIFF
+                and nonblank
+                and sidebar_nonuniform
+            ):
+                t_first = time.perf_counter()
+                return win, t_first, frame
+        time.sleep(poll)
+    tail = read_file_tail(log_path)
+    raise MetricError(
+        f"timed out after {FIRST_FRAME_TIMEOUT:.0f}s waiting for first painted frame"
+        + (f": {tail}" if tail else "")
+    )
+
+
+def poll_thread_change(
+    backend: PlatformBackend,
+    win: WindowInfo,
+    baseline: Frame,
+    timeout: float,
+    threshold: float = OPEN_DIFF_THRESHOLD,
+) -> tuple[Optional[float], Optional[Frame], float]:
+    deadline = time.perf_counter() + timeout
+    last_diff = 0.0
+    while time.perf_counter() < deadline:
+        frame = grab_thread(backend, win)
+        d = mean_abs_diff(baseline, frame, step=8)
+        last_diff = d
+        if d > threshold:
+            return time.perf_counter(), frame, d
+        time.sleep(0.005)
+    return None, None, last_diff
+
+
+def poll_subtitle_change(
+    backend: PlatformBackend,
+    win: WindowInfo,
+    baseline: Frame,
+    timeout: float,
+) -> tuple[bool, float]:
+    deadline = time.perf_counter() + timeout
+    last_diff = 0.0
+    while time.perf_counter() < deadline:
+        frame = grab_subtitle(backend, win)
+        d = mean_abs_diff(baseline, frame, step=2)
+        last_diff = d
+        if d > HEADER_DIFF_THRESHOLD:
+            return True, d
+        time.sleep(0.01)
+    return False, last_diff
+
+
+def send_wheel_steps(
+    backend: PlatformBackend, steps: int, duration: float, result: dict[str, Any], go: threading.Event
+) -> None:
+    go.wait(timeout=2.0)
+    start = time.perf_counter()
+    times: list[float] = []
+    errors: list[str] = []
+    for i in range(steps):
+        target = start + (i * duration / steps)
+        wait = target - time.perf_counter()
+        if wait > 0:
+            time.sleep(wait)
+        t = time.perf_counter()
+        try:
+            backend.wheel_step()
+        except Exception as exc:
+            if len(errors) < 5:
+                errors.append(f"{type(exc).__name__}: {exc}")
+        times.append(t)
+    result["times"] = times
+    result["errors"] = errors
+    result["end"] = time.perf_counter()
+
+
+def measure_scroll(
+    backend: PlatformBackend,
+    win: WindowInfo,
+    debug_dir: Optional[Path],
+    round_no: int,
+    app_name: str,
+) -> dict[str, Any]:
+    # Return to the top first so wheel-down has 10,000 messages to travel.
+    before_top = grab_thread(backend, win)
+    top_x, top_y = client_point(win, *TOP_BUTTON)
+    backend.click(top_x, top_y)
+    deadline = time.perf_counter() + 1.0
+    moved = False
+    while time.perf_counter() < deadline:
+        frame = grab_thread(backend, win)
+        if mean_abs_diff(before_top, frame, step=8) > SCROLL_DIFF_THRESHOLD:
+            moved = True
+            break
+        time.sleep(0.01)
+    time.sleep(0.08)
+
+    cx, cy = client_point(win, *THREAD_CENTER)
+    backend.move_pointer(cx, cy)
+    time.sleep(0.05)
+
+    save_debug_png(
+        backend,
+        debug_dir,
+        debug_dir / f"r{round_no}_{app_name}_scroll_start.png" if debug_dir else Path(),
+    )
+
+    steps = 120
+    duration = 2.0
+    period = 1.0 / SCROLL_CAPTURE_TARGET_HZ
+    result: dict[str, Any] = {}
+    go = threading.Event()
+    sender = threading.Thread(
+        target=send_wheel_steps, args=(backend, steps, duration, result, go), daemon=True
+    )
+    sender.start()
+    start = time.perf_counter()
+    go.set()
+
+    frames = 0
+    distinct = 0
+    blank = 0
+    prev: Optional[Frame] = None
+    first_ts: Optional[float] = None
+    last_ts: Optional[float] = None
+    next_t = start
+    end_limit = start + duration
+    while True:
+        now = time.perf_counter()
+        if now >= end_limit:
+            break
+        if next_t > now:
+            time.sleep(min(next_t - now, 0.02))
+            continue
+        t = time.perf_counter()
+        frame = grab_thread(backend, win)
+        if first_ts is None:
+            first_ts = t
+        last_ts = t
+        frames += 1
+        if is_blank_background(frame, step=8):
+            blank += 1
+        if prev is not None and mean_abs_diff(prev, frame, step=8) > SCROLL_DIFF_THRESHOLD:
+            distinct += 1
+        prev = frame
+        next_t += period
+        if next_t < time.perf_counter() - period:
+            next_t = time.perf_counter()
+
+    sender.join(timeout=2.0)
+    sender_times = result.get("times") or []
+    elapsed = (last_ts - first_ts) if (first_ts is not None and last_ts is not None and last_ts > first_ts) else 0.0
+    capture_hz = ((frames - 1) / elapsed) if (frames > 1 and elapsed > 0) else 0.0
+    send_hz = 0.0
+    if len(sender_times) >= 2 and sender_times[-1] > sender_times[0]:
+        send_hz = (len(sender_times) - 1) / (sender_times[-1] - sender_times[0])
+    fps = (distinct / elapsed) if (elapsed > 0) else None
+    blank_pct = (blank / frames * 100.0) if frames > 0 else None
+    approximate = bool(capture_hz < SCROLL_APPROX_HZ or frames < 100)
+    return {
+        "scroll_fps": fps,
+        "scroll_blank_pct": blank_pct,
+        "scroll_frames": frames,
+        "scroll_distinct_frames": distinct,
+        "scroll_blank_frames": blank,
+        "scroll_elapsed_s": elapsed,
+        "scroll_capture_hz": capture_hz,
+        "scroll_send_hz": send_hz,
+        "scroll_fps_approximate": approximate,
+        "scroll_top_click_moved": moved,
+        "scroll_send_errors": result.get("errors") or [],
+    }
+
+
+def measure_run(
+    backend: PlatformBackend,
+    app_paths: AppPaths,
+    platform: str,
+    round_no: int,
+    order_index: int,
+    args: argparse.Namespace,
+    sizes: dict[str, Optional[float]],
+    app_meta: dict[str, Any],
+    debug_dir: Optional[Path],
+) -> dict[str, Any]:
+    app = app_paths.app
+    row: dict[str, Any] = {
+        "round": round_no,
+        "app": app,
+        "order_index": order_index,
+        "launch_to_first_frame_ms": None,
+        "launch_memory_mb": None,
+        "open_10k_chat_ms": None,
+        "peak_memory_mb": None,
+        "peak_memory_at_ms": None,
+        "process_count_at_peak": None,
+        "idle_cpu_pct": None,
+        "scroll_fps": None,
+        "scroll_blank_pct": None,
+        "download_size_mb": sizes.get("download_size_mb"),
+        "download_bytes": sizes.get("download_bytes"),
+        "unpacked_bytes": sizes.get("unpacked_bytes"),
+        "unpacked_mb": sizes.get("unpacked_mb"),
+        "launch_memory_breakdown": None,
+        "open_10k_verified": None,
+        "send_verified": None,
+        "scroll_fps_approximate": None,
+        "status": "failed",
+        "notes": [],
+        "errors": [],
+        "screenshots": {},
+    }
+    errors: list[str] = row["errors"]
+    notes: list[str] = row["notes"]
+
+    exe = app_paths.executable
+    if app_meta.get("build_error"):
+        errors.append(f"build failed: {app_meta['build_error']}")
+        return row
+    if not exe.exists():
+        errors.append(
+            f"executable missing: {exe} (build: {app_paths.build_command})"
+        )
+        return row
+    if platform != "windows" and not os.access(exe, os.X_OK):
+        errors.append(f"executable is not executable: {exe}")
+        return row
+
+    proc: Optional[subprocess.Popen] = None
+    sampler: Optional[PeakSampler] = None
+    log_fd = None
+    log_path: Optional[Path] = None
+    launch_wall = time.time()
+    t0 = time.perf_counter()
+    peak_valid = False
+    try:
+        if debug_dir is not None:
+            debug_dir.mkdir(parents=True, exist_ok=True)
+            log_path = debug_dir / f"r{round_no}_{app}.log"
+        else:
+            fd, name = tempfile.mkstemp(prefix=f"messages-{app}-", suffix=".log")
+            os.close(fd)
+            log_path = Path(name)
+        log_fd = open(log_path, "w")
+
+        baseline_screen = backend.shot.grab_screen()
+        env = backend.launch_env()
+        t0 = time.perf_counter()
+        launch_wall = time.time()
+        popen_kwargs: dict[str, Any] = {
+            "cwd": str(exe.parent),
+            "env": env,
+            "stdout": log_fd,
+            "stderr": subprocess.STDOUT,
+        }
+        if platform != "windows":
+            popen_kwargs["start_new_session"] = True
+        proc = subprocess.Popen([str(exe)], **popen_kwargs)
+        sampler = PeakSampler(
+            backend, proc.pid, launch_wall, t0, app_paths.bundle_path, interval=0.1
+        )
+        sampler.start()
+
+        win, t_first, first_frame = wait_for_first_frame(
+            backend, proc, t0, baseline_screen, launch_wall, log_path
+        )
+        row["launch_to_first_frame_ms"] = (t_first - t0) * 1000.0
+        row["screenshots"]["launch"] = save_debug_png(
+            backend, debug_dir, debug_dir / f"r{round_no}_{app}_launch.png" if debug_dir else Path()
+        )
+
+        win = backend.place_window(win, proc.pid)
+        if abs(win.client_w - CONTENT_W) > 2 or abs(win.client_h - CONTENT_H) > 2:
+            notes.append(
+                f"client size after placement is {int(win.client_w)}x{int(win.client_h)} "
+                f"(expected {CONTENT_W}x{CONTENT_H})"
+            )
+        if win.client_w < 1064 or win.client_h < 640:
+            raise MetricError(
+                f"window client too small after placement: {win.client_w}x{win.client_h}"
+            )
+        row["screenshots"]["placed"] = save_debug_png(
+            backend, debug_dir, debug_dir / f"r{round_no}_{app}_placed.png" if debug_dir else Path()
+        )
+
+        # 3 s settle after first frame, then launch memory (before opening 10k).
+        sleep_until(t_first + 3.0)
+        mem = backend.tree_memory(proc.pid, launch_wall, app_paths.bundle_path)
+        if mem is None:
+            raise MetricError("launch memory unavailable: no live app processes")
+        row["launch_memory_mb"] = mem["mb"]
+        row["launch_memory_breakdown"] = mem["processes"]
+
+        # Open 10k chat.
+        before_thread = grab_thread(backend, win)
+        before_header = grab_subtitle(backend, win)
+        row1 = ROW1_MACOS if platform == "macos" else ROW1_LINUX_WINDOWS
+        rx, ry = client_point(win, *row1)
+        backend.move_pointer(rx, ry)
+        time.sleep(0.04)
+        t_click = time.perf_counter()
+        backend.click_here()
+        t_changed, changed_frame, changed_diff = poll_thread_change(
+            backend, win, before_thread, OPEN_TIMEOUT
+        )
+        if t_changed is None or changed_frame is None:
+            raise MetricError(
+                f"open 10k chat: thread did not change within {OPEN_TIMEOUT:.0f}s "
+                f"(last diff {changed_diff:.2f})"
+            )
+        open_ms = (t_changed - t_click) * 1000.0
+        header_ok, header_diff = poll_subtitle_change(
+            backend, win, before_header, 0.6
+        )
+        thread_not_blank = (
+            not is_blank_background(changed_frame, step=8)
+            and frame_range_rgb(changed_frame, step=8) > 6.0
+        )
+        row["screenshots"]["10k"] = save_debug_png(
+            backend, debug_dir, debug_dir / f"r{round_no}_{app}_10k.png" if debug_dir else Path()
+        )
+        row["screenshots"]["10k_thread"] = save_debug_png(
+            backend, debug_dir, debug_dir / f"r{round_no}_{app}_10k_thread.png" if debug_dir else Path(),
+            frame=changed_frame,
+        )
+        if not header_ok or not thread_not_blank:
+            row["open_10k_verified"] = False
+            row["open_10k_chat_ms"] = None
+            raise MetricError(
+                "open 10k chat verification failed: "
+                f"header_changed={header_ok} (diff {header_diff:.2f}), "
+                f"thread_not_blank={thread_not_blank}"
+            )
+        row["open_10k_verified"] = True
+        row["open_10k_chat_ms"] = open_ms
+
+        # Fast scroll (also part of the peak-memory window).
+        scroll_result: dict[str, Any] = {}
+        if not args.skip_scroll:
+            scroll_result = measure_scroll(backend, win, debug_dir, round_no, app)
+            row["scroll_fps"] = scroll_result.get("scroll_fps")
+            row["scroll_blank_pct"] = scroll_result.get("scroll_blank_pct")
+            row["scroll_fps_approximate"] = scroll_result.get("scroll_fps_approximate")
+            row["scroll_frames"] = scroll_result.get("scroll_frames")
+            row["scroll_distinct_frames"] = scroll_result.get("scroll_distinct_frames")
+            row["scroll_blank_frames"] = scroll_result.get("scroll_blank_frames")
+            row["scroll_elapsed_s"] = scroll_result.get("scroll_elapsed_s")
+            row["scroll_capture_hz"] = scroll_result.get("scroll_capture_hz")
+            row["scroll_send_hz"] = scroll_result.get("scroll_send_hz")
+            row["scroll_top_click_moved"] = scroll_result.get("scroll_top_click_moved")
+            if scroll_result.get("scroll_send_errors"):
+                notes.append(
+                    "wheel send errors: " + "; ".join(scroll_result["scroll_send_errors"])
+                )
+            if scroll_result.get("scroll_fps") is None:
+                errors.append("scroll measurement produced no frames")
+            elif scroll_result.get("scroll_fps_approximate"):
+                notes.append(
+                    f"scroll fps approximate: capture {scroll_result.get('scroll_capture_hz', 0):.1f} Hz "
+                    f"(target {SCROLL_CAPTURE_TARGET_HZ:.0f} Hz)"
+                )
+            # Return to the latest message so the sent message is visible.
+            latest_x, latest_y = client_point(win, *LATEST_BUTTON)
+            before_latest = grab_thread(backend, win)
+            backend.click(latest_x, latest_y)
+            deadline = time.perf_counter() + 0.8
+            while time.perf_counter() < deadline:
+                fr = grab_thread(backend, win)
+                if mean_abs_diff(before_latest, fr, step=8) > SCROLL_DIFF_THRESHOLD:
+                    break
+                time.sleep(0.01)
+            time.sleep(0.05)
+        else:
+            notes.append("scroll measurement skipped (--skip-scroll)")
+
+        # Send a message through the real input path.
+        comp_x, comp_y = client_point(win, *COMPOSER_INPUT)
+        backend.click(comp_x, comp_y)
+        time.sleep(0.12)
+        before_send = grab_thread(backend, win)
+        row["screenshots"]["before_send"] = save_debug_png(
+            backend, debug_dir, debug_dir / f"r{round_no}_{app}_before_send.png" if debug_dir else Path()
+        )
+        backend.type_text("bench ping")
+        time.sleep(0.15)
+        backend.press_enter()
+        t_sent = time.perf_counter()
+        t_send_change, after_send_frame, send_diff = poll_thread_change(
+            backend, win, before_send, SEND_TIMEOUT, threshold=SCROLL_DIFF_THRESHOLD
+        )
+        send_verified = t_send_change is not None and after_send_frame is not None
+        row["send_verified"] = send_verified
+        if not send_verified:
+            errors.append(
+                f"send not verified: thread crop did not change within {SEND_TIMEOUT:.1f}s "
+                f"(last diff {send_diff:.2f})"
+            )
+        row["screenshots"]["after_send"] = save_debug_png(
+            backend, debug_dir, debug_dir / f"r{round_no}_{app}_after_send.png" if debug_dir else Path()
+        )
+        if after_send_frame is not None:
+            row["screenshots"]["after_send_thread"] = save_debug_png(
+                backend,
+                debug_dir,
+                debug_dir / f"r{round_no}_{app}_after_send_thread.png" if debug_dir else Path(),
+                frame=after_send_frame,
+            )
+
+        # 1 s settle after send, then stop the peak-memory sampler.
+        sleep_until(t_sent + 1.0)
+        if sampler is not None:
+            sampler.stop()
+        if sampler is not None:
+            if sampler.max_bytes is not None:
+                row["peak_memory_mb"] = sampler.max_bytes / MB
+                row["peak_memory_at_ms"] = sampler.max_at_ms
+                row["process_count_at_peak"] = sampler.max_process_count
+                row["peak_memory_samples"] = sampler.samples
+                row["peak_memory_interval_ms"] = sampler.achieved_interval_ms()
+                peak_valid = True
+                if sampler.achieved_interval_ms() and sampler.achieved_interval_ms() > 150.0:
+                    notes.append(
+                        f"peak memory sampling interval was {sampler.achieved_interval_ms():.0f} ms "
+                        "(target 100 ms)"
+                    )
+                if sampler.errors:
+                    notes.append("peak sampler errors: " + "; ".join(sampler.errors))
+            else:
+                errors.append("peak memory unavailable: sampler collected no samples")
+
+        # Idle CPU: 3 s settle, then sum process-tree CPU over --idle-seconds.
+        time.sleep(3.0)
+        cpu0, count0 = backend.tree_cpu_seconds(proc.pid, launch_wall, app_paths.bundle_path)
+        t_i0 = time.perf_counter()
+        time.sleep(args.idle_seconds)
+        cpu1, count1 = backend.tree_cpu_seconds(proc.pid, launch_wall, app_paths.bundle_path)
+        t_i1 = time.perf_counter()
+        wall = t_i1 - t_i0
+        if cpu0 is None or cpu1 is None or wall <= 0:
+            errors.append("idle CPU unavailable: no live app processes")
+        else:
+            pct = (cpu1 - cpu0) / wall * 100.0
+            row["idle_cpu_pct"] = max(0.0, pct)
+            row["idle_cpu_window_s"] = wall
+            row["idle_cpu_process_count"] = count1
+
+        numeric_metrics = [
+            row[k]
+            for k in SUMMARY_METRICS
+            if safe_float(row.get(k)) is not None
+        ]
+        if errors and numeric_metrics:
+            row["status"] = "partial"
+        elif numeric_metrics:
+            row["status"] = "ok"
+        else:
+            row["status"] = "failed"
+
+    except MetricError as exc:
+        errors.append(str(exc))
+    except Exception as exc:
+        errors.append(f"{type(exc).__name__}: {exc}")
+    finally:
+        if sampler is not None:
+            try:
+                sampler.stop()
+            except Exception:
+                pass
+        if proc is not None:
+            try:
+                backend.terminate_tree(proc, launch_wall, app_paths.bundle_path)
+            except Exception as exc:
+                notes.append(f"terminate error: {exc}")
+        if log_fd is not None:
+            try:
+                log_fd.close()
+            except Exception:
+                pass
+        if log_path is not None and log_path.exists():
+            tail = read_file_tail(log_path)
+            if tail and row["status"] != "ok":
+                notes.append(f"app log tail: {tail}")
+            if debug_dir is None:
+                try:
+                    log_path.unlink()
+                except OSError:
+                    pass
+        # A run without any numeric metric is failed.
+        if row["status"] != "failed":
+            numeric_metrics = [
+                row[k] for k in SUMMARY_METRICS if safe_float(row.get(k)) is not None
+            ]
+            if not numeric_metrics:
+                row["status"] = "failed"
+    return row
+
+
+# ---------------------------------------------------------------------------
+# Metadata, summary, markdown
+
+
+def collect_metadata(
+    args: argparse.Namespace,
+    backend: PlatformBackend,
+    repo_root: Path,
+    app_paths_map: dict[str, AppPaths],
+    app_meta: dict[str, Any],
+) -> dict[str, Any]:
+    gpu_renderer, gpu_source, software_gpu = detect_gpu(args.platform)
+    commit_sha, commit_dirty = git_commit_info(repo_root)
+    try:
+        ram_bytes = int(psutil.virtual_memory().total)
+    except Exception:
+        ram_bytes = None
+    try:
+        import mss  # type: ignore
+
+        mss_version = getattr(mss, "__version__", None)
+    except Exception:
+        mss_version = None
+    cpu_model = detect_cpu_model(args.platform)
+    return {
+        "runner_version": RUNNER_VERSION,
+        "timestamp": _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds"),
+        "platform": args.platform,
+        "os_release": detect_os_release(args.platform),
+        "kernel": _platform.release(),
+        "arch": _platform.machine(),
+        "cpu_model": cpu_model,
+        "ram_bytes": ram_bytes,
+        "ram_mb": (ram_bytes / MB) if ram_bytes else None,
+        "gpu_renderer": gpu_renderer,
+        "gpu_source": gpu_source,
+        "software_gpu": software_gpu,
+        "virtualized": detect_virtualized(args.platform),
+        "python_version": _platform.python_version(),
+        "psutil_version": getattr(psutil, "__version__", None),
+        "mss_version": mss_version,
+        "commit_sha": commit_sha,
+        "commit_dirty": commit_dirty,
+        "machine": args.machine or socket.gethostname(),
+        "hostname": socket.gethostname(),
+        "rounds": args.rounds,
+        "seed": args.seed,
+        "idle_seconds": args.idle_seconds,
+        "skip_scroll": bool(args.skip_scroll),
+        "apps_requested": args.apps,
+        "apps_dir": str(args.apps_dir) if args.apps_dir else None,
+        "build_mode": "build" if args.build else "prebuilt",
+        "first_frame_detection": backend.detection_method,
+        "window_bounds_method": backend.placement_method,
+        "input_method": backend.input_method,
+        "wheel_method": backend.wheel_method,
+        "memory_method": backend.memory_method,
+        "size_method": backend.size_method,
+        "screenshot_backend": backend.shot.backend,
+        "screenshot_scale": backend.shot.scale,
+        "mb_definition": "MB = 1,000,000 bytes (decimal)",
+        "apps": app_meta,
+    }
+
+
+def summarize(rows: list[dict[str, Any]], apps: list[str]) -> dict[str, Any]:
+    summary: dict[str, Any] = {"apps": {}, "successful_runs": 0, "failed_runs": 0}
+    for app in apps:
+        app_rows = [r for r in rows if r["app"] == app]
+        successful = [r for r in app_rows if r.get("status") in ("ok", "partial")]
+        failed = [r for r in app_rows if r.get("status") not in ("ok", "partial")]
+        metrics: dict[str, Any] = {}
+        for metric in SUMMARY_METRICS:
+            vals = [
+                float(r[metric])
+                for r in successful
+                if safe_float(r.get(metric)) is not None
+            ]
+            if vals:
+                metrics[metric] = {
+                    "median": statistics.median(vals),
+                    "min": min(vals),
+                    "max": max(vals),
+                    "n": len(vals),
+                }
+            else:
+                metrics[metric] = {"median": None, "min": None, "max": None, "n": 0}
+        summary["apps"][app] = {
+            "runs": len(app_rows),
+            "successful_runs": len(successful),
+            "failed_runs": len(failed),
+            "metrics": metrics,
+        }
+        summary["successful_runs"] += len(successful)
+        summary["failed_runs"] += len(failed)
+    return summary
+
+
+def fmt_metric(value: Optional[float], digits: int = 1) -> str:
+    if value is None:
+        return "—"
+    return f"{value:.{digits}f}"
+
+
+def build_markdown(
+    meta: dict[str, Any], summary: dict[str, Any], rows: list[dict[str, Any]], apps: list[str]
+) -> str:
+    commit = (meta.get("commit_sha") or "unknown")[:7]
+    if meta.get("commit_dirty"):
+        commit += "-dirty"
+    gpu = meta.get("gpu_renderer") or "unknown"
+    if meta.get("software_gpu") is True:
+        gpu = f"{gpu} (software)"
+    lines = [
+        "# Messages benchmark results",
+        "",
+        f"Machine: {meta.get('machine')} · OS: {meta.get('os_release')} "
+        f"({meta.get('kernel')}, {meta.get('arch')}) · CPU: {meta.get('cpu_model') or 'unknown'} · "
+        f"RAM: {fmt_metric(meta.get('ram_mb'), 0)} MB · GPU: {gpu} · Commit: {commit} · "
+        f"Rounds: {meta.get('rounds')} · Seed: {meta.get('seed')} · "
+        f"Runner: {meta.get('runner_version')} · Date: {meta.get('timestamp')}",
+        "",
+        "MB = 1,000,000 bytes (decimal). Values are medians across successful runs "
+        "(min–max in parentheses when n > 1). Missing values are shown as —.",
+        "",
+    ]
+    if meta.get("software_gpu") is True:
+        lines.append(
+            f"> Warning: software GPU renderer detected ({meta.get('gpu_renderer')}). "
+            "GPU-accelerated numbers on real hardware may differ, and scroll FPS on a "
+            "software compositor is a lower bound."
+        )
+        lines.append("")
+    lines.append(
+        "| App | Launch to first frame (ms) | Launch memory (MB) | Open 10k chat (ms) | "
+        "Peak memory (MB) | Idle CPU (%) | Scroll FPS | Scroll blank (%) | "
+        "Download (MB) | Unpacked (MB) | Runs |"
+    )
+    lines.append("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
+
+    def cell(stats: dict[str, Any], digits: int = 1, suffix: str = "") -> str:
+        med = stats.get("median")
+        if med is None:
+            return "—"
+        text = f"{med:.{digits}f}{suffix}"
+        if stats.get("n", 0) > 1:
+            text += f" ({stats['min']:.{digits}f}–{stats['max']:.{digits}f})"
+        return text
+
+    for app in apps:
+        s = summary["apps"][app]
+        m = s["metrics"]
+        unpacked = m["unpacked_bytes"]["median"]
+        unpacked_mb = (unpacked / MB) if unpacked is not None else None
+        fps_cell = cell(m["scroll_fps"], 1)
+        if fps_cell != "—" and any(
+            r.get("app") == app and r.get("scroll_fps_approximate") for r in rows
+        ):
+            fps_cell += "*"
+        lines.append(
+            f"| {app} | {cell(m['launch_to_first_frame_ms'], 1)} | "
+            f"{cell(m['launch_memory_mb'], 1)} | {cell(m['open_10k_chat_ms'], 1)} | "
+            f"{cell(m['peak_memory_mb'], 1)} | {cell(m['idle_cpu_pct'], 2)} | "
+            f"{fps_cell} | {cell(m['scroll_blank_pct'], 1)} | "
+            f"{cell(m['download_size_mb'], 2)} | {fmt_metric(unpacked_mb, 2)} | "
+            f"{s['successful_runs']}/{s['runs']} |"
+        )
+    any_approx = any(
+        r.get("scroll_fps_approximate") for r in rows
+    )
+    if any_approx:
+        lines.append("")
+        lines.append(
+            "* Scroll FPS is approximate: the capture loop achieved less than 55 Hz "
+            "(or fewer than 100 frames)."
+        )
+    failed_notes = []
+    for app in apps:
+        app_rows = [r for r in rows if r["app"] == app]
+        errs = []
+        for r in app_rows:
+            for e in r.get("errors") or []:
+                errs.append(f"round {r['round']}: {e}")
+        if errs:
+            failed_notes.append(f"- **{app}**: " + "; ".join(errs))
+    if failed_notes:
+        lines.append("")
+        lines.append("## Errors")
+        lines.append("")
+        lines.extend(failed_notes)
+    return "\n".join(lines) + "\n"
+
+
+def print_summary(summary: dict[str, Any], apps: list[str], out_path: Path) -> None:
+    print(f"\nResults written to {out_path}")
+    for app in apps:
+        s = summary["apps"][app]
+        print(
+            f"{app}: {s['successful_runs']} succeeded, {s['failed_runs']} failed "
+            f"({s['runs']} runs)"
+        )
+        for metric in SUMMARY_METRICS:
+            st = s["metrics"][metric]
+            if st["median"] is None:
+                print(f"  {metric}: —")
+            else:
+                rng = ""
+                if st["n"] > 1:
+                    rng = f" (min {st['min']:.3f}, max {st['max']:.3f})"
+                print(f"  {metric}: median {st['median']:.3f}{rng} [n={st['n']}]")
+    print(
+        f"Total: {summary['successful_runs']} succeeded, {summary['failed_runs']} failed"
+    )
+
+
+# ---------------------------------------------------------------------------
+# CLI
+
+
+def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
+    p = argparse.ArgumentParser(
+        description="Run the Messages benchmark (Hemo, Electron, Tauri, Flutter)."
+    )
+    p.add_argument("--platform", required=True, choices=PLATFORMS)
+    p.add_argument(
+        "--apps",
+        default=",".join(ALL_APPS),
+        help=f"comma-separated apps from {','.join(ALL_APPS)} (default all four)",
+    )
+    p.add_argument("--rounds", type=int, default=5)
+    p.add_argument("--out", required=True, help="results JSON path")
+    p.add_argument("--markdown", help="optional markdown report path")
+    p.add_argument("--machine", default=None, help="machine label for reports")
+    p.add_argument("--seed", type=int, default=1)
+    p.add_argument("--build", action="store_true", help="run documented build commands first")
+    p.add_argument("--prebuilt", action="store_true", help="require existing release binaries")
+    p.add_argument("--apps-dir", default=None, help="base dir for app paths (default repo root)")
+    p.add_argument("--idle-seconds", type=float, default=5.0)
+    p.add_argument("--skip-scroll", action="store_true")
+    p.add_argument("--debug-dir", default=None, help="save debug screenshots and logs")
+    args = p.parse_args(argv)
+
+    apps: list[str] = []
+    for part in args.apps.split(","):
+        name = part.strip()
+        if not name:
+            continue
+        if name not in ALL_APPS:
+            p.error(f"unknown app '{name}' (choose from {', '.join(ALL_APPS)})")
+        if name not in apps:
+            apps.append(name)
+    if not apps:
+        p.error("--apps must name at least one app")
+    args.apps = apps
+
+    if args.rounds < 1:
+        p.error("--rounds must be >= 1")
+    if args.idle_seconds <= 0:
+        p.error("--idle-seconds must be > 0")
+    if args.build and args.prebuilt:
+        p.error("--build and --prebuilt are mutually exclusive")
+    args.apps_dir = Path(args.apps_dir).expanduser().resolve() if args.apps_dir else None
+    args.debug_dir = Path(args.debug_dir).expanduser().resolve() if args.debug_dir else None
+    return args
+
+
+def round_order(apps: list[str], rounds: int, seed: int) -> list[list[str]]:
+    # Seeded deterministic base permutation, rotated by round (Latin-square style)
+    # so every app occupies each position at most once per cycle.
+    base = list(apps)
+    if len(base) > 1:
+        # Simple deterministic LCG shuffle (stdlib random is fine too, but keep
+        # this explicit so the order is easy to reproduce across Python versions).
+        rng = (seed * 1103515245 + 12345) & 0x7FFFFFFF
+        for i in range(len(base) - 1, 0, -1):
+            rng = (rng * 1103515245 + 12345) & 0x7FFFFFFF
+            j = rng % (i + 1)
+            base[i], base[j] = base[j], base[i]
+    orders = []
+    for r in range(rounds):
+        orders.append([base[(r + i) % len(base)] for i in range(len(base))])
+    return orders
+
+
+def main(argv: Optional[list[str]] = None) -> int:
+    args = parse_args(argv)
+    repo_root = Path(__file__).resolve().parents[2]
+    apps_dir = args.apps_dir or repo_root
+
+    app_paths_map: dict[str, AppPaths] = {
+        app: resolve_app_paths(app, args.platform, apps_dir, repo_root) for app in args.apps
+    }
+
+    # Build or verify prebuilt binaries.
+    app_meta: dict[str, Any] = {}
+    if args.build:
+        for app in args.apps:
+            ap = app_paths_map[app]
+            app_meta[app] = {
+                "build_command": ap.build_command,
+                "build_error": None,
+            }
+            try:
+                run_build(ap)
+            except Exception as exc:
+                app_meta[app]["build_error"] = str(exc)
+                sys.stderr.write(f"[build] {app} failed: {exc}\n")
+        missing = []
+        for app in args.apps:
+            ap = app_paths_map[app]
+            if not ap.executable.exists():
+                msg = f"executable missing after build: {ap.executable} (build: {ap.build_command})"
+                app_meta[app].setdefault("build_error", msg)
+                if not app_meta[app]["build_error"]:
+                    app_meta[app]["build_error"] = msg
+    else:
+        missing = []
+        for app in args.apps:
+            ap = app_paths_map[app]
+            if not ap.executable.exists():
+                missing.append((app, ap))
+            elif args.platform != "windows" and not os.access(ap.executable, os.X_OK):
+                missing.append((app, ap))
+        if missing:
+            sys.stderr.write("Error: missing prebuilt release executable(s):\n")
+            for app, ap in missing:
+                sys.stderr.write(
+                    f"  {app}: {ap.executable} (expected relative path: {ap.executable_rel})\n"
+                    f"    build with: {ap.build_command}\n"
+                )
+            sys.stderr.write(
+                "Build the apps first (--build) or pass --apps-dir pointing at an "
+                "extracted prebuilt artifact.\n"
+            )
+            return 2
+
+    # Per-app metadata and sizes.
+    sizes_by_app: dict[str, dict[str, Optional[float]]] = {}
+    for app in args.apps:
+        ap = app_paths_map[app]
+        info = app_meta.setdefault(app, {})
+        info.update(
+            {
+                "build_command": ap.build_command,
+                "build_error": info.get("build_error"),
+                "executable": str(ap.executable),
+                "executable_rel": ap.executable_rel,
+                "exists": ap.executable.exists(),
+                "size_target": str(ap.size_target),
+                "size_target_rel": ap.size_target_rel,
+            }
+        )
+        sizes: dict[str, Optional[float]] = {
+            "download_bytes": None,
+            "download_size_mb": None,
+            "unpacked_bytes": None,
+            "unpacked_mb": None,
+            "method": None,
+            "error": None,
+        }
+        if ap.executable.exists() and ap.size_target.exists():
+            comp, unpacked, method, err = measure_app_size(ap, args.platform)
+            sizes.update(
+                {
+                    "download_bytes": comp,
+                    "download_size_mb": (comp / MB) if comp is not None else None,
+                    "unpacked_bytes": unpacked,
+                    "unpacked_mb": (unpacked / MB) if unpacked is not None else None,
+                    "method": method,
+                    "error": err,
+                }
+            )
+        else:
+            sizes["error"] = f"missing executable or size target: {ap.size_target}"
+        info.update(
+            {
+                "download_bytes": sizes["download_bytes"],
+                "download_size_mb": sizes["download_size_mb"],
+                "unpacked_bytes": sizes["unpacked_bytes"],
+                "unpacked_mb": sizes["unpacked_mb"],
+                "size_method": sizes["method"],
+                "size_error": sizes["error"],
+            }
+        )
+        sizes_by_app[app] = sizes
+        if sizes["download_size_mb"] is not None:
+            print(
+                f"[size] {app}: download {sizes['download_size_mb']:.3f} MB, "
+                f"unpacked {sizes['unpacked_bytes'] / MB:.3f} MB",
+                flush=True,
+            )
+
+    if args.platform == "linux" and not os.environ.get("DISPLAY"):
+        sys.stderr.write(
+            "Error: DISPLAY is not set. On a headless Linux machine run inside Xvfb:\n"
+            "  xvfb-run -a -s '-screen 0 1280x800x24' dbus-run-session -- "
+            "bash -c 'openbox >/dev/null 2>&1 & sleep 0.6; python3 bench/messages/run.py ...'\n"
+        )
+        return 2
+
+    try:
+        backend = PlatformBackend(args.platform, repo_root)
+    except MetricError as exc:
+        sys.stderr.write(f"Error: {exc}\n")
+        return 2
+
+    orders = round_order(args.apps, args.rounds, args.seed)
+    rows: list[dict[str, Any]] = []
+    for r_idx, order in enumerate(orders, start=1):
+        print(f"\n=== Round {r_idx}/{args.rounds}: {' -> '.join(order)} ===", flush=True)
+        for order_index, app in enumerate(order):
+            print(f"[run] round {r_idx} {app} (order {order_index})", flush=True)
+            try:
+                row = measure_run(
+                    backend,
+                    app_paths_map[app],
+                    args.platform,
+                    r_idx,
+                    order_index,
+                    args,
+                    sizes_by_app.get(app, {}),
+                    app_meta.get(app, {}),
+                    args.debug_dir,
+                )
+            except Exception as exc:
+                row = {
+                    "round": r_idx,
+                    "app": app,
+                    "order_index": order_index,
+                    "launch_to_first_frame_ms": None,
+                    "launch_memory_mb": None,
+                    "open_10k_chat_ms": None,
+                    "peak_memory_mb": None,
+                    "peak_memory_at_ms": None,
+                    "process_count_at_peak": None,
+                    "idle_cpu_pct": None,
+                    "scroll_fps": None,
+                    "scroll_blank_pct": None,
+                    "download_size_mb": sizes_by_app.get(app, {}).get("download_size_mb"),
+                    "download_bytes": sizes_by_app.get(app, {}).get("download_bytes"),
+                    "unpacked_bytes": sizes_by_app.get(app, {}).get("unpacked_bytes"),
+                    "unpacked_mb": sizes_by_app.get(app, {}).get("unpacked_mb"),
+                    "status": "failed",
+                    "notes": [],
+                    "errors": [f"runner exception: {type(exc).__name__}: {exc}"],
+                }
+            rows.append(row)
+            if row["status"] != "failed":
+                parts = []
+                for label, key, unit in (
+                    ("launch", "launch_to_first_frame_ms", "ms"),
+                    ("mem", "launch_memory_mb", "MB"),
+                    ("open10k", "open_10k_chat_ms", "ms"),
+                    ("peak", "peak_memory_mb", "MB"),
+                    ("idle", "idle_cpu_pct", "%"),
+                    ("fps", "scroll_fps", ""),
+                    ("blank", "scroll_blank_pct", "%"),
+                ):
+                    v = safe_float(row.get(key))
+                    if v is not None:
+                        parts.append(f"{label} {v:.1f}{unit}")
+                print(f"  -> {row['status']}: " + ", ".join(parts), flush=True)
+                if row.get("errors"):
+                    print("  errors: " + "; ".join(row["errors"]), flush=True)
+            else:
+                print(
+                    "  -> failed: " + "; ".join(row.get("errors") or ["unknown error"]),
+                    flush=True,
+                )
+
+    summary = summarize(rows, args.apps)
+    meta = collect_metadata(args, backend, repo_root, app_paths_map, app_meta)
+    meta["round_orders"] = orders
+    output = {
+        "runner_version": RUNNER_VERSION,
+        "metadata": meta,
+        "rows": rows,
+        "summary": summary,
+    }
+
+    out_path = Path(args.out).expanduser()
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(output, indent=2, allow_nan=False) + "\n")
+    if args.markdown:
+        md_path = Path(args.markdown).expanduser()
+        md_path.parent.mkdir(parents=True, exist_ok=True)
+        md_path.write_text(build_markdown(meta, summary, rows, args.apps))
+    print_summary(summary, args.apps, out_path)
+    if args.markdown:
+        print(f"Markdown report written to {args.markdown}")
+
+    if summary["successful_runs"] == 0:
+        sys.stderr.write("No app produced a successful run.\n")
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
