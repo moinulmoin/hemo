@@ -6,7 +6,7 @@ fn update(mut r: Runtime, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
 fn shell(r: Runtime, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
     sh.window(ui.app.MAIN, window_title(), 900.0, 600.0)
     if pending_count(r) > 0 { sh.every("services", std.time.millis(16), .Host(.ServiceTick)) }
-    sh.on_change(|info| .Host(.Window(info.w, info.focused)))
+    sh.on_change(|info| .Host(.Window(info.w, info.h, info.focused)))
 }
 fn desktop_draw(_id: ui.app.Main, r: Runtime, mut v: ui.View<Msg>) {
     ui.App.draw(r, mut v)
@@ -14,6 +14,15 @@ fn desktop_draw(_id: ui.app.Main, r: Runtime, mut v: ui.View<Msg>) {
 fn drain(mut rt: ui.app.Runner<ui.app.Main, Msg>, mut r: Runtime) needs { ui.WindowHost, Storage } {
     if service_step(mut r) is .Some(msg) {
         let _ = rt.send(mut r, ui.app.MAIN, move msg, update)
+    }
+    // Hand the frame's laid list rows to the app; a measured height change needs one more frame.
+    if rt.find_slot(ui.app.MAIN) is .Some(ix) {
+        if rt.take_slot(ix) is .Some(slot) {
+            let measured = sync_measured(mut r.state, slot.session.scene.slab.v.decl, slot.session.scene.slab.laid)
+            if measured { slot.session.scene.invalidate() }
+            rt.restore_slot(ix, move slot)
+            if measured { rt.wake_now() }
+        }
     }
     if r.out.len() > 0 && r.pending is .None { rt.wake_now() }
 }

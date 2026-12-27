@@ -1,0 +1,92 @@
+# Messages Benchmark Spec (v1)
+
+This spec defines one shared Messages app built identically across **Hemo**, **Electron**, **Tauri**, and **Flutter**, plus the exact methodology for comparing them.
+
+## 1. Visual Design & Layout
+
+Clean, modern dark-first desktop/mobile messaging app inspired by iMessage / Linear / Signal:
+
+- **Palette**:
+  - Background / thread canvas: `#111318`
+  - Sidebar / rail: `#171a21`
+  - Surface / composer bar: `#1e222b`
+  - Hairline divider: `#282d3a`
+  - Incoming bubble: `#232834` (text `#f1f3f7`)
+  - Outgoing bubble: `#2563eb` (text `#ffffff`)
+  - Primary text: `#f1f3f7`
+  - Secondary / muted text: `#8d96a8`
+  - Accent: `#3b82f6`
+  - Unread badge: `#3b82f6` (white text)
+- **Window default size**: `900 × 600` logical pixels on Linux and Windows; `820 × 580` on macOS (the title bar sits above the app there); phone-sized on iOS and Android.
+- **Responsive breakpoint**: `600` logical pixels width.
+  - **Wide (`>= 600`)**: Split view — left sidebar `300 pt` (chat list + search + unread badges + timestamps + last-message preview), right pane fills remaining width (header with contact name, subtitle, message count, `Top` and `Latest` buttons; virtualized message timeline; bottom composer bar with text input + Send button).
+  - **Narrow (`< 600`)**: Single-pane navigation — either the chat list OR the active conversation with a `‹ Chats` back button in the header.
+- **No animations during benchmark measurements** (or instant scroll jumps) so frame timing reflects layout/paint throughput, not easing curves.
+
+## 2. Deterministic Dataset (10,000 Messages in Primary Chat)
+
+All four apps generate the exact same deterministic dataset locally at startup (no network, no disk write required for initial seed):
+
+- **12 conversations** in the sidebar, launched on conversation `0` (`Alex Chen`, 20 messages):
+
+  | # | Conversation | Messages | Avatar | Unread | Last timestamp |
+  | --- | --- | --- | --- | --- | --- |
+  | 0 | `Alex Chen` | 20 | `AC` | 0 | `09:42` |
+  | 1 | `Engineering` | 10,000 | `EN` | 3 | `09:41` |
+  | 2 | `Maya Patel` | 48 | `MP` | 1 | `09:18` |
+  | 3 | `Design Review` | 64 | `DR` | 0 | `08:55` |
+  | 4 | `Tokyo Trip 2027` | 36 | `TT` | 2 | `Yesterday` |
+  | 5 | `Sara Lindqvist` | 18 | `SL` | 0 | `Yesterday` |
+  | 6 | `Release Ops` | 120 | `RO` | 0 | `Mon` |
+  | 7 | `Yuki Tanaka` | 24 | `YT` | 0 | `Mon` |
+  | 8 | `Omar Hassan` | 15 | `OH` | 0 | `Sun` |
+  | 9 | `Book Club` | 32 | `BC` | 0 | `Dec 22` |
+  | 10 | `Hemo Core` | 80 | `HC` | 0 | `Dec 21` |
+  | 11 | `Family` | 40 | `FM` | 0 | `Dec 19` |
+
+  `Engineering` is row `1` in the sidebar and holds the 10,000 messages; opening it renders the latest messages first.
+
+- **Message corpus** (realistic per-chat conversations, deterministic):
+  - **No visible `(#N)` suffixes** in message text, **no duplicate previews** across the 12 sidebar chats, **no benchmark/meta self-references**, and **chronological timestamps** ending at each chat's latest sidebar timestamp.
+  - Each message row carries a stable id exposed in the UI node/accessibility key (`msg-${m.id}`).
+  - `Engineering` cycles 16 realistic varied-length templates (`i % 16`): short and long English prose, accented Latin (French, Spanish, German), Greek, Cyrillic, and the symbols `✓`, `♻` and `⚠`. Right-to-left text (Arabic, Hebrew) is **not supported yet** and is left out of the shared dataset until it renders correctly on every target; CJK text (Japanese, Korean) returns once the Linux measurer and painter agree on fallback fonts.
+  - The other 11 chats each have their own distinct 6-line conversation script and unique sidebar preview.
+  - `sender`: `i % 3 == 0` is outgoing (`me`), else incoming (`them`).
+  - `author`: for direct chats uses the contact's first name; for group chats cycles `["Alex", "Maya", "Yuki", "Omar", "Sara"]` by `(i / 2) % 5`.
+  - Same templates and per-chat scripts verbatim in Hemo, Electron, Tauri, and Flutter.
+
+## 3. Required Features (Same Across All 4 Frameworks)
+
+1. **Chat list**: Displays all 12 conversations with initials avatar, title, last timestamp, last message preview (truncated), and unread badge. Clicking a conversation opens it (and clears its unread badge).
+2. **10,000-message chat**: Proper **list virtualization** in every framework:
+   - Hemo: `ui.VList` + `v.list(...)` (Fenwick tree, O(log N) seeks, only visible window + overscan declared).
+   - Electron / Tauri: windowed virtual scroller (absolute-positioned visible slice + measured height cache / ResizeObserver or an estimate replaced by measured heights, keeping only visible rows + overscan in the DOM).
+   - Flutter: `ListView.builder` (lazy SliverChildBuilderDelegate with variable heights, reverse or jumped to bottom).
+   - Rows are laid out at **measured heights**, not a fixed estimate: the first frame may use estimates, then realized rows take their measured heights and the layout is corrected. Opening a chat shows the newest message with its last line fully above the composer, never clipped behind it.
+3. **Sending**: Bottom composer text input + `Send` button (and Enter key). Appends an outgoing message, clears the input, keeps scroll anchored to the bottom, and updates the sidebar preview. Each conversation's timestamps advance one minute per send.
+4. **Drafts**: Each conversation keeps its own unsent draft. Switching chats swaps the composer text; sending clears only the active conversation's draft.
+5. **Search**: Sidebar search box that filters conversations by title, last-message preview, and loaded message bodies (case-insensitive). Clearing restores all 12 conversations. A query with no matches shows a clear "No matching chats" empty state.
+6. **Wide & narrow layouts**: Responsive at `600 pt` logical width. Narrow mode shows either chat list or conversation with `‹ Chats` back button.
+7. **Scroll anchoring**: Resizing keeps the message row at the top of the timeline anchored (same row and offset), and the bottom stays pinned when the newest message was showing.
+
+## 4. Exact Benchmark Definitions (6 + 1 Metrics)
+
+Runner: one script drives every built app through the same steps (each app's dev agent for taps and screenshots, window bounds and process tree from the OS). It ships with the comparison harness, not with the app. All apps built in **release mode**, rotated order per round (Latin-square / shuffled deterministic seed), **at least 5 rounds**.
+Every memory & CPU metric sums **the entire process tree** (parent + all child / web-engine / GPU / helper processes; on macOS, Tauri's WKWebView helper processes via `pgrep`/`ps` bundle/parent matching or `footprint` so WKWebView is never omitted).
+
+| # | Metric | Exact Definition | Unit |
+| --- | --- | --- | --- |
+| 1 | **Launch to first frame** | Wall time from `subprocess.Popen` to first verified painted frame of the app window (default `Alex Chen` chat + sidebar visible, window non-blank). | ms (median) |
+| 2 | **Launch memory** | Total physical footprint (macOS `phys_footprint` / Linux PSS / Windows private working set) of the app process **and all child/helper/web-engine processes** after launch settles (3 s post first frame, before opening the 10k chat). | MB (median) |
+| 3 | **Open 10k chat** | Wall time from clicking the `Engineering` (10,000 messages) row to first verified painted frame displaying the 10k chat messages (bottom/latest messages visible). | ms (median) |
+| 4 | **Peak memory** | Maximum total physical footprint across the entire process tree sampled every 100 ms from launch through opening the 10k chat, fast scrolling, and sending a message. | MB (median) |
+| 5 | **Idle CPU** | Mean CPU % of one core across the entire process tree over a 5 s window while settled on the open 10k chat with no input (`100%` = 1 full core). | % (median) |
+| 6 | **Fast scroll FPS & blank frames** | Programmatic wheel scroll at **200 pt per frame** (60 Hz target) through the 10k chat for 2 seconds (120 steps). Measures effective frame rate (distinct visual updates per second) and % of captured frames that show blank/unpainted message-pane background. *(Caveat: virtual Mac software compositor may cap or distort FPS; report and omit FPS on VMs if unreliable.)* | fps / % blank |
+| 7 | **Download size** | Compressed release payload size (`tar.xz -6` on Linux, `ditto -c -k` ZIP on macOS, matching common transport). Also report unpacked installed bytes separately. Excludes OS-provided runtimes (WebView2, WKWebView, WebKitGTK). | MB |
+
+## 5. Rules & Honesty
+
+- Never mix external numbers (such as One's published 146.5 MB / 56.9 MB card) with our measured numbers.
+- State exact machine, OS, CPU/RAM/GPU, virtualization status, commit SHA, and SDK versions in every report.
+- Report every metric where Hemo loses.
+- No renderer fork in Blood 0.0.24; any upstream Blood changes live in `patches/` with updated checksums in `patches/SHA256SUMS`.

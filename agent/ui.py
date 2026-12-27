@@ -112,7 +112,7 @@ class Host(Transport):
         if self.target == "headless":
             raise Failure("Unsupported", "headless has no window; use --on linux")
         if self.external:
-            image = base64.b64decode(self.request("shot", {})["png"], validate=True)
+            image = base64.b64decode(self.request("shot", {}, timeout=45 if self.target == "ios" else 10)["png"], validate=True)
         else:
             image = sp.check_output(["import", "-window", self.window, "png:-"], timeout=6)
         if not image.startswith(b"\x89PNG\r\n\x1a\n"):

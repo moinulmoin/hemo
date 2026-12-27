@@ -9,10 +9,17 @@ extern int device_android_init(JavaVM *, JNIEnv *);
 static JavaVM *jvm;
 static jclass activity;
 static jmethodID preview;
+static jmethodID chrome_method;
 static atomic_int dark_mode;
 
 int32_t android_dark(void) {
     return atomic_load(&dark_mode);
+}
+
+void android_chrome(int32_t argb) {
+    JNIEnv *env = NULL;
+    if ((*jvm)->GetEnv(jvm, (void **)&env, JNI_VERSION_1_6) == JNI_OK)
+        (*env)->CallStaticVoidMethod(env, activity, chrome_method, argb);
 }
 
 void android_preview(int32_t amount) {
@@ -41,6 +48,7 @@ int32_t register_host(uint64_t handle) {
     jvm = vm;
     activity = (*env)->NewGlobalRef(env, cls);
     preview = (*env)->GetStaticMethodID(env, cls, "preview", "(I)V");
-    if (!activity || !preview) return JNI_ERR;
+    chrome_method = (*env)->GetStaticMethodID(env, cls, "chrome", "(I)V");
+    if (!activity || !preview || !chrome_method) return JNI_ERR;
     return blood_android_register_view(handle);
 }

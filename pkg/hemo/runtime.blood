@@ -28,7 +28,7 @@ enum Event {
     Back
     Paused
     Resumed
-    Window(f32, bool)
+    Window(f32, f32, bool)
     Edit(Edit)
     Field(u64, Edit)
 }
@@ -143,8 +143,10 @@ impl ui.App<Msg> for Runtime {
     }
     fn on(mut r: Runtime, msg: Msg, mut cmds: ui.Cmds<Msg>) {
         if msg is .Host(.ServiceTick) { return }
-        if msg is .Host(.Window(w, focused)) {
+        if msg is .Host(.Window(w, h, focused)) {
             r.env.size = if w < 600.0 { .Compact } else { .Regular }
+            if h > 0.0 { r.env.height = h }
+            notes.on(mut r.state, msg, mut cmds, mut r.out)
             if r.active == focused { return }
             r.active = focused
             notes.on(mut r.state, if focused { .Host(.Resumed) } else { .Host(.Paused) }, mut cmds, mut r.out)

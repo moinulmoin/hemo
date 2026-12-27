@@ -1,0 +1,650 @@
+namespace messages
+
+struct MsgItem {
+    id: u64
+    from_me: bool
+    author: str
+    time: str
+    body: str
+    est_h: f32
+}
+
+struct Chat {
+    id: u64
+    name: str
+    initials: str
+    accent: u32
+    unread: u64
+    time: str
+    count: u64
+    loaded: bool = false
+    messages: Vec<MsgItem> = []
+    preview: str = ""
+    draft: str = ""
+    clock_min: u64 = 0u64
+    vlist: ui.VList = ui.VList.from(0u64, 0u64, [], [], 580.0, 240.0)
+}
+
+// Sample text uses only scripts and symbols the stock renderers draw on every target: Latin
+// with accents, Greek, Cyrillic, and a few symbols. Right-to-left text is not supported yet;
+// CJK text returns with the Linux fallback-font work, whose stock measurer and painter disagree.
+fn eng_text(k: u64) -> str {
+    let m = k % 40u64
+    if m == 0u64 { return "Sounds good ✓" }
+    if m == 1u64 { return "Can you check the staging deploy before lunch?" }
+    if m == 2u64 { return "Shipped the fix ♻ All checks are green." }
+    if m == 3u64 { return "Split the sidebar cache out of the main worker so switching channels feels immediate even with a long history." }
+    if m == 4u64 { return "Καλημέρα! Η συνάντηση της ομάδας μεταφέρθηκε στις τρεις." }
+    if m == 5u64 { return "¡Hola! La reunión de hoy es a las tres." }
+    if m == 6u64 { return "Die Build-Pipeline ist wieder grün, bitte einmal drüberschauen." }
+    if m == 7u64 { return "Привет! Новая сборка уже доступна для команды." }
+    if m == 8u64 { return "Met at Café de Flore — notes are in the shared doc for Chloé and André." }
+    if m == 9u64 { return "Quick update: retry storm is gone after bumping the connection pool cap. Will keep an eye on the dashboards through evening." }
+    if m == 10u64 { return "⚠ Heads up: the staging config changed, pull before the next deploy." }
+    if m == 11u64 { return "On my way — 5 mins." }
+    if m == 12u64 { return "Let's keep the layout calm: plenty of breathing room, subtle dividers, and clear timestamps on every thread." }
+    if m == 13u64 { return "Are we cutting the 2.4 tag today or waiting on the localization pass from Zurich?" }
+    if m == 14u64 { return "Verified on both desktop and mobile ✓" }
+    if m == 15u64 { return "Retro notes are in the wiki; two action items left for the week." }
+    if m == 16u64 { return "Bumped the search index batch size from 250 to 400, p95 dropped to 38 ms." }
+    if m == 17u64 { return "Anyone seeing a warning from the push worker on Android 15?" }
+    if m == 18u64 { return "The queue drains in about 40 seconds now, much better than this morning." }
+    if m == 19u64 { return "I'll take the pagination bug, it looks like an off-by-one in the cursor." }
+    if m == 20u64 { return "PR is up for the notification grouping change, small one." }
+    if m == 21u64 { return "Reviewed, left two comments about the retry backoff." }
+    if m == 22u64 { return "Both addressed, merging once CI finishes." }
+    if m == 23u64 { return "CI is green, merged. Thanks for the quick turnaround." }
+    if m == 24u64 { return "Do we have a dashboard for delivery latency per region yet?" }
+    if m == 25u64 { return "Added one to the release board, it updates every minute." }
+    if m == 26u64 { return "The iOS build takes six minutes longer since we turned on whole-module optimization." }
+    if m == 27u64 { return "Worth it, cold launch feels noticeably faster." }
+    if m == 28u64 { return "Can someone re-run the flaky attachment upload test?" }
+    if m == 29u64 { return "Re-ran it twice, passed both times. I'll open a ticket to deflake it." }
+    if m == 30u64 { return "The German strings landed, the settings page fits on one screen again." }
+    if m == 31u64 { return "Nice. I'll check the Greek and Spanish ones after lunch." }
+    if m == 32u64 { return "Heads up: the maintenance window is Thursday at 02:00 UTC." }
+    if m == 33u64 { return "I'll post a reminder in the morning and watch the graphs." }
+    if m == 34u64 { return "The new onboarding copy is live behind a flag." }
+    if m == 35u64 { return "Rolling it out to ten percent of new installs first." }
+    if m == 36u64 { return "Crash-free sessions are holding steady at 99.8 percent." }
+    if m == 37u64 { return "Great. Let's keep the flag at ten percent until Monday." }
+    if m == 38u64 { return "Standup in five, then I'm heads-down on the billing retry fix." }
+    "Quick recap from standup: billing retries are healthy again, the search index finished backfilling overnight, and mobile push notifications are queued for QA this afternoon."
+}
+
+fn alex_text(i: u64) -> str {
+    if i == 0u64 { return "Morning! Are we still on for coffee at 10?" }
+    if i == 1u64 { return "Yes — just wrapping up a quick PR review." }
+    if i == 2u64 { return "Give me ten minutes and I'll walk over." }
+    if i == 3u64 { return "No rush, I'll grab us a table near the window." }
+    if i == 4u64 { return "Perfect. The one by the plants, if it's free." }
+    if i == 5u64 { return "Want me to pick up anything from the bakery on the way?" }
+    if i == 6u64 { return "An almond croissant would be amazing, thank you." }
+    if i == 7u64 { return "Done. They had two left, so I took the fresher one." }
+    if i == 8u64 { return "Also, the sidebar patch looks good to me now." }
+    if i == 9u64 { return "Great — I'll merge it after we eat." }
+    if i == 10u64 { return "One small thing: the badge spacing at 14px still feels tight." }
+    if i == 11u64 { return "I can bump the padding by a pixel in a follow-up." }
+    if i == 12u64 { return "Sounds good. Did the staging deploy finish overnight?" }
+    if i == 13u64 { return "It did — all checks green, no retries in the logs." }
+    if i == 14u64 { return "I left a short summary in the release channel." }
+    if i == 15u64 { return "Nice. I'll read it once I'm back at my desk." }
+    if i == 16u64 { return "Oh, and the design team asked for the typography tokens." }
+    if i == 17u64 { return "I sent them the link to the merged branch." }
+    if i == 18u64 { return "Thanks. I'll bring the laptop just in case." }
+    "See you at the corner café in 10 mins."
+}
+
+fn maya_text(i: u64) -> str {
+    if i == 0u64 { return "Did the typography tokens land in the main library?" }
+    if i == 1u64 { return "Just merged them five minutes ago." }
+    if i == 2u64 { return "Pulling them into the settings drawer now." }
+    if i == 3u64 { return "How does the spacing look at the default size?" }
+    if i == 4u64 { return "Much better, though the row height feels a touch tight." }
+    if i == 5u64 { return "I can add two points of vertical padding." }
+    if i == 6u64 { return "Let's try that, and keep the dividers hairline thin." }
+    if i == 7u64 { return "Updated the tokens, the drawer looks balanced now." }
+    if i == 8u64 { return "The sidebar badge is still a tiny bit tight at 14px." }
+    if i == 9u64 { return "Can you bump the horizontal padding by 2px?" }
+    if i == 10u64 { return "Done, and I matched the icon size to the label." }
+    if i == 11u64 { return "The muted text contrast is slightly low in dark mode." }
+    if i == 12u64 { return "Please raise it to match the secondary label colour." }
+    if i == 13u64 { return "The drawer looks clean now, all the icons are crisp." }
+    if i == 14u64 { return "The empty-state illustration is ready for review too." }
+    if i == 15u64 { return "The spacing around the headline is lovely." }
+    if i == 16u64 { return "One note: the body copy wraps early on narrow screens." }
+    if i == 17u64 { return "I'll shorten the second line so it stays on one row." }
+    if i == 18u64 { return "Perfect. Do we need a new screenshot for the docs?" }
+    if i == 19u64 { return "Yes, I'll retake it once the branch is merged." }
+    if i == 20u64 { return "The focus rings pass on both primary and ghost buttons." }
+    if i == 21u64 { return "What about the search field when it is empty?" }
+    if i == 22u64 { return "The placeholder is readable, I raised its opacity slightly." }
+    if i == 23u64 { return "We kept the old icon names as aliases, so nothing breaks." }
+    if i == 24u64 { return "Great, that saves a round of updates in the kit." }
+    if i == 25u64 { return "The drawer animation feels a bit fast on a 60 Hz display." }
+    if i == 26u64 { return "I slowed the spring down to 280 ms." }
+    if i == 27u64 { return "Much calmer, it settles without overshooting now." }
+    if i == 28u64 { return "Should the settings page scroll on a short window?" }
+    if i == 29u64 { return "It already does, and the footer stays pinned." }
+    if i == 30u64 { return "The tab bar looks a little crowded on the phone layout." }
+    if i == 31u64 { return "I moved the overflow item into a menu behind a button." }
+    if i == 32u64 { return "That reads better, and each tab has room to breathe." }
+    if i == 33u64 { return "Are the new colours checked against the contrast tool?" }
+    if i == 34u64 { return "Yes, everything passes AA except the disabled state." }
+    if i == 35u64 { return "Disabled is fine at 3:1, it is not meant to be read closely." }
+    if i == 36u64 { return "Okay, I'll note that in the component guidelines." }
+    if i == 37u64 { return "Do you want me to update the release notes too?" }
+    if i == 38u64 { return "I already added a line under the design system section." }
+    if i == 39u64 { return "Thanks! Let me know if the icon font needs a refresh." }
+    if i == 40u64 { return "It does — two glyphs were renamed in the latest set." }
+    if i == 41u64 { return "I'll regenerate the sprite sheet this afternoon." }
+    if i == 42u64 { return "Ping me when it is ready and I'll wire up the buttons." }
+    if i == 43u64 { return "Will do, the build should be done in about an hour." }
+    if i == 44u64 { return "The docs preview is up if you want to take a look." }
+    if i == 45u64 { return "I looked through it, everything lines up nicely." }
+    if i == 46u64 { return "Great, I'll merge after the final check passes." }
+    "Looks clean now, pushed the updated icons."
+}
+
+fn design_text(i: u64) -> str {
+    if i == 0u64 { return "Agenda for today: onboarding flow and empty states." }
+    if i == 1u64 { return "Uploading the revised Figma frames now." }
+    if i == 2u64 { return "The calmer palette reads much better on the dark theme." }
+    if i == 3u64 { return "Love it. Can we trim the copy on step 2 so it fits on one line?" }
+    if i == 4u64 { return "Agreed, the shorter headline is easier to scan." }
+    if i == 5u64 { return "I'll update the shared component to match." }
+    if i == 6u64 { return "What about the empty inbox illustration?" }
+    if i == 7u64 { return "Made it lighter so it doesn't compete with the button." }
+    if i == 8u64 { return "It looks friendly without being playful." }
+    if i == 9u64 { return "Let's keep the spacing generous around the call to action." }
+    if i == 10u64 { return "Doubling the gap above the primary button now." }
+    if i == 11u64 { return "The hover state is a touch too bright on the dark surface." }
+    if i == 12u64 { return "Can we soften it by about ten percent?" }
+    if i == 13u64 { return "Done, and the pressed state matches the new tone." }
+    if i == 14u64 { return "The focus ring is visible on both themes again." }
+    if i == 15u64 { return "Great. Any open questions on the settings drawer?" }
+    if i == 16u64 { return "The header title sits a little close to the divider." }
+    if i == 17u64 { return "Moved it down four points, looks balanced now." }
+    if i == 18u64 { return "Nice. Should the drawer close when you tap outside?" }
+    if i == 19u64 { return "Yes, and it should return focus to the trigger." }
+    if i == 20u64 { return "Keyboard focus is handled, Escape closes it too." }
+    if i == 21u64 { return "What about the search field on the list screen?" }
+    if i == 22u64 { return "The placeholder was too dim, I raised the contrast." }
+    if i == 23u64 { return "Also added a clear button when there is text." }
+    if i == 24u64 { return "Perfect. Does the list still work with long titles?" }
+    if i == 25u64 { return "They wrap to two lines and the row grows with them." }
+    if i == 26u64 { return "The timestamp stays aligned to the first line." }
+    if i == 27u64 { return "Let's make sure the touch target is still at least 44 points." }
+    if i == 28u64 { return "Checked on the phone layout, every row is 52 points." }
+    if i == 29u64 { return "The compact spacing keeps them at 48 on tablets." }
+    if i == 30u64 { return "Good. How are we handling the loading state?" }
+    if i == 31u64 { return "Three skeleton rows with a gentle shimmer." }
+    if i == 32u64 { return "The shimmer pauses when reduced motion is on." }
+    if i == 33u64 { return "Thank you, that's an important detail." }
+    if i == 34u64 { return "For errors, I mocked a retry card with a clear button." }
+    if i == 35u64 { return "It sits where the content would be, not as a popup." }
+    if i == 36u64 { return "That feels much less disruptive." }
+    if i == 37u64 { return "Copy is short: something went wrong, try again." }
+    if i == 38u64 { return "Do we need a different message for offline?" }
+    if i == 39u64 { return "Yes, offline should say we'll retry automatically." }
+    if i == 40u64 { return "Added the offline variant to the copy sheet." }
+    if i == 41u64 { return "The icons are all from the same set now." }
+    if i == 42u64 { return "Are the stroke weights consistent across sizes?" }
+    if i == 43u64 { return "They are, except the share icon looked light at 16." }
+    if i == 44u64 { return "I redrew it on the 24 grid, it matches now." }
+    if i == 45u64 { return "Let's document the icon grid in the guidelines." }
+    if i == 46u64 { return "I'll add a short section with the do's and don'ts." }
+    if i == 47u64 { return "Also noted the minimum size of 16 points." }
+    if i == 48u64 { return "What's left before we hand off to engineering?" }
+    if i == 49u64 { return "Just the empty-state copy review and the export." }
+    if i == 50u64 { return "I'll export the assets as SVG and PNG at 1x and 2x." }
+    if i == 51u64 { return "Please keep the names in kebab-case." }
+    if i == 52u64 { return "Already renamed them, and grouped by screen." }
+    if i == 53u64 { return "The dark theme tokens are in a separate file." }
+    if i == 54u64 { return "Great. Can we review the motion spec next time?" }
+    if i == 55u64 { return "I'll prepare a short clip for the drawer and the toast." }
+    if i == 56u64 { return "The toast should stay up for four seconds." }
+    if i == 57u64 { return "Four is good, five felt too long in testing." }
+    if i == 58u64 { return "I'll update the prototype so the timing matches." }
+    if i == 59u64 { return "Also, the empty state illustration needs a dark version." }
+    if i == 60u64 { return "Let's reuse the same shapes with a lighter stroke." }
+    if i == 61u64 { return "On it, should be ready by tomorrow morning." }
+    if i == 62u64 { return "I'll add the new screens to the handoff board." }
+    "Updated mockups are ready for tomorrow's sync."
+}
+
+fn tokyo_text(i: u64) -> str {
+    if i == 0u64 { return "Are we staying in Shibuya or Shinjuku?" }
+    if i == 1u64 { return "Shinjuku is super convenient for the Narita Express." }
+    if i == 2u64 { return "Also found a quiet boutique hotel near Yanaka." }
+    if i == 3u64 { return "Yanaka sounds lovely, how far is the station?" }
+    if i == 4u64 { return "About eight minutes on foot, with a bakery on the corner." }
+    if i == 5u64 { return "I can hold two rooms for a night while we decide." }
+    if i == 6u64 { return "Please do, the weekend will fill up fast." }
+    if i == 7u64 { return "Should we book the TeamLab tickets this week?" }
+    if i == 8u64 { return "Yes, weekend slots sell out a month ahead." }
+    if i == 9u64 { return "Let's pick Saturday morning before the crowds." }
+    if i == 10u64 { return "Morning flights are cheaper if we leave on the 12th." }
+    if i == 11u64 { return "I found a direct return on the 19th at a good price." }
+    if i == 12u64 { return "Those dates work for me, go ahead and book." }
+    if i == 13u64 { return "Added the flights to the shared itinerary doc." }
+    if i == 14u64 { return "What about the rail pass, is it worth it for five days?" }
+    if i == 15u64 { return "We're doing three day trips, so yes." }
+    if i == 16u64 { return "I'll order the passes once everyone confirms." }
+    if i == 17u64 { return "Also, the Ghibli Museum needs a timed ticket." }
+    if i == 18u64 { return "Let's try for the Tuesday morning slot." }
+    if i == 19u64 { return "I'll set an alarm for the release window." }
+    if i == 20u64 { return "Has anyone booked the ramen place in Shinjuku?" }
+    if i == 21u64 { return "Not yet, I'll call tomorrow, they take reservations." }
+    if i == 22u64 { return "The one near the station has a yuzu shio broth." }
+    if i == 23u64 { return "Let's go there on our first night." }
+    if i == 24u64 { return "Perfect, I'll put it on the plan for the 12th." }
+    if i == 25u64 { return "I'd love a day in Kamakura if the weather is good." }
+    if i == 26u64 { return "The train is about an hour from Tokyo Station." }
+    if i == 27u64 { return "Let's keep one day flexible for Kamakura or Hakone." }
+    if i == 28u64 { return "Good idea, the forecast changes a lot in May." }
+    if i == 29u64 { return "I'll check the weather the week before we leave." }
+    if i == 30u64 { return "How much cash should we bring?" }
+    if i == 31u64 { return "Most places take cards, but keep some for the small shops." }
+    if i == 32u64 { return "Seven-Eleven ATMs are everywhere if we run out." }
+    if i == 33u64 { return "I'll bring a power bank and a pocket wifi." }
+    if i == 34u64 { return "I have a spare eSIM if someone needs data." }
+    "Booked the flight into Haneda for May 12."
+}
+
+fn sara_text(i: u64) -> str {
+    if i == 0u64 { return "Thanks for hopping on the call earlier!" }
+    if i == 1u64 { return "Of course — glad we sorted out the schedule." }
+    if i == 2u64 { return "I'll send the signed PDF over this afternoon." }
+    if i == 3u64 { return "Sounds great, let me know when it hits your inbox." }
+    if i == 4u64 { return "Also, please say hello to Henrik when you're in Stockholm." }
+    if i == 5u64 { return "He mentioned the conference dinner on Thursday." }
+    if i == 6u64 { return "I will! Is the contract effective from the first of next month?" }
+    if i == 7u64 { return "Yes, with a thirty-day notice period on both sides." }
+    if i == 8u64 { return "Legal already reviewed the redlines from Tuesday." }
+    if i == 9u64 { return "Perfect. Should I sign electronically or print and scan?" }
+    if i == 10u64 { return "Electronic is fine, the platform sends both copies." }
+    if i == 11u64 { return "I'll forward the signing link as soon as it's ready." }
+    if i == 12u64 { return "Do you need our billing address for the invoice?" }
+    if i == 13u64 { return "Yes please, and the VAT number if you have it." }
+    if i == 14u64 { return "Our finance team will issue the first invoice on Monday." }
+    if i == 15u64 { return "I'll send the details before the end of the day." }
+    if i == 16u64 { return "Thank you, that keeps us right on schedule." }
+    "Sending the draft contract after lunch."
+}
+
+fn release_text(i: u64) -> str {
+    let m = i % 24u64
+    if m == 0u64 { return "Starting the eu-west canary rollout." }
+    if m == 1u64 { return "Error rates steady at 0.01%." }
+    if m == 2u64 { return "Latency p95 looks flat across all three AZs." }
+    if m == 3u64 { return "Promoting to 50% traffic now." }
+    if m == 4u64 { return "No alerts fired during the bake window." }
+    if m == 5u64 { return "The dashboards look clean on the latency panel." }
+    if m == 6u64 { return "Let's hold at 50% for ten more minutes." }
+    if m == 7u64 { return "Memory on the new pods is stable at 62%." }
+    if m == 8u64 { return "Log ingestion is keeping up with the extra traffic." }
+    if m == 9u64 { return "Any warnings in the error tracker?" }
+    if m == 10u64 { return "One timeout on the health check, already resolved." }
+    if m == 11u64 { return "It was a slow DNS lookup during startup." }
+    if m == 12u64 { return "Good. Proceeding to 100% in eu-west." }
+    if m == 13u64 { return "Rollout reached 100%, no failed pods." }
+    if m == 14u64 { return "The old replicas drained cleanly." }
+    if m == 15u64 { return "Nice work. Next region is ap-southeast." }
+    if m == 16u64 { return "Pre-warming the image cache there now." }
+    if m == 17u64 { return "That usually cuts the cold start by half." }
+    if m == 18u64 { return "Starting the ap-southeast canary." }
+    if m == 19u64 { return "Error rate is holding under 0.02%." }
+    if m == 20u64 { return "Traffic is shifting as expected." }
+    if m == 21u64 { return "Looks good, promote to 50%." }
+    if m == 22u64 { return "Promoted, p95 is at 210 ms." }
+    "EU canary finished rolling at 08:15."
+}
+
+fn yuki_text(i: u64) -> str {
+    if i == 0u64 { return "Have you tried the new ramen spot near the station?" }
+    if i == 1u64 { return "Not yet, is the broth yuzu-based?" }
+    if i == 2u64 { return "I walked past it yesterday and there was a queue." }
+    if i == 3u64 { return "Yes, light shio with yuzu peel." }
+    if i == 4u64 { return "That sounds perfect for a cold evening." }
+    if i == 5u64 { return "Let's go Thursday after standup." }
+    if i == 6u64 { return "Perfect, I'll check when they open." }
+    if i == 7u64 { return "They open at eleven thirty, and the counter seats are best." }
+    if i == 8u64 { return "Should we book? They take same-day reservations." }
+    if i == 9u64 { return "Let's book for two at twelve fifteen." }
+    if i == 10u64 { return "Done, the confirmation is in my email." }
+    if i == 11u64 { return "Also, the meeting next week moved to Wednesday." }
+    if i == 12u64 { return "Good to know, same room?" }
+    if i == 13u64 { return "Same room, and they moved it an hour earlier." }
+    if i == 14u64 { return "I'll update the calendar invite for everyone." }
+    if i == 15u64 { return "Thanks. Did the client confirm the demo date?" }
+    if i == 16u64 { return "They did, the 28th at ten in the morning." }
+    if i == 17u64 { return "I'll prepare the walkthrough slides this weekend." }
+    if i == 18u64 { return "Let me know if you want help with the data section." }
+    if i == 19u64 { return "That would be great, I'll share the draft tomorrow." }
+    if i == 20u64 { return "The story arc is clear, just the numbers need a second look." }
+    if i == 21u64 { return "Happy to check them before you send it out." }
+    if i == 22u64 { return "You're a lifesaver, talk soon." }
+    "See you at the meeting next week!"
+}
+
+fn omar_text(i: u64) -> str {
+    if i == 0u64 { return "Are you joining the workshop next Tuesday?" }
+    if i == 1u64 { return "Definitely, already blocked the morning." }
+    if i == 2u64 { return "I'll bring printed copies of the architecture sketch." }
+    if i == 3u64 { return "Awesome, let's grab tea beforehand." }
+    if i == 4u64 { return "Room 4B is reserved from 9:30 to noon." }
+    if i == 5u64 { return "There is a projector on a cart we can borrow." }
+    if i == 6u64 { return "Should I prepare the demo laptop with the latest build?" }
+    if i == 7u64 { return "Yes please, and a backup copy on a USB stick." }
+    if i == 8u64 { return "The wifi in that room can be a bit slow." }
+    if i == 9u64 { return "I'll download the sample data in advance." }
+    if i == 10u64 { return "The whiteboard markers are usually missing too." }
+    if i == 11u64 { return "I'll pick up a fresh set on Monday." }
+    if i == 12u64 { return "Thanks. How many people are coming?" }
+    if i == 13u64 { return "Twelve so far, including two from the platform team." }
+    "Great, I'll bring the projector too."
+}
+
+fn book_text(i: u64) -> str {
+    if i == 0u64 { return "Halfway through Piranesi and completely hooked." }
+    if i == 1u64 { return "Wait until you get to part four." }
+    if i == 2u64 { return "The atmosphere in those halls is unforgettable." }
+    if i == 3u64 { return "The footnotes are half the fun for me." }
+    if i == 4u64 { return "I read it in two sittings, could not stop." }
+    if i == 5u64 { return "The statues feel like characters of their own." }
+    if i == 6u64 { return "Any votes for our January pick yet?" }
+    if i == 7u64 { return "Maybe something shorter for the holidays." }
+    if i == 8u64 { return "I nominate a collection of short stories." }
+    if i == 9u64 { return "Let's each bring one suggestion to the next meeting." }
+    if i == 10u64 { return "I have a mystery set in a lighthouse on my shelf." }
+    if i == 11u64 { return "It's about 280 pages, perfect for a busy month." }
+    if i == 12u64 { return "That sounds like a nice change of pace." }
+    if i == 13u64 { return "I'd second the lighthouse one." }
+    if i == 14u64 { return "Should we meet in person or keep the video call?" }
+    if i == 15u64 { return "The café on the corner has a quiet back room." }
+    if i == 16u64 { return "I can ask them if we can reserve it for two hours." }
+    if i == 17u64 { return "They usually say yes on a weekday evening." }
+    if i == 18u64 { return "Let's aim for the second Thursday of the month." }
+    if i == 19u64 { return "That works for me, I'll add it to the shared calendar." }
+    if i == 20u64 { return "Has anyone finished the reading guide for this month?" }
+    if i == 21u64 { return "Almost, I just need the discussion questions." }
+    if i == 22u64 { return "The question about the house being alive is a good one." }
+    if i == 23u64 { return "I also liked the part about the statues' names." }
+    if i == 24u64 { return "Let's start with those two on Thursday." }
+    if i == 25u64 { return "I'll print a few copies of the questions." }
+    if i == 26u64 { return "I can bring snacks and a thermos of tea." }
+    if i == 27u64 { return "Perfect, I'll bring the bookmarks I made." }
+    if i == 28u64 { return "Looking forward to it, it's been a while since we met." }
+    if i == 29u64 { return "Let's also pick the February book that night." }
+    if i == 30u64 { return "Good idea, we can vote between three options." }
+    "Finished Piranesi — what are we reading next?"
+}
+
+fn core_text(i: u64) -> str {
+    let m = i % 24u64
+    if m == 0u64 { return "Morning, the nightly build is green again." }
+    if m == 1u64 { return "The flaky renderer test passed three runs in a row." }
+    if m == 2u64 { return "I fixed the timing assumption in the layout spec." }
+    if m == 3u64 { return "Nice, that was the last one on the board." }
+    if m == 4u64 { return "Windows CI is queued, should finish in ten minutes." }
+    if m == 5u64 { return "The new cache key shaved two minutes off the build." }
+    if m == 6u64 { return "Let's keep an eye on the release job tonight." }
+    if m == 7u64 { return "Android packaging ran clean on the emulator." }
+    if m == 8u64 { return "I updated the docs for the new project flag." }
+    if m == 9u64 { return "Thanks. Did the screenshots regenerate too?" }
+    if m == 10u64 { return "Yes, all five targets, they look right." }
+    if m == 11u64 { return "The Linux ones are pixel-identical to last week." }
+    if m == 12u64 { return "Great. Any blockers for the release notes?" }
+    if m == 13u64 { return "Just the version bump in the server banner." }
+    if m == 14u64 { return "I pushed that, it reads 0.1.1 now." }
+    if m == 15u64 { return "Perfect. Let's review the changelog together at three." }
+    if m == 16u64 { return "I'll add the packaging fix to the list." }
+    if m == 17u64 { return "Also the docs search improvement from yesterday." }
+    if m == 18u64 { return "Good. Anything else that needs a mention?" }
+    if m == 19u64 { return "The Retina screenshot fix, people asked about that." }
+    if m == 20u64 { return "Added it, and linked the issue." }
+    if m == 21u64 { return "Nice. Let's close the milestone after the review." }
+    if m == 22u64 { return "I'll prepare the release branch once it's green." }
+    "Release notes are drafted for next week."
+}
+
+fn family_text(i: u64) -> str {
+    let m = i % 24u64
+    if m == 0u64 { return "Anyone bringing dessert on Sunday?" }
+    if m == 1u64 { return "We'll bake the lemon olive oil cake!" }
+    if m == 2u64 { return "Mom says dinner is at 6 sharp." }
+    if m == 3u64 { return "I can pick up sparkling water and figs." }
+    if m == 4u64 { return "Don't forget the board games this time." }
+    if m == 5u64 { return "I'll bring the new card game we tried at the cabin." }
+    if m == 6u64 { return "Should I bring my folding table for the extra seats?" }
+    if m == 7u64 { return "Yes please, we're eight now with the cousins." }
+    if m == 8u64 { return "I'll make a big pot of lentil soup to start." }
+    if m == 9u64 { return "That sounds perfect for a chilly evening." }
+    if m == 10u64 { return "Do we need more chairs?" }
+    if m == 11u64 { return "I can borrow two from the neighbours." }
+    if m == 12u64 { return "That would help a lot, thank you." }
+    if m == 13u64 { return "I'll set the table when I arrive around five." }
+    if m == 14u64 { return "I can pick up the cake if the bakery is open." }
+    if m == 15u64 { return "Let's order one ahead, they sell out on Sundays." }
+    if m == 16u64 { return "I'll call them this afternoon and confirm." }
+    if m == 17u64 { return "The lemon cake with mascarpone is their best." }
+    if m == 18u64 { return "My mouth is watering already." }
+    if m == 19u64 { return "I'll bring a bottle of red and one of white." }
+    if m == 20u64 { return "Is anyone driving back late? I can give a lift." }
+    if m == 21u64 { return "I might take you up on that." }
+    if m == 22u64 { return "I'll bring some leftovers for Monday too." }
+    "See you all on Sunday at 6!"
+}
+
+fn chat_text(chat_id: u64, i: u64) -> str {
+    if chat_id == 0u64 { return alex_text(i) }
+    if chat_id == 1u64 { return eng_text(i) }
+    if chat_id == 2u64 { return maya_text(i) }
+    if chat_id == 3u64 { return design_text(i) }
+    if chat_id == 4u64 { return tokyo_text(i) }
+    if chat_id == 5u64 { return sara_text(i) }
+    if chat_id == 6u64 { return release_text(i) }
+    if chat_id == 7u64 { return yuki_text(i) }
+    if chat_id == 8u64 { return omar_text(i) }
+    if chat_id == 9u64 { return book_text(i) }
+    if chat_id == 10u64 { return core_text(i) }
+    family_text(i)
+}
+
+fn author_name(chat_id: u64, i: u64) -> str {
+    if chat_id == 0u64 { return "Alex" }
+    if chat_id == 2u64 { return "Maya" }
+    if chat_id == 5u64 { return "Sara" }
+    if chat_id == 7u64 { return "Yuki" }
+    if chat_id == 8u64 { return "Omar" }
+    let m = (i / 2u64) % 5u64
+    if m == 0u64 { return "Alex" }
+    if m == 1u64 { return "Maya" }
+    if m == 2u64 { return "Yuki" }
+    if m == 3u64 { return "Omar" }
+    "Sara"
+}
+
+fn pad2(n: u64) -> str {
+    if n < 10u64 { "0${n}" } else { "${n}" }
+}
+
+fn msg_time(i: u64, total: u64, end_h: u64, end_m: u64) -> str {
+    // Chronological minutes ending at the chat's latest timestamp.
+    let end_min = end_h * 60u64 + end_m
+    let step = if total > 200u64 { 2u64 } else { 4u64 }
+    let back = (total - 1u64 - i) * step
+    let mins_in_day = (end_min + 1440u64 - (back % 1440u64)) % 1440u64
+    let h = mins_in_day / 60u64
+    let m = mins_in_day % 60u64
+    "${pad2(h)}:${pad2(m)}"
+}
+
+fn chat_end_hm(chat_id: u64) -> (u64, u64) {
+    if chat_id == 0u64 { return (9u64, 42u64) }
+    if chat_id == 1u64 { return (9u64, 41u64) }
+    if chat_id == 2u64 { return (9u64, 18u64) }
+    if chat_id == 3u64 { return (8u64, 55u64) }
+    if chat_id == 4u64 { return (21u64, 14u64) }
+    if chat_id == 5u64 { return (18u64, 30u64) }
+    if chat_id == 6u64 { return (8u64, 15u64) }
+    if chat_id == 7u64 { return (14u64, 50u64) }
+    if chat_id == 8u64 { return (16u64, 22u64) }
+    if chat_id == 9u64 { return (20u64, 5u64) }
+    if chat_id == 10u64 { return (17u64, 40u64) }
+    (19u64, 10u64)
+}
+
+// Bubble vertical padding (18) + meta line (14) + gap (3) + row padding (8).
+const ROW_BASE_H: f32 = 43.0
+// Body line pitch; the body font pins it so rows measure the same on every platform.
+const ROW_LINE_H: f32 = 20.0
+// A 14 pt body glyph advances about 6.8 pt, and a bubble caps at 480 pt with 14 pt padding a side.
+const GLYPH_W: f32 = 6.8
+const BUBBLE_INNER_MAX: f32 = 452.0
+
+// Text column a bubble wraps at: the thread width less the timeline's 16 pt side padding and the
+// bubble's own 14 pt padding, capped by the bubble's 480 pt max width.
+fn wrap_width(win_w: f32, wide: bool) -> f32 {
+    let thread_w = if wide { win_w - 301.0 } else { win_w }
+    let inner = thread_w - 60.0
+    if inner < 80.0 { 80.0 } else if inner > BUBBLE_INNER_MAX { BUBBLE_INNER_MAX } else { inner }
+}
+
+// First guess at a row's text width in 6.8 pt Latin glyphs: a one- or two-byte grapheme counts
+// as one, a three- or four-byte one (CJK, kana, Hangul, symbols) as two. Layout then measures the
+// realized rows and replaces these heights with theirs.
+fn text_units(body: str) -> u64 {
+    let units = 0u64
+    let at = 0u64
+    while at < body.len {
+        let next = std.text.next_grapheme(body, at)
+        if next - at >= 3u64 { units += 2u64 } else { units += 1u64 }
+        at = next
+    }
+    units
+}
+
+fn line_count(units: u64, wrap_w: f32) -> u64 {
+    let per = (wrap_w / GLYPH_W).to_u64()
+    if per == 0u64 { return 1u64 }
+    if units <= per { return 1u64 }
+    (units + per - 1u64) / per
+}
+
+fn estimate_row_h(body: str, wrap_w: f32) -> f32 {
+    ROW_BASE_H + ROW_LINE_H * line_count(text_units(body), wrap_w).to_f32()
+}
+
+fn build_messages(chat_id: u64, count: u64, wrap_w: f32) -> Vec<MsgItem> {
+    let out: Vec<MsgItem> = []
+    let hm = chat_end_hm(chat_id)
+    for i in 0..count {
+        let from_me = (i % 3u64) == 0u64
+        let body = chat_text(chat_id, i)
+        let est_h = estimate_row_h(body, wrap_w)
+        out.push(MsgItem {
+            id: i + 1u64
+            from_me
+            author: if from_me { "You" } else { author_name(chat_id, i) }
+            time: msg_time(i, count, hm.0, hm.1)
+            body: move body
+            est_h
+        })
+    }
+    move out
+}
+
+fn preview_of(text: str) -> str {
+    let end = 0u64
+    for _step in 0..38 {
+        if end >= text.len { break }
+        end = std.text.next_grapheme(text, end)
+    }
+    if end < text.len { return "${text[0..end]}…" }
+    text.clone()
+}
+
+fn seed_chats() -> Vec<Chat> {
+    let chats: Vec<Chat> = []
+    chats.push(Chat { id: 0u64, name: "Alex Chen", initials: "AC", accent: 0x3b82f6u32, unread: 0u64, time: "09:42", count: 20u64, preview: preview_of("See you at the corner café in 10 mins.") })
+    chats.push(Chat { id: 1u64, name: "Engineering", initials: "EN", accent: 0x10b981u32, unread: 3u64, time: "09:41", count: 10000u64, preview: preview_of(eng_text(9999u64)) })
+    chats.push(Chat { id: 2u64, name: "Maya Patel", initials: "MP", accent: 0xf59e0bu32, unread: 1u64, time: "09:18", count: 48u64, preview: preview_of("Looks clean now, pushed the updated icons.") })
+    chats.push(Chat { id: 3u64, name: "Design Review", initials: "DR", accent: 0xec4899u32, unread: 0u64, time: "08:55", count: 64u64, preview: preview_of("Updated mockups are ready for tomorrow's sync.") })
+    chats.push(Chat { id: 4u64, name: "Tokyo Trip 2027", initials: "TT", accent: 0x8b5cf6u32, unread: 2u64, time: "Yesterday", count: 36u64, preview: preview_of("Booked the flight into Haneda for May 12.") })
+    chats.push(Chat { id: 5u64, name: "Sara Lindqvist", initials: "SL", accent: 0x06b6d4u32, unread: 0u64, time: "Yesterday", count: 18u64, preview: preview_of("Sending the draft contract after lunch.") })
+    chats.push(Chat { id: 6u64, name: "Release Ops", initials: "RO", accent: 0xf97316u32, unread: 0u64, time: "Mon", count: 120u64, preview: preview_of("EU canary finished rolling at 08:15.") })
+    chats.push(Chat { id: 7u64, name: "Yuki Tanaka", initials: "YT", accent: 0x14b8a6u32, unread: 0u64, time: "Mon", count: 24u64, preview: preview_of("See you at the meeting next week!") })
+    chats.push(Chat { id: 8u64, name: "Omar Hassan", initials: "OH", accent: 0x6366f1u32, unread: 0u64, time: "Sun", count: 15u64, preview: preview_of("Great, I'll bring the projector too.") })
+    chats.push(Chat { id: 9u64, name: "Book Club", initials: "BC", accent: 0x84cc16u32, unread: 0u64, time: "Dec 22", count: 32u64, preview: preview_of("Finished Piranesi — what are we reading next?") })
+    chats.push(Chat { id: 10u64, name: "Hemo Core", initials: "HC", accent: 0xe11d48u32, unread: 0u64, time: "Dec 21", count: 72u64, preview: preview_of("Release notes are drafted for next week.") })
+    chats.push(Chat { id: 11u64, name: "Family", initials: "FM", accent: 0xa855f7u32, unread: 0u64, time: "Dec 19", count: 48u64, preview: preview_of("See you all on Sunday at 6!") })
+    move chats
+}
+
+fn ensure_chat_loaded(mut c: Chat, view_h: f32, wrap_w: f32) {
+    if !c.loaded {
+        c.messages = build_messages(c.id, c.count, wrap_w)
+        c.loaded = true
+    }
+    if c.vlist.len() == 0u64 && c.messages.len() > 0u64 {
+        c.vlist = make_vlist(c, view_h)
+    }
+}
+
+// Re-estimates every loaded row for a new text column, keeping the tail pinned or the row at
+// the viewport's top and its offset there. Measured heights replace the estimates after layout
+// without moving that row.
+fn reflow_chat(mut c: Chat, view_h: f32, wrap_w: f32) {
+    if !c.loaded || c.messages.len() == 0u64 { return }
+    let vl = c.vlist
+    let at_tail = vl.len() == 0u64 || vl.offset() + vl.view >= vl.rows.total()
+    let at = vl.shown()
+    let anchor = at.anchor
+    let within = 0i64 - ui.engine.units(at.top)
+    for i in 0..c.messages.len() {
+        c.messages[i].est_h = estimate_row_h(c.messages[i].body, wrap_w)
+    }
+    c.vlist = make_vlist(c, view_h)
+    if !at_tail {
+        let y = c.vlist.rows.top(anchor) + within
+        let _ = c.vlist.scroll_to(y)
+    }
+}
+
+fn make_vlist(c: Chat, view_h: f32) -> ui.VList {
+    let n = c.messages.len()
+    let hs: Vec<i64> = []
+    let heads: Vec<bool> = []
+    for i in 0..n {
+        hs.push(ui.engine.units(c.messages[i].est_h))
+        heads.push(false)
+    }
+    let cap = n + 256u64
+    let vl = ui.VList.from(cap, 0u64, hs, heads, view_h, 240.0)
+    // Anchor at bottom (latest messages visible).
+    let _ = vl.scroll_to(vl.rows.total())
+    move vl
+}
+
+// Retunes a list to a new viewport height, keeping the tail pinned when it was showing the latest row.
+fn retune_vlist(mut vl: ui.VList, view_h: f32) {
+    if vl.len() == 0u64 { return }
+    let at_tail = vl.offset() + vl.view >= vl.rows.total()
+    vl.view = ui.engine.height_units(view_h)
+    if at_tail { let _ = vl.scroll_to(vl.rows.total()) } else { let _ = vl.scroll_to(vl.offset()) }
+}
+
+fn chat_matches(c: Chat, query: str) -> bool {
+    let q = std.text.trim_view(query)
+    if q.len == 0u64 { return true }
+    if (try std.text.find_fold_from(c.name, q, 0u64)).is_ok() { return true }
+    if (try std.text.find_fold_from(c.preview, q, 0u64)).is_ok() { return true }
+    if c.loaded {
+        for m in c.messages {
+            if (try std.text.find_fold_from(m.body, q, 0u64)).is_ok() { return true }
+        }
+    }
+    false
+}

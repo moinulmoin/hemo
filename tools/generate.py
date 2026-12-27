@@ -46,7 +46,7 @@ def descriptor(src):
     return d
 
 
-def bindings(d, source):
+def bindings(d, source, sync_measured=False):
     fields = d.get("editors", [])
     session = f's.{d["session"]} = session' if "session" in d else ""
     focus = f's.{d["focus"]}' if "focus" in d else "false"
@@ -89,6 +89,8 @@ def bindings(d, source):
     yield '}'
     msg = 'Field(index, change.clone())' if len(fields) > 1 else 'Edit(change.clone())'
     yield f'fn editor_message(index: u64, change: Edit) -> Msg {{ .Host(.{msg}) }}'
+    if not sync_measured:
+        yield 'fn sync_measured(mut _s: State, _decl: ui.engine.Decl, _laid: ui.engine.Laid) -> bool { false }'
 
 
 def assemble(src, dest, target, mode):
@@ -219,7 +221,8 @@ def generate(src, app, target, mode, d, runtime):
         require(not source.name.startswith(("-", ".")) and "\n" not in source.name, f"invalid source name: {source.name}")
         reserved.add(source.name.casefold())
         shutil.copy2(source, app)
-    generated = bindings(d, (app / "app.blood").read_text())
+    sync_measured = any(re.search(r"^\s*(?:pub\s+)?fn\s+sync_measured\s*\(", p.read_text(), re.M) for p in app_sources(src))
+    generated = bindings(d, (app / "app.blood").read_text(), sync_measured)
     (app / "bindings.blood").write_text("\n".join(generated) + "\n")
     if mode == "dev":
         subprocess.run([sys.executable, "agent/generate.py", src, app], check=True)
