@@ -1,0 +1,216 @@
+name: Messages rivals build and behaviour
+
+on:
+  workflow_dispatch:
+    inputs:
+      platforms:
+        description: "Comma-separated platforms to run (linux,macos)"
+        required: false
+        default: "linux,macos"
+        type: string
+      apps:
+        description: "Comma-separated apps to test (hemo,electron,tauri,flutter)"
+        required: false
+        default: "hemo,electron,tauri,flutter"
+        type: string
+  push:
+    branches: [main]
+    paths:
+      - 'bench/messages/**'
+      - '.github/workflows/messages-rivals.yml'
+  pull_request:
+    paths:
+      - 'bench/messages/**'
+      - '.github/workflows/messages-rivals.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: Messages rivals (Linux)
+    if: github.event_name != 'workflow_dispatch' || contains(inputs.platforms, 'linux')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            bench/messages/tauri -> target
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            clang clang-19 lld-19 patchelf pkg-config curl unzip zip tar xz-utils patch \
+            libcurl4-openssl-dev libwayland-dev libwayland-bin wayland-protocols \
+            libxcb1-dev 'libxcb-*-dev' libxkbcommon-dev libxkbcommon-x11-dev \
+            libx11-dev libxext-dev libxrender-dev libxi-dev libxcursor-dev \
+            libxinerama-dev libxrandr-dev libxss-dev libxtst-dev \
+            libfreetype-dev libharfbuzz-dev libfontconfig-dev \
+            libibus-1.0-dev libatk-bridge2.0-dev libgtk-3-dev \
+            xdotool xvfb openbox dbus-x11 x11-utils imagemagick \
+            mesa-vulkan-drivers vulkan-tools mesa-utils libvulkan1 \
+            fonts-dejavu-core fonts-noto-cjk \
+            libwebkit2gtk-4.1-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev \
+            libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev \
+            libnss3 libgbm1 libasound2t64 libxdamage1 libxcomposite1 libxrandr2 \
+            libcairo2 libpango-1.0-0 libcups2 libdrm2 \
+            cmake ninja-build liblzma-dev libstdc++-12-dev libarchive-tools
+
+      - name: Install Python dependencies
+        run: python3 -m pip install psutil mss
+
+      - name: Install Flutter 3.50.4
+        run: |
+          curl -fsSL \
+            https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_3.50.4-stable.tar.xz \
+            -o /tmp/flutter.tar.xz
+          tar -xJf /tmp/flutter.tar.xz -C "$HOME"
+          echo "$HOME/flutter/bin" >> "$GITHUB_PATH"
+          "$HOME/flutter/bin/flutter" config --enable-linux-desktop
+          "$HOME/flutter/bin/flutter" precache --linux
+
+      - name: Install Hemo toolchain
+        run: bash install
+
+      - name: Generate dataset assets
+        run: python3 bench/messages/gen_assets.py
+
+      - name: Build hemo
+        continue-on-error: true
+        run: bash tools/build linux release examples/messages
+
+      - name: Build electron
+        continue-on-error: true
+        run: cd bench/messages/electron && npm ci && npm run build
+
+      - name: Build tauri
+        continue-on-error: true
+        run: cd bench/messages/tauri && cargo build --release --locked
+
+      - name: Build flutter
+        continue-on-error: true
+        run: |
+          cd bench/messages/flutter
+          python3 prepare.py
+          cd generated
+          flutter build linux --release
+
+      - name: Run shared behaviour test
+        env:
+          APPS: ${{ github.event_name == 'workflow_dispatch' && inputs.apps || 'hemo,electron,tauri,flutter' }}
+          MACHINE: github-ubuntu-24.04-${{ runner.arch }}
+        run: |
+          xvfb-run -a -s '-screen 0 1280x800x24' dbus-run-session -- bash -c '
+            openbox >/dev/null 2>&1 &
+            sleep 0.8
+            python3 bench/messages/behaviour.py --platform linux --apps "$APPS" \
+              --out behaviour-linux.json --markdown behaviour-linux.md \
+              --shots behaviour-shots/linux --machine "$MACHINE"
+          '
+
+      - name: Upload behaviour results (Linux)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: messages-behaviour-linux
+          path: |
+            behaviour-linux.json
+            behaviour-linux.md
+            behaviour-shots/linux
+          if-no-files-found: warn
+
+  macos:
+    name: Messages rivals (macOS)
+    if: github.event_name != 'workflow_dispatch' || contains(inputs.platforms, 'macos')
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            bench/messages/tauri -> target
+
+      - name: Install Python dependencies
+        run: python3 -m pip install psutil mss pyobjc-framework-Quartz
+
+      - name: Install Flutter 3.50.4
+        run: |
+          curl -fsSL \
+            https://storage.googleapis.com/flutter_infra_release/releases/stable/macos/flutter_macos_3.50.4-stable.zip \
+            -o /tmp/flutter.zip
+          unzip -q /tmp/flutter.zip -d "$HOME"
+          echo "$HOME/flutter/bin" >> "$GITHUB_PATH"
+          "$HOME/flutter/bin/flutter" config --enable-macos-desktop
+          "$HOME/flutter/bin/flutter" precache --macos
+
+      - name: Install Hemo toolchain
+        run: bash install
+
+      - name: Generate dataset assets
+        run: python3 bench/messages/gen_assets.py
+
+      - name: Build hemo
+        continue-on-error: true
+        run: bash tools/build macos release examples/messages
+
+      - name: Build electron
+        continue-on-error: true
+        run: cd bench/messages/electron && npm ci && npm run build
+
+      - name: Build tauri
+        continue-on-error: true
+        run: cd bench/messages/tauri && cargo build --release --locked
+
+      - name: Build flutter
+        continue-on-error: true
+        run: |
+          cd bench/messages/flutter
+          python3 prepare.py
+          cd generated
+          flutter build macos --release
+
+      - name: Run shared behaviour test
+        env:
+          APPS: ${{ github.event_name == 'workflow_dispatch' && inputs.apps || 'hemo,electron,tauri,flutter' }}
+          MACHINE: github-macos-15-${{ runner.arch }}
+        run: |
+          python3 bench/messages/behaviour.py --platform macos --apps "$APPS" \
+            --out behaviour-macos.json --markdown behaviour-macos.md \
+            --shots behaviour-shots/macos --machine "$MACHINE"
+
+      - name: Upload behaviour results (macOS)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: messages-behaviour-macos
+          path: |
+            behaviour-macos.json
+            behaviour-macos.md
+            behaviour-shots/macos
+          if-no-files-found: warn

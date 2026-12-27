@@ -41,16 +41,16 @@ All four apps generate the exact same deterministic dataset locally at startup (
   | 7 | `Yuki Tanaka` | 24 | `YT` | 0 | `Mon` |
   | 8 | `Omar Hassan` | 15 | `OH` | 0 | `Sun` |
   | 9 | `Book Club` | 32 | `BC` | 0 | `Dec 22` |
-  | 10 | `Hemo Core` | 80 | `HC` | 0 | `Dec 21` |
-  | 11 | `Family` | 40 | `FM` | 0 | `Dec 19` |
+  | 10 | `Hemo Core` | 72 | `HC` | 0 | `Dec 21` |
+  | 11 | `Family` | 48 | `FM` | 0 | `Dec 19` |
 
   `Engineering` is row `1` in the sidebar and holds the 10,000 messages; opening it renders the latest messages first.
 
 - **Message corpus** (realistic per-chat conversations, deterministic):
   - **No visible `(#N)` suffixes** in message text, **no duplicate previews** across the 12 sidebar chats, **no benchmark/meta self-references**, and **chronological timestamps** ending at each chat's latest sidebar timestamp.
   - Each message row carries a stable id exposed in the UI node/accessibility key (`msg-${m.id}`).
-  - `Engineering` cycles 16 realistic varied-length templates (`i % 16`): short and long English prose, accented Latin (French, Spanish, German), Greek, Cyrillic, and the symbols `✓`, `♻` and `⚠`. Right-to-left text (Arabic, Hebrew) is **not supported yet** and is left out of the shared dataset until it renders correctly on every target; CJK text (Japanese, Korean) returns once the Linux measurer and painter agree on fallback fonts.
-  - The other 11 chats each have their own distinct 6-line conversation script and unique sidebar preview.
+  - `Engineering` cycles 40 realistic varied-length templates (`i % 40`, matching `examples/messages/data.blood`): short and long English prose, accented Latin (French, Spanish, German), Greek, Cyrillic, and the symbols `✓`, `♻` and `⚠`. Right-to-left text (Arabic, Hebrew) is **not supported yet** and is left out of the shared dataset until it renders correctly on every target; CJK text (Japanese, Korean) returns once the Linux measurer and painter agree on fallback fonts.
+  - The other 11 chats each have their own distinct conversation script (15 to 64 lines, cycling when the chat has more messages) and unique sidebar preview. `bench/messages/gen_dataset.py` extracts the exact lines, timestamps, authors and previews from `examples/messages/data.blood` into `dataset.json`; `gen_assets.py` turns that into `web/dataset.js` and `flutter/lib/dataset.dart`.
   - `sender`: `i % 3 == 0` is outgoing (`me`), else incoming (`them`).
   - `author`: for direct chats uses the contact's first name; for group chats cycles `["Alex", "Maya", "Yuki", "Omar", "Sara"]` by `(i / 2) % 5`.
   - Same templates and per-chat scripts verbatim in Hemo, Electron, Tauri, and Flutter.
@@ -60,8 +60,8 @@ All four apps generate the exact same deterministic dataset locally at startup (
 1. **Chat list**: Displays all 12 conversations with initials avatar, title, last timestamp, last message preview (truncated), and unread badge. Clicking a conversation opens it (and clears its unread badge).
 2. **10,000-message chat**: Proper **list virtualization** in every framework:
    - Hemo: `ui.VList` + `v.list(...)` (Fenwick tree, O(log N) seeks, only visible window + overscan declared).
-   - Electron / Tauri: windowed virtual scroller (absolute-positioned visible slice + measured height cache / ResizeObserver or an estimate replaced by measured heights, keeping only visible rows + overscan in the DOM).
-   - Flutter: `ListView.builder` (lazy SliverChildBuilderDelegate with variable heights, reverse or jumped to bottom).
+   - Electron / Tauri: windowed virtual scroller (Fenwick tree of row heights, absolute-positioned visible slice + measured height replacement, keeping only visible rows + overscan in the DOM).
+   - Flutter: Fenwick tree of row heights with a measured-height window (visible slice + overscan positioned in a scrollable, realized rows take their measured heights).
    - Rows are laid out at **measured heights**, not a fixed estimate: the first frame may use estimates, then realized rows take their measured heights and the layout is corrected. Opening a chat shows the newest message with its last line fully above the composer, never clipped behind it.
 3. **Sending**: Bottom composer text input + `Send` button (and Enter key). Appends an outgoing message, clears the input, keeps scroll anchored to the bottom, and updates the sidebar preview. Each conversation's timestamps advance one minute per send.
 4. **Drafts**: Each conversation keeps its own unsent draft. Switching chats swaps the composer text; sending clears only the active conversation's draft.
