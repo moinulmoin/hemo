@@ -18,12 +18,20 @@ input and pixel observation. No cold-cache eviction or GPU allocation counter.
 |---|---:|---:|---:|---:|---|
 | Warm median ms | 242.3 | 652.1 | 545.8 | 1208.8 | Hemo |
 | Warm p95 ms | 250.7 | 689.9 | 599.9 | 1307.0 | Hemo |
-| ZIP bytes | 739831 | 1618309 | 158522178 | 11487799 | Hemo |
-| Unpacked bytes | 1757696 | 4256768 | 375018437 | 27593848 | Hemo |
+| ZIP bytes | 739831 | 1129616 | 158522178 | 11487799 | Hemo |
+| Unpacked bytes | 1757696 | 2727936 | 375018437 | 27593848 | Hemo |
 | Private bytes, MiB | 137.1 | 158.6 | 180.9 | 107.6 | Flutter |
 | CPU, % of one core | 0 | 0.312 | 0.624 | 0 | Hemo / Flutter |
 | Visible change median ms | 16.68 | 16.77 | 16.73 | 16.64 | Flutter |
 | Visible change p95 ms | 17.18 | 50.03 | 49.94 | 17.18 | Hemo / Flutter rounded |
+
+Tauri package sizes use the release profile's `opt-level = "z"` and replace
+an earlier `1,618,309` ZIP / `4,256,768` unpacked build without that setting,
+which is what [raw/windows.jsonl](raw/windows.jsonl) records. Tauri's other
+rows in this table were measured on that earlier build and were not rerun. On
+the same hosted Windows runner, `opt-level = "s"` gave `1,279,114` ZIP /
+`3,140,096` unpacked, and the default build gave `1,618,310` ZIP / `4,256,768`
+unpacked.
 
 One idle sample after 30 seconds; zero CPU means below counter resolution.
 Private committed memory is not resident memory. One two-second scroll trace
@@ -34,11 +42,13 @@ phone fixtures, not entries in this desktop run.
 
 ### Windows fairness audit
 
-* All three measured rival ZIP SHA-256 hashes match the [Windows build
+* All three measured rival ZIP SHA-256 hashes in [raw/windows.jsonl](raw/windows.jsonl) match the [Windows build
   job](https://github.com/moinulmoin/hemo/actions/runs/52011687967/job/160815318209)
   artifacts. Flutter used `flutter build windows --release` (x64 `Release`,
-  AOT `data/app.so`); Tauri used locked `cargo build --release` (optimized,
-  LTO); Electron packaged the win32-x64 production runtime with ASAR.
+  AOT `data/app.so`); Tauri used locked `cargo build --release` (optimized with
+  LTO, default `opt-level = 3` at that revision; the current `Cargo.toml` sets
+  `"z"` and the package rows above use that size-probe build); Electron
+  packaged the win32-x64 production runtime with ASAR.
   None used a debug server. Hemo used [this release build](https://github.com/moinulmoin/hemo/actions/runs/52012377227).
 * Extraction, profile directory creation, calibration sleeps, priming and
   teardown are outside each timed interval. All four reuse per-app local
@@ -129,14 +139,21 @@ Mac conclusions. Earlier exact-pixel probes timed out and are excluded.
 |---|---:|---:|---:|---:|---|
 | Warm median ms | 395.7 | 2146.6 | 696.0 | 500.3 | Hemo |
 | Warm p95 ms | 524.7 | 3064.4 | 812.0 | 661.1 | Hemo |
-| ZIP bytes | 671041 | 1532608 | 120323986 | 17170891 | Hemo |
-| Unpacked bytes | 1367306 | 3842768 | 265117316 | 42221127 | Hemo |
+| ZIP bytes | 671041 | 1192561 | 120323986 | 17170891 | Hemo |
+| Unpacked bytes | 1367306 | 2334000 | 265117316 | 42221127 | Hemo |
 | Clean build s | 27.85 | 158.88 | 2.78 | 97.73 | Electron |
 | Label edit s | 16.25 | 76.59 | 2.24 | 53.57 | Electron |
 | Visible change median ms | 16.81 | 17.41 | 16.14 | 17.09 | Electron |
 | Visible change p95 ms | 27.99 | 29.95 | 31.56 | 31.34 | Hemo |
 | CPU, % of one core | 0.153 | — | 1.080 | 0.366 | Incomplete |
 | Sum of RSS, bytes | 86851584 | — | 341884928 | 111116288 | Incomplete |
+
+Tauri package sizes use `opt-level = "z"` and replace an earlier `1,532,608`
+ZIP / `3,842,768` unpacked build without that setting, which
+[raw/macos.jsonl](raw/macos.jsonl) records. Tauri's timing and memory rows in
+this table were measured on that earlier build and were not rerun. On the same
+hosted macOS runner, `opt-level = "s"` gave `1,293,561` ZIP / `3,102,896`
+unpacked, and the default build gave `1,532,609` ZIP / `3,842,768` unpacked.
 
 WebKit helper accounting was unavailable. Only Flutter exposed unique memory;
 RSS double-counts shared pages. No cold-cache or GPU memory data.

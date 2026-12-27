@@ -11,6 +11,7 @@ tauri = "2"
 tempfile = "3"
 
 [profile.release]
+opt-level = "z"
 codegen-units = 1
 lto = true
 panic = "abort"

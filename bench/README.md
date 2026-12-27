@@ -16,7 +16,8 @@ restoration. Do not publish VM, simulator or software-rendered numbers.
 
 * Tauri 2.13.1: install the Tauri v2 desktop prerequisites and stable Rust.
   `cd tauri && cargo build --release --locked` → `target/release/notes`.
-  Requires the OS webview (WebKitGTK 4.1, WKWebView or WebView2).
+  The release profile uses `opt-level = "z"`, LTO, `panic = "abort"` and
+  `strip`. Requires the OS webview (WebKitGTK 4.1, WKWebView or WebView2).
 * Electron 45.8.2: Node 24, `cd electron && npm ci && npm run build` →
   `dist/Notes-<os>-<arch>/`. Includes Chromium. Both web apps package the
   same vanilla DOM UI with separate native persistence bridges.
