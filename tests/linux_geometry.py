@@ -1,5 +1,6 @@
 #!/usr/bin/python3
 import os
+import statistics
 import subprocess
 import sys
 import time
@@ -14,6 +15,7 @@ shots.mkdir(parents=True, exist_ok=True)
 theme = "org.gnome.desktop.interface"
 
 CONTENT = " ".join(["iiiiiiiiii 日本語日本語 😀😀 end"] * 4)
+LONG_CONTENT = "".join(f"line{i:04} abcdefghij 日本語 🫠 text in a very long note. " for i in range(400))
 XS = [24, 56, 96, 140, 190, 250, 310, 380]
 
 pid = None
@@ -50,13 +52,15 @@ def read_text():
     return editor().queryText().getText(0, -1)
 
 
-def open_notes(scale):
+def open_notes(scale, extra_env=None):
     global pid, win
     subprocess.run(["xrdb", "-merge"], input="Xft.dpi: %d\n" % int(96 * scale), text=True, check=True)
     run = TemporaryDirectory()
     os.chdir(run.name)
     env = os.environ.copy()
     env["APP_FILES_DIR"] = run.name
+    if extra_env:
+        env.update(extra_env)
     pid = Popen([exe], env=env, stdout=DEVNULL, stderr=DEVNULL)
     win = cmd("xdotool", "search", "--sync", "--onlyvisible", "--name", "^Notes$").splitlines()[-1]
     cmd("xdotool", "windowactivate", "--sync", win)
@@ -200,6 +204,50 @@ def check_scale(scale):
         close_notes(run)
 
 
+def check_typing_shapes():
+    build = TemporaryDirectory()
+    try:
+        library = Path(build.name) / "libhbcount.so"
+        source = Path(__file__).resolve().parent / "hb_shape_count.c"
+        subprocess.run(["clang-19", "-shared", "-fPIC", "-O2", str(source), "-o", str(library), "-ldl"], check=True)
+        count_file = Path(build.name) / "hbcount"
+        count_file.write_bytes(b"\0" * 8)
+        run = open_notes(1, {"LD_PRELOAD": str(library), "HB_COUNT_FILE": str(count_file)})
+        try:
+            obj = editor()
+            edit = obj.queryEditableText()
+            text = obj.queryText()
+            assert edit.setTextContents(LONG_CONTENT)
+            await_value(lambda: read_text() == LONG_CONTENT)
+            time.sleep(1.0)
+            ex, ey, ew, eh = obj.queryComponent().getExtents(pyatspi.WINDOW_COORDS)
+            click(1, ex + 20, ey + 10)
+            cmd("xdotool", "key", "--delay", "30", "ctrl+Home")
+            await_value(lambda: text.caretOffset == 0)
+            time.sleep(.4)
+            shapes = []
+            for i in range(8):
+                fd = os.open(count_file, os.O_RDWR)
+                os.pwrite(fd, b"\0" * 8, 0)
+                os.close(fd)
+                cmd("xdotool", "key", "x")
+                await_value(lambda: text.caretOffset == i + 1)
+                time.sleep(.04)
+                fd = os.open(count_file, os.O_RDONLY)
+                count = int.from_bytes(os.pread(fd, 8, 0), "little")
+                os.close(fd)
+                shapes.append(count)
+                assert read_text() == "x" * (i + 1) + LONG_CONTENT, ("long note text", i)
+            print("typing shapes per key", shapes)
+            assert shapes[0] < 8000, ("first key shaped too much", shapes)
+            assert max(shapes) < 8000, ("key shaped too much", shapes)
+            assert statistics.median(shapes) < 1000, ("median key shapes too high", shapes)
+        finally:
+            close_notes(run)
+    finally:
+        build.cleanup()
+
+
 engine = "xkb:us::eng"
 subprocess.run(["ibus", "engine", engine], check=True)
 previous = cmd("gsettings", "get", theme, "color-scheme")
@@ -207,6 +255,7 @@ try:
     cmd("gsettings", "set", theme, "color-scheme", "prefer-light")
     for scale in (1, 2):
         check_scale(scale)
+    check_typing_shapes()
 finally:
     if pid:
         pid.kill()
