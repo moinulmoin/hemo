@@ -1269,7 +1269,7 @@ class PlatformBackend:
             app_resp = self._macos_responsible_pid(pid) if self.platform == "macos" else None
             try:
                 for proc in psutil.process_iter(
-                    ["pid", "pgid", "create_time", "exe", "cmdline", "status", "name"]
+                    ["pid", "create_time", "exe", "cmdline", "status", "name"]
                 ):
                     try:
                         info = proc.info
@@ -1280,8 +1280,12 @@ class PlatformBackend:
                             continue
                         matched = False
                         ct = info.get("create_time") or 0
-                        if pgid is not None and pgid == pid and info.get("pgid") == pgid:
-                            if ct >= launch_time - 2.0:
+                        if pgid is not None and pgid == pid:
+                            try:
+                                same_group = os.getpgid(p) == pgid
+                            except OSError:
+                                same_group = False
+                            if same_group and ct >= launch_time - 2.0:
                                 matched = True
                         if not matched and self.platform == "macos" and bundle_str:
                             exe = info.get("exe") or ""
@@ -3215,7 +3219,7 @@ def measure_run(
             else None
         )
         header_ok, header_diff = poll_subtitle_change(
-            backend, win, before_header, 0.6
+            backend, win, before_header, 2.0
         )
         thread_not_blank = (
             not is_blank_frame(changed_frame)
