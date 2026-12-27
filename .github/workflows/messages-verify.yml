@@ -1,64 +1,109 @@
-name: Messages 5-platform verify and macOS peak profile
+name: Messages 5-platform verify
 on:
   workflow_dispatch:
   push:
-    branches: [messages-bench]
+    branches: [main]
     paths:
       - 'examples/messages/**'
       - 'hosts/**'
       - 'patches/**'
       - 'pkg/hemo/**'
-      - 'tests/**'
+      - 'tests/messages_shots.py'
+      - 'tests/messages_verify.py'
+      - 'tools/**'
+      - '.github/workflows/messages-verify.yml'
+  pull_request:
+    paths:
+      - 'examples/messages/**'
+      - 'hosts/**'
+      - 'patches/**'
+      - 'pkg/hemo/**'
+      - 'tests/messages_shots.py'
+      - 'tests/messages_verify.py'
+      - 'tools/**'
       - '.github/workflows/messages-verify.yml'
 
 permissions:
   contents: read
 
 jobs:
-  macos:
-    runs-on: macos-15
+  headless:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-19 lld-19 patchelf squashfs-tools pkg-config \
+            libcurl4-openssl-dev libwayland-dev wayland-protocols libxcb1-dev 'libxcb-*-dev' \
+            libxkbcommon-dev libxkbcommon-x11-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev \
+            ibus ibus-hangul libibus-1.0-dev libatk-bridge2.0-dev at-spi2-core
+          echo /usr/bin >> "$GITHUB_PATH"
+      - name: Check the screenshot checker itself
+        run: python3 tests/messages_shots.py --self-test
+      - name: Run the Messages app tests headless
+        run: |
+          bash install
+          tools/build headless release examples/messages
+          ./.hemo/headless/release/messages/Messages
+
+  linux:
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-      - name: Build and screenshot Messages on macOS
+      - name: Install build and desktop dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-19 lld-19 patchelf squashfs-tools pkg-config \
+            libcurl4-openssl-dev libwayland-dev wayland-protocols libxcb1-dev 'libxcb-*-dev' \
+            libxkbcommon-dev libxkbcommon-x11-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev \
+            mesa-vulkan-drivers xvfb xauth openbox dbus-x11 ibus ibus-hangul libibus-1.0-dev \
+            libatk-bridge2.0-dev python3-pyatspi at-spi2-core xdotool xclip fonts-noto-cjk imagemagick
+          echo /usr/bin >> "$GITHUB_PATH"
+      - name: Build and check Messages on Linux
+        env:
+          APP_DIR: examples/messages
+          APP_NAMESPACE: messages
+          APP_NAME: Messages
+        run: |
+          bash install
+          tools/build linux dev examples/messages
+          mkdir -p "$RUNNER_TEMP/shots"
+          xvfb-run -a -s '-screen 0 1280x800x24' dbus-run-session -- bash -c \
+            'openbox >/dev/null 2>&1 & sleep 0.6; python3 tests/messages_verify.py --target linux --shots "$RUNNER_TEMP/shots"'
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always()
+        with:
+          name: linux-shots
+          path: ${{ runner.temp }}/shots/*.png
+          if-no-files-found: warn
+
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Build Messages on macOS
         run: |
           bash install
           tools/build macos release examples/messages
           tools/build macos dev examples/messages
+      - name: Capture and check Messages screenshots on macOS
+        env:
+          APP_DIR: examples/messages
+          APP_NAMESPACE: messages
+          APP_NAME: Messages
+        run: |
           mkdir -p "$RUNNER_TEMP/shots"
-          APP_DIR=examples/messages APP_NAMESPACE=messages APP_NAME=Messages python3 -c '
-          import os, sys, tempfile, time
-          from pathlib import Path
-          sys.path.insert(0, "agent")
-          from ui import Host
-          shots = Path(os.environ["RUNNER_TEMP"]) / "shots"
-          def tap(h, n):
-              node = dict(n)
-              node["uid"] = int(n["ref"].split(":")[1])
-              h.action("tap", node)
-          with tempfile.TemporaryDirectory() as d:
-              h = Host("macos", d)
-              h.open()
-              try:
-                  frame = h.send(timeout=60)
-                  print("macOS initial nodes:", len(frame["nodes"]))
-                  (shots / "macos-wide-alex.png").write_bytes(h.shot())
-                  eng = next((n for n in frame["nodes"] if "Engineering" in n.get("name", "")), None)
-                  if eng:
-                      tap(h, eng)
-                      time.sleep(0.5)
-                      f2 = h.send()
-                      (shots / "macos-wide-10k.png").write_bytes(h.shot())
-                      top = next((n for n in f2["nodes"] if n.get("name") == "Top"), None)
-                      if top:
-                          tap(h, top)
-                          time.sleep(0.5)
-                          (shots / "macos-top-unicode.png").write_bytes(h.shot())
-              finally:
-                  h.close()
-          '
+          python3 tests/messages_verify.py --target macos --shots "$RUNNER_TEMP/shots"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         if: always()
         with:
@@ -68,55 +113,24 @@ jobs:
 
   windows:
     runs-on: windows-2025
-    timeout-minutes: 25
+    timeout-minutes: 30
     steps:
       - run: git config --global core.autocrlf false
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-      - name: Build Messages (dev and release) on Windows
+      - name: Build Messages on Windows
         run: |
           python -X utf8 hosts/windows/native.py release --app examples/messages
           python -X utf8 hosts/windows/native.py dev --app examples/messages
-      - name: Capture Messages screenshots on Windows
+      - name: Capture and check Messages screenshots on Windows
+        env:
+          APP_DIR: examples/messages
+          APP_NAMESPACE: messages
+          APP_NAME: Messages
         run: |
-          python -m pip install pillow
           New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\shots" | Out-Null
-          $env:APP_DIR = "examples/messages"
-          $env:APP_NAMESPACE = "messages"
-          $env:APP_NAME = "Messages"
-          python -X utf8 -c @"
-          import os, sys, tempfile, time
-          from pathlib import Path
-          sys.path.insert(0, 'agent')
-          from ui import Host
-          shots = Path(os.environ['RUNNER_TEMP']) / 'shots'
-          def tap(h, n):
-              node = dict(n)
-              node['uid'] = int(n['ref'].split(':')[1])
-              h.action('tap', node)
-          with tempfile.TemporaryDirectory() as d:
-              h = Host('windows', d)
-              h.open()
-              try:
-                  frame = h.send()
-                  print('Windows initial nodes:', len(frame['nodes']))
-                  (shots / 'windows-wide-alex.png').write_bytes(h.shot())
-                  eng = next((n for n in frame['nodes'] if 'Engineering' in n.get('name', '')), None)
-                  if eng:
-                      tap(h, eng)
-                      time.sleep(0.5)
-                      frame2 = h.send()
-                      print('Windows 10k nodes:', len(frame2['nodes']))
-                      (shots / 'windows-wide-10k.png').write_bytes(h.shot())
-                      top = next((n for n in frame2['nodes'] if n.get('name') == 'Top'), None)
-                      if top:
-                          tap(h, top)
-                          time.sleep(0.5)
-                          (shots / 'windows-top-unicode.png').write_bytes(h.shot())
-              finally:
-                  h.close()
-          "@
+          python -X utf8 tests/messages_verify.py --target windows --shots "$env:RUNNER_TEMP\shots"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         if: always()
         with:
@@ -126,16 +140,19 @@ jobs:
 
   ios:
     runs-on: macos-15
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-      - name: Capture Messages screenshots on iOS simulator
+      - name: Build Messages and Notes for the iPhone simulator
         run: |
           bash install
           xcrun --sdk iphonesimulator clang -std=c23 -fsyntax-only -x c /dev/null
           tools/build ios dev examples/messages
+          tools/build ios dev examples/notes
+      - name: Capture and check Messages and Notes on the iPhone simulator
+        run: |
           simulator=$(python3 -c '
           import json, subprocess
           devices = json.loads(subprocess.check_output(["xcrun", "simctl", "list", "devices", "available", "-j"]))["devices"]
@@ -156,42 +173,10 @@ jobs:
           xcrun simctl ui "$APP_SIMULATOR" appearance light
           sleep 5
           mkdir -p "$RUNNER_TEMP/shots"
-          APP_DIR=examples/messages APP_NAMESPACE=messages APP_NAME=Messages python3 -c '
-          import os, sys, tempfile, time
-          from pathlib import Path
-          sys.path.insert(0, "agent")
-          from ui import Host
-          shots = Path(os.environ["RUNNER_TEMP"]) / "shots"
-          def tap(h, n):
-              node = dict(n)
-              node["uid"] = int(n["ref"].split(":")[1])
-              h.action("tap", node)
-          for attempt in range(2):
-              with tempfile.TemporaryDirectory() as d:
-                  h = Host("ios", d)
-                  try:
-                      h.open()
-                      frame = h.send(timeout=120)
-                      print("iOS initial nodes:", len(frame["nodes"]))
-                      (shots / "ios-chat.png").write_bytes(h.shot())
-                      back = next((n for n in frame["nodes"] if "Chats" in n.get("name", "")), None)
-                      if back:
-                          tap(h, back)
-                          time.sleep(0.5)
-                          f2 = h.send()
-                          (shots / "ios-list.png").write_bytes(h.shot())
-                          eng = next((n for n in f2["nodes"] if "Engineering" in n.get("name", "")), None)
-                          if eng:
-                              tap(h, eng)
-                              time.sleep(0.5)
-                              (shots / "ios-10k.png").write_bytes(h.shot())
-                      break
-                  except Exception as e:
-                      print(f"iOS attempt {attempt+1} failed:", e)
-                      if attempt == 1: raise
-                  finally:
-                      h.close()
-          '
+          APP_DIR=examples/messages APP_NAMESPACE=messages APP_NAME=Messages \
+            python3 tests/messages_verify.py --target ios --shots "$RUNNER_TEMP/shots"
+          APP_DIR=examples/notes APP_NAMESPACE=notes APP_NAME=Notes \
+            python3 tests/messages_verify.py --target ios --shots "$RUNNER_TEMP/shots" --theme
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         if: always()
         with:
@@ -201,12 +186,12 @@ jobs:
 
   android:
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-      - name: Build and screenshot Messages on Android emulator
+      - name: Build and check Messages on the Android emulator
         run: |
           sudo apt-get update
           sudo apt-get install -y clang-19 lld-19
@@ -235,39 +220,9 @@ jobs:
                   adb shell wm dismiss-keyguard
                   tools/build android dev examples/messages
                   mkdir -p "$RUNNER_TEMP/shots"
-                  APP_DIR=examples/messages APP_NAMESPACE=messages APP_NAME=Messages python3 -c '
-          import os, sys, tempfile, time
-          from pathlib import Path
-          sys.path.insert(0, "agent")
-          from ui import Host
-          shots = Path(os.environ["RUNNER_TEMP"]) / "shots"
-          def tap(h, n):
-              node = dict(n)
-              node["uid"] = int(n["ref"].split(":")[1])
-              h.action("tap", node)
-          with tempfile.TemporaryDirectory() as d:
-              h = Host("android", d)
-              h.open()
-              try:
-                  frame = h.send()
-                  print("Android initial nodes:", len(frame["nodes"]))
-                  (shots / "android-chat.png").write_bytes(h.shot())
-                  import subprocess
-                  print("Android uiMode:", subprocess.check_output(["adb", "shell", "cmd", "uimode", "night"], text=True).strip())
-                  back = next((n for n in frame["nodes"] if "Chats" in n.get("name", "")), None)
-                  if back:
-                      tap(h, back)
-                      time.sleep(0.5)
-                      f2 = h.send()
-                      (shots / "android-list.png").write_bytes(h.shot())
-                      eng = next((n for n in f2["nodes"] if "Engineering" in n.get("name", "")), None)
-                      if eng:
-                          tap(h, eng)
-                          time.sleep(0.5)
-                          (shots / "android-10k.png").write_bytes(h.shot())
-              finally:
-                  h.close()
-          '
+                  APP_DIR=examples/messages APP_NAMESPACE=messages APP_NAME=Messages \
+                    python3 tests/messages_verify.py --target android --shots "$RUNNER_TEMP/shots"
+                  adb shell cmd uimode night
                   exit 0
               fi
               sleep 2

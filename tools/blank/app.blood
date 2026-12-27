@@ -18,6 +18,9 @@ fn draw(s: State, env: Env, mut v: ui.View<Msg>) {
 fn on(mut s: State, msg: Msg, mut _cmds: ui.Cmds<Msg>, mut _out: Vec<Request>) {
     if msg is .Increment { s.count += 1 }
 }
+// No virtual list to measure; the host hands laid list rows to apps that have one.
+fn sync_measured(_s: State, _decl: ui.engine.Decl, _laid: ui.engine.Laid) -> bool { false }
+
 fn save(s: State) -> Vec<u8> { std.bytes.of_str(std.json.encode(s)) }
 fn load(bytes: [u8]) -> Option<State> {
     let t = try { std.text.from_utf8_slice(bytes)? } catch { std.Malformed => return .None }

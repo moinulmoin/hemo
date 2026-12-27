@@ -7,6 +7,7 @@ priv struct Host {
     priv app: Runtime
     priv reading: bool = false
     priv restore: bool = false
+    priv resumed: bool = true
     priv last_chrome: u32 = 0u32
     priv tree: Vec<u8> = []
 }
@@ -89,7 +90,7 @@ pub fn android_event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: 
     if kind == ui.android.EV_ACCESS { h.reading = h.surface.reader_enabled(ev); h.tree = [] }
     h.app.env.reduced_motion = reduce_motion
     if kind == ui.engine.EV_RESIZE {
-        ui.dispatch(mut h.surface.inner.window, mut h.app, .Host(.Window(a.to_f32() / 16.0, b.to_f32() / 16.0, true)))
+        ui.dispatch(mut h.surface.inner.window, mut h.app, .Host(.Window(a.to_f32() / 16.0, b.to_f32() / 16.0, h.resumed)))
     }
     if kind == ui.android.EV_EDGES && a > 0 {
         h.app.env.text_scale = a.to_f32() / 1000.0
@@ -101,8 +102,14 @@ pub fn android_event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: 
         h.surface.inner.window.invalidate()
     }
     if kind == ui.android.EV_EXTERNAL {
-        if a == 1 { ui.dispatch(mut h.surface.inner.window, mut h.app, .Host(.Resumed)) }
-        if a == 2 { ui.dispatch(mut h.surface.inner.window, mut h.app, .Host(.Paused)) }
+        if a == 1 {
+            h.resumed = true
+            ui.dispatch(mut h.surface.inner.window, mut h.app, .Host(.Resumed))
+        }
+        if a == 2 {
+            h.resumed = false
+            ui.dispatch(mut h.surface.inner.window, mut h.app, .Host(.Paused))
+        }
     }
     if kind == ui.android.EV_BACK {
         if mods == ui.android.BACK_COMMIT || mods == ui.android.BACK_CANCEL {
@@ -124,8 +131,13 @@ pub fn android_event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: 
         ui.dispatch(mut h.surface.inner.window, mut h.app, msg)
     }
     let budget = 0u32
+    let measured = false
     if kind == ui.engine.EV_TICK {
         h.surface.step(h.app, handle)
+        if sync_measured(mut h.app.state, h.surface.inner.window.slab.v.decl, h.surface.inner.window.slab.laid) {
+            h.surface.inner.window.invalidate()
+            measured = true
+        }
         if h.restore {
             h.restore = false
             h.surface.inner.window.input(mut h.app, .Focus { id: editor_id() })
@@ -152,7 +164,7 @@ pub fn android_event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: 
     set_app_focus(mut h.app.state, focused)
     let reply = h.surface.requests(budget, dirty)
         | (if can_back(h.app.state) { ui.android.REQ_BACK_PREVIEW } else { 0u32 })
-        | (if pending_count(h.app) > 0 { ui.android.REQ_WANTS_FRAME } else { 0u32 })
+        | (if pending_count(h.app) > 0 || measured { ui.android.REQ_WANTS_FRAME } else { 0u32 })
     let _ = std.hot.try_box_put<Host>(handle, move h)
     reply
 }

@@ -20,26 +20,31 @@ struct Chat {
     loaded: bool = false
     messages: Vec<MsgItem> = []
     preview: str = ""
+    draft: str = ""
+    clock_min: u64 = 0u64
     vlist: ui.VList = ui.VList.from(0u64, 0u64, [], [], 580.0, 240.0)
 }
 
+// Sample text uses only scripts and symbols the stock renderers draw on every target: Latin
+// with accents, Greek, Cyrillic, and a few symbols. Right-to-left text is not supported yet;
+// CJK text returns with the Linux fallback-font work, whose stock measurer and painter disagree.
 fn eng_text(k: u64) -> str {
     let m = k % 16u64
-    if m == 0u64 { return "Sounds good 👍" }
+    if m == 0u64 { return "Sounds good ✓" }
     if m == 1u64 { return "Can you check the staging deploy before lunch?" }
-    if m == 2u64 { return "Shipped the fix 🚀 All checks are green." }
+    if m == 2u64 { return "Shipped the fix ♻ All checks are green." }
     if m == 3u64 { return "Split the sidebar cache out of the main worker so switching channels feels immediate even with a long history." }
-    if m == 4u64 { return "東京オフィスのみんなへ：明日の朝礼は10時に変更になりました。" }
-    if m == 5u64 { return "مرحبا! الاجتماع اليوم الساعة الثالثة بتوقيت الرياض." }
-    if m == 6u64 { return "안녕하세요! 배포 일정은 금요일 오전으로 확정되었습니다." }
+    if m == 4u64 { return "Καλημέρα! Η συνάντηση της ομάδας μεταφέρθηκε στις τρεις." }
+    if m == 5u64 { return "¡Hola! La reunión de hoy es a las tres." }
+    if m == 6u64 { return "Die Build-Pipeline ist wieder grün, bitte einmal drüberschauen." }
     if m == 7u64 { return "Привет! Новая сборка уже доступна для команды." }
     if m == 8u64 { return "Met at Café de Flore — notes are in the shared doc for Chloé and André." }
     if m == 9u64 { return "Quick update: retry storm is gone after bumping the connection pool cap. Will keep an eye on the dashboards through evening." }
-    if m == 10u64 { return "🎉🔥✨ Ready for review!" }
+    if m == 10u64 { return "⚠ Heads up: the staging config changed, pull before the next deploy." }
     if m == 11u64 { return "On my way — 5 mins." }
     if m == 12u64 { return "Let's keep the layout calm: plenty of breathing room, subtle dividers, and clear timestamps on every thread." }
     if m == 13u64 { return "Are we cutting the 2.4 tag today or waiting on the localization pass from Zurich?" }
-    if m == 14u64 { return "Verified on both desktop and mobile ✅" }
+    if m == 14u64 { return "Verified on both desktop and mobile ✓" }
     "Quick recap from standup: billing retries are healthy again, the search index finished backfilling overnight, and mobile push notifications are queued for QA this afternoon."
 }
 
@@ -100,7 +105,7 @@ fn chat_text(chat_id: u64, i: u64) -> str {
         if m == 2u64 { return "Yes! Light shio with yuzu peel." }
         if m == 3u64 { return "Let's go Thursday after standup." }
         if m == 4u64 { return "Perfect, I'll check when they open." }
-        return "おはよう！来週のミーティング楽しみにしています。"
+        return "See you at the meeting next week!"
     }
     if chat_id == 8u64 {
         if m == 0u64 { return "Are you joining the workshop next Tuesday?" }
@@ -108,7 +113,7 @@ fn chat_text(chat_id: u64, i: u64) -> str {
         if m == 2u64 { return "I'll bring printed copies of the architecture sketch." }
         if m == 3u64 { return "Awesome, let's grab tea beforehand." }
         if m == 4u64 { return "Room 4B is reserved from 9:30 to noon." }
-        return "أهلاً! وصلت ملفات المشروع كاملة."
+        return "Great, I'll bring the projector too."
     }
     if chat_id == 9u64 {
         if m == 0u64 { return "Halfway through Piranesi and completely hooked." }
@@ -194,25 +199,29 @@ fn wrap_width(win_w: f32, wide: bool) -> f32 {
     if inner < 80.0 { 80.0 } else if inner > BUBBLE_INNER_MAX { BUBBLE_INNER_MAX } else { inner }
 }
 
-fn glyph_count(body: str) -> u64 {
-    let glyphs = 0u64
+// First guess at a row's text width in 6.8 pt Latin glyphs: a one- or two-byte grapheme counts
+// as one, a three- or four-byte one (CJK, kana, Hangul, symbols) as two. Layout then measures the
+// realized rows and replaces these heights with theirs.
+fn text_units(body: str) -> u64 {
+    let units = 0u64
     let at = 0u64
     while at < body.len {
-        at = std.text.next_grapheme(body, at)
-        glyphs += 1u64
+        let next = std.text.next_grapheme(body, at)
+        if next - at >= 3u64 { units += 2u64 } else { units += 1u64 }
+        at = next
     }
-    glyphs
+    units
 }
 
-fn line_count(glyphs: u64, wrap_w: f32) -> u64 {
+fn line_count(units: u64, wrap_w: f32) -> u64 {
     let per = (wrap_w / GLYPH_W).to_u64()
     if per == 0u64 { return 1u64 }
-    if glyphs <= per { return 1u64 }
-    (glyphs + per - 1u64) / per
+    if units <= per { return 1u64 }
+    (units + per - 1u64) / per
 }
 
 fn estimate_row_h(body: str, wrap_w: f32) -> f32 {
-    ROW_BASE_H + ROW_LINE_H * line_count(glyph_count(body), wrap_w).to_f32()
+    ROW_BASE_H + ROW_LINE_H * line_count(text_units(body), wrap_w).to_f32()
 }
 
 fn build_messages(chat_id: u64, count: u64, wrap_w: f32) -> Vec<MsgItem> {
@@ -253,8 +262,8 @@ fn seed_chats() -> Vec<Chat> {
     chats.push(Chat { id: 4u64, name: "Tokyo Trip 2027", initials: "TT", accent: 0x8b5cf6u32, unread: 2u64, time: "Yesterday", count: 36u64, preview: preview_of("Booked the flight into Haneda for May 12.") })
     chats.push(Chat { id: 5u64, name: "Sara Lindqvist", initials: "SL", accent: 0x06b6d4u32, unread: 0u64, time: "Yesterday", count: 18u64, preview: preview_of("Sending the draft contract after lunch.") })
     chats.push(Chat { id: 6u64, name: "Release Ops", initials: "RO", accent: 0xf97316u32, unread: 0u64, time: "Mon", count: 120u64, preview: preview_of("EU canary finished rolling at 08:15.") })
-    chats.push(Chat { id: 7u64, name: "Yuki Tanaka", initials: "YT", accent: 0x14b8a6u32, unread: 0u64, time: "Mon", count: 24u64, preview: preview_of("おはよう！来週のミーティング楽しみにしています。") })
-    chats.push(Chat { id: 8u64, name: "Omar Hassan", initials: "OH", accent: 0x6366f1u32, unread: 0u64, time: "Sun", count: 15u64, preview: preview_of("أهلاً! وصلت ملفات المشروع كاملة.") })
+    chats.push(Chat { id: 7u64, name: "Yuki Tanaka", initials: "YT", accent: 0x14b8a6u32, unread: 0u64, time: "Mon", count: 24u64, preview: preview_of("See you at the meeting next week!") })
+    chats.push(Chat { id: 8u64, name: "Omar Hassan", initials: "OH", accent: 0x6366f1u32, unread: 0u64, time: "Sun", count: 15u64, preview: preview_of("Great, I'll bring the projector too.") })
     chats.push(Chat { id: 9u64, name: "Book Club", initials: "BC", accent: 0x84cc16u32, unread: 0u64, time: "Dec 22", count: 32u64, preview: preview_of("Finished Piranesi — what are we reading next?") })
     chats.push(Chat { id: 10u64, name: "Hemo Core", initials: "HC", accent: 0xe11d48u32, unread: 0u64, time: "Dec 21", count: 80u64, preview: preview_of("Release notes are drafted for next week.") })
     chats.push(Chat { id: 11u64, name: "Family", initials: "FM", accent: 0xa855f7u32, unread: 0u64, time: "Dec 19", count: 40u64, preview: preview_of("Dinner on Sunday at 6?") })
@@ -271,17 +280,24 @@ fn ensure_chat_loaded(mut c: Chat, view_h: f32, wrap_w: f32) {
     }
 }
 
-// Re-measures every loaded row for a new text column, keeping the scroll position (or the tail).
+// Re-estimates every loaded row for a new text column, keeping the tail pinned or the row at
+// the viewport's top and its offset there. Measured heights replace the estimates after layout
+// without moving that row.
 fn reflow_chat(mut c: Chat, view_h: f32, wrap_w: f32) {
     if !c.loaded || c.messages.len() == 0u64 { return }
     let vl = c.vlist
     let at_tail = vl.len() == 0u64 || vl.offset() + vl.view >= vl.rows.total()
-    let offset = vl.offset()
+    let at = vl.shown()
+    let anchor = at.anchor
+    let within = 0i64 - ui.engine.units(at.top)
     for i in 0..c.messages.len() {
         c.messages[i].est_h = estimate_row_h(c.messages[i].body, wrap_w)
     }
     c.vlist = make_vlist(c, view_h)
-    if !at_tail { let _ = c.vlist.scroll_to(offset) }
+    if !at_tail {
+        let y = c.vlist.rows.top(anchor) + within
+        let _ = c.vlist.scroll_to(y)
+    }
 }
 
 fn make_vlist(c: Chat, view_h: f32) -> ui.VList {
@@ -310,26 +326,6 @@ fn retune_vlist(mut vl: ui.VList, view_h: f32) {
 fn chat_matches(c: Chat, query: str) -> bool {
     let q = std.text.trim_view(query)
     if q.len == 0u64 { return true }
-    if q.len > 1u64 && q[0..1] == "#" {
-        let num_s = q[1..q.len]
-        let ok = true
-        let n = 0u64
-        for i in 0..num_s.len {
-            let b = num_s[i..i + 1]
-            if b == "0" { n = n * 10u64 }
-            else if b == "1" { n = n * 10u64 + 1u64 }
-            else if b == "2" { n = n * 10u64 + 2u64 }
-            else if b == "3" { n = n * 10u64 + 3u64 }
-            else if b == "4" { n = n * 10u64 + 4u64 }
-            else if b == "5" { n = n * 10u64 + 5u64 }
-            else if b == "6" { n = n * 10u64 + 6u64 }
-            else if b == "7" { n = n * 10u64 + 7u64 }
-            else if b == "8" { n = n * 10u64 + 8u64 }
-            else if b == "9" { n = n * 10u64 + 9u64 }
-            else { ok = false; break }
-        }
-        if ok && n >= 1u64 && n <= c.count { return true }
-    }
     if (try std.text.find_fold_from(c.name, q, 0u64)).is_ok() { return true }
     if (try std.text.find_fold_from(c.preview, q, 0u64)).is_ok() { return true }
     if c.loaded {

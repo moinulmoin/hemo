@@ -31,6 +31,13 @@ haven't traced those failures to text focus.
 The Windows ClearType renderer test can hang during teardown on both stock
 and patched Blood; the matching timeout is reported as a warning.
 
+`Event.Window` now carries the window height as well as its width and focus:
+`.Host(.Window(w, h, focused))`. Apps receive it on every resize (desktop
+and phones), so an app that matches the old two-field `.Host(.Window(w, focused))`
+must add the height. The iOS and Android hosts also report focus through it:
+`focused` is false while the app is paused, so a resize no longer resumes a
+paused phone app.
+
 Testing used hosted runners, the iOS Simulator and an Android emulator.
 We did not test on a physical iPhone, ARM Android phone or physical Mac.
 Windows tests used preinstalled tools and simulated non-English paths.

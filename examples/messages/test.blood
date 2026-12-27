@@ -1,0 +1,194 @@
+namespace messages
+
+fn typed(text: str) -> ui.FieldChange {
+    ui.FieldChange {
+        operation: .Type
+        selection: ui.FieldSelection { anchor: 0u64, caret: 0u64 }
+        text: text.clone()
+        time_ns: 1u64
+        basis: .None
+    }
+}
+
+fn select_all(len: u64) -> ui.FieldSelection {
+    ui.FieldSelection { anchor: 0u64, caret: len }
+}
+
+fn erase(len: u64) -> ui.FieldChange {
+    ui.FieldChange {
+        operation: .Backspace
+        selection: select_all(len)
+        time_ns: 2u64
+        basis: .None
+    }
+}
+
+// Hands the frame's laid list rows to the app the way a host does after each frame.
+fn slot_measured(mut rt: ui.app.Runner<ui.app.Main, Msg>, mut r: Runtime) -> bool {
+    let .Some(ix) = rt.find_slot(ui.app.MAIN) else { return false }
+    let .Some(slot) = rt.take_slot(ix) else { return false }
+    let changed = sync_measured(mut r.state, slot.session.scene.slab.v.decl, slot.session.scene.slab.laid)
+    if changed { slot.session.scene.invalidate() }
+    rt.restore_slot(ix, move slot)
+    changed
+}
+
+// The last realized row in the current frame and the height layout gave it, in points.
+fn last_row(mut rt: ui.app.Runner<ui.app.Main, Msg>) -> (u64, f32) {
+    let .Some(ix) = rt.find_slot(ui.app.MAIN) else { return (0u64, 0.0) }
+    let .Some(slot) = rt.take_slot(ix) else { return (0u64, 0.0) }
+    let decl = slot.session.scene.slab.v.decl
+    let laid = slot.session.scene.slab.laid
+    let row = 0u64
+    let h = 0.0
+    if timeline_node(decl) is .Some(n) {
+        let i = n.to_u64()
+        if decl.kind[i] is ui.engine.Kind.List { at } {
+            let end = decl.end[i].to_u64()
+            let count = 0u64
+            let j = i + 1u64
+            loop {
+                if j >= end { break }
+                count = count + 1u64
+                h = laid.target[j].h
+                j = decl.end[j].to_u64()
+            }
+            if count > 0u64 { row = decl.lists[at.to_u64()].first + count - 1u64 }
+        }
+    }
+    rt.restore_slot(ix, move slot)
+    (row, h)
+}
+
+fn tail_visible(s: State, chat: u64) -> bool {
+    let vl = s.chats[chat].vlist
+    vl.len() > 0u64 && vl.offset() + vl.view >= vl.rows.total()
+}
+
+pub fn main() -> u8 {
+    // Drafts are per chat and sending clears only the active chat's draft.
+    let r = start(Launch { session: 7u64 }, Env { platform: .Headless }, [])
+    let cmds = ui.Cmds.new<Msg>()
+    let out: Vec<Request> = []
+    assert r.state.current == 0u64
+    on(mut r.state, .Compose(typed("Draft for Alex")), mut cmds, mut out)
+    assert r.state.composer.value == "Draft for Alex"
+    assert r.state.chats[0u64].draft == "Draft for Alex"
+    on(mut r.state, .SelectChat(2u64), mut cmds, mut out)
+    assert r.state.current == 2u64
+    assert r.state.composer.value.len == 0u64
+    on(mut r.state, .Compose(typed("Draft for Maya")), mut cmds, mut out)
+    assert r.state.chats[2u64].draft == "Draft for Maya"
+    on(mut r.state, .SelectChat(0u64), mut cmds, mut out)
+    assert r.state.composer.value == "Draft for Alex"
+    on(mut r.state, .Send, mut cmds, mut out)
+    assert r.state.composer.value.len == 0u64
+    assert r.state.chats[0u64].draft.len == 0u64
+    assert r.state.chats[0u64].messages.len() == 21u64
+    assert r.state.chats[0u64].messages[20u64].body == "Draft for Alex"
+    assert r.state.chats[0u64].time == "09:43"
+    assert r.state.chats[0u64].messages[20u64].time == "09:43"
+    on(mut r.state, .SelectChat(2u64), mut cmds, mut out)
+    assert r.state.composer.value == "Draft for Maya"
+
+    // Timestamps advance with each send instead of repeating.
+    on(mut r.state, .Send, mut cmds, mut out)
+    on(mut r.state, .Compose(typed("Another")), mut cmds, mut out)
+    on(mut r.state, .Send, mut cmds, mut out)
+    assert r.state.chats[2u64].messages[48u64].time == "09:19"
+    assert r.state.chats[2u64].messages[49u64].time == "09:20"
+
+    // Search filters by name, preview and loaded bodies, and has no count-based shortcut.
+    on(mut r.state, .Search(typed("Maya")), mut cmds, mut out)
+    assert r.state.match_count == 1u64 && r.state.matched[2u64] && !r.state.matched[0u64]
+    on(mut r.state, .Search(erase(4u64)), mut cmds, mut out)
+    assert r.state.match_count == 12u64
+    on(mut r.state, .Search(typed("#5")), mut cmds, mut out)
+    assert r.state.match_count == 0u64
+    on(mut r.state, .Search(erase(2u64)), mut cmds, mut out)
+    on(mut r.state, .Search(typed("croissant")), mut cmds, mut out)
+    assert r.state.match_count == 1u64 && r.state.matched[0u64]
+
+    provide { ui.WindowHost, Storage } {
+        let rt = ui.app.Runner.open_headless<ui.app.Main, Msg>()
+        defer rt.close()
+        rt.set_idle_wait_ms(0)
+        let r = start(Launch { session: 7u64 }, Env { platform: .Headless }, [])
+        let cmds = ui.Cmds.new<Msg>()
+        let out: Vec<Request> = []
+        assert rt.next(mut r, shell, desktop_draw, update)
+        assert rt.send(mut r, ui.app.MAIN, .Host(.Window(900.0, 600.0, true)), update)
+        assert rt.next(mut r, shell, desktop_draw, update)
+
+        // Opening the 10k chat starts at the tail, and the realized rows keep the heights layout
+        // measured for them instead of the estimate.
+        assert rt.send(mut r, ui.app.MAIN, .SelectChat(1u64), update)
+        assert rt.next(mut r, shell, desktop_draw, update)
+        let vl = r.state.chats[1u64].vlist
+        assert vl.len() == 10000u64
+        assert tail_visible(r.state, 1u64)
+        let (row, laid) = last_row(mut rt)
+        assert row == 9999u64 && laid > 0.0
+        assert vl.rows.height(9999u64) == ui.engine.height_units(laid)
+        let _ = slot_measured(mut rt, mut r)
+        assert rt.next(mut r, shell, desktop_draw, update)
+        assert tail_visible(r.state, 1u64)
+
+        // A long message estimates two lines where layout measures three; the taller row is
+        // stored, the frame is asked to lay out again, and the tail stays pinned.
+        assert rt.send(mut r, ui.app.MAIN, .SelectChat(0u64), update)
+        assert rt.next(mut r, shell, desktop_draw, update)
+        let long = "lorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod tempor incididunt ut labore et dolore magna aliqua ut enim ad"
+        assert long.len == 131u64
+        on(mut r.state, .Compose(typed(long)), mut cmds, mut out)
+        assert rt.send(mut r, ui.app.MAIN, .Send, update)
+        assert rt.next(mut r, shell, desktop_draw, update)
+        let estimate = r.state.chats[0u64].vlist.rows.height(20u64)
+        assert estimate == ui.engine.height_units(83.0)
+        let (sent_row, sent_laid) = last_row(mut rt)
+        assert sent_row == 20u64 && sent_laid == 103.0
+        assert slot_measured(mut rt, mut r)
+        assert r.state.chats[0u64].vlist.rows.height(20u64) == ui.engine.height_units(103.0)
+        assert tail_visible(r.state, 0u64)
+        assert rt.next(mut r, shell, desktop_draw, update)
+        assert !slot_measured(mut rt, mut r)
+        assert tail_visible(r.state, 0u64)
+
+        // Resizing narrower keeps the row at the viewport's top and its offset there, before and
+        // after the reflowed rows are measured.
+        assert rt.send(mut r, ui.app.MAIN, .SelectChat(1u64), update)
+        assert rt.next(mut r, shell, desktop_draw, update)
+        assert rt.send(mut r, ui.app.MAIN, .ScrollTop, update)
+        assert rt.next(mut r, shell, desktop_draw, update)
+        let y = ui.engine.points(r.state.chats[1u64].vlist.rows.top(500u64))
+        assert rt.send(mut r, ui.app.MAIN, .Scroll(y), update)
+        assert rt.next(mut r, shell, desktop_draw, update)
+        let at = r.state.chats[1u64].vlist.shown()
+        assert at.anchor == 500u64 && at.top == 0.0
+        assert rt.send(mut r, ui.app.MAIN, .Host(.Window(700.0, 600.0, true)), update)
+        assert rt.next(mut r, shell, desktop_draw, update)
+        let resized = r.state.chats[1u64].vlist.shown()
+        assert resized.anchor == 500u64 && resized.top == 0.0
+        let _ = slot_measured(mut rt, mut r)
+        assert rt.next(mut r, shell, desktop_draw, update)
+        let measured = r.state.chats[1u64].vlist.shown()
+        assert measured.anchor == 500u64 && measured.top == 0.0
+        assert r.state.chats[1u64].vlist.offset() == r.state.chats[1u64].vlist.rows.top(500u64)
+
+        // The Latest action lands with the newest row's bottom exactly at the viewport's bottom.
+        assert rt.send(mut r, ui.app.MAIN, .ScrollBottom, update)
+        assert rt.next(mut r, shell, desktop_draw, update)
+        let _ = slot_measured(mut rt, mut r)
+        assert rt.next(mut r, shell, desktop_draw, update)
+        let _ = slot_measured(mut rt, mut r)
+        assert r.state.chats[1u64].vlist.offset() + r.state.chats[1u64].vlist.view == r.state.chats[1u64].vlist.rows.total()
+
+        // A narrow window browsing the chat list draws no timeline, so there is nothing to measure.
+        assert rt.send(mut r, ui.app.MAIN, .Host(.Window(430.0, 600.0, true)), update)
+        assert rt.next(mut r, shell, desktop_draw, update)
+        assert rt.send(mut r, ui.app.MAIN, .Browse, update)
+        assert rt.next(mut r, shell, desktop_draw, update)
+        assert !slot_measured(mut rt, mut r)
+    }
+    0u8
+}

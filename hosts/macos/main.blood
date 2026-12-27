@@ -57,7 +57,9 @@ fn mac_turn(mut rt: ui.app.Runner<ui.app.Main, Msg>, mut r: Runtime, mut active:
     }
     if rt.find_slot(ui.app.MAIN) is .Some(ix) {
         if rt.take_slot(ix) is .Some(slot) {
-            let needs_step = !(slot.session.scene.pending is .Idle)
+            let measured = sync_measured(mut r.state, slot.session.scene.slab.v.decl, slot.session.scene.slab.laid)
+            if measured { slot.session.scene.invalidate() }
+            let needs_step = measured || !(slot.session.scene.pending is .Idle)
             let _ = project(slot.session.scene, r)
             rt.restore_slot(ix, move slot)
             if needs_step { rt.wake_now() }

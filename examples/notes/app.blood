@@ -28,6 +28,9 @@ fn init(launch: Launch) -> State {
     State { session: launch.session, entry: editor("", 0, 0), book: Book {}, blocked: true, status: "Read failed" }
 }
 
+// No virtual list to measure; the host hands laid list rows to apps that have one.
+fn sync_measured(_s: State, _decl: ui.engine.Decl, _laid: ui.engine.Laid) -> bool { false }
+
 fn draw(s: State, env: Env, mut v: ui.View<Msg>) {
     let p = paper(env.dark != s.flipped)
     let wide = env.size is .Regular

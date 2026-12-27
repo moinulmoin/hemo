@@ -17,9 +17,9 @@ Clean, modern dark-first desktop/mobile messaging app inspired by iMessage / Lin
   - Secondary / muted text: `#8d96a8`
   - Accent: `#3b82f6`
   - Unread badge: `#3b82f6` (white text)
-- **Window default size**: `1080 × 720` logical pixels (desktop).
+- **Window default size**: `900 × 600` logical pixels on Linux and Windows; `820 × 580` on macOS (the title bar sits above the app there); phone-sized on iOS and Android.
 - **Responsive breakpoint**: `600` logical pixels width.
-  - **Wide (`>= 600`)**: Split view — left sidebar `300 pt` (chat list + search + unread badges + timestamps + last-message preview), right pane fills remaining width (header with contact name, subtitle, message count; virtualized message timeline; bottom composer bar with text input + Send button).
+  - **Wide (`>= 600`)**: Split view — left sidebar `300 pt` (chat list + search + unread badges + timestamps + last-message preview), right pane fills remaining width (header with contact name, subtitle, message count, `Top` and `Latest` buttons; virtualized message timeline; bottom composer bar with text input + Send button).
   - **Narrow (`< 600`)**: Single-pane navigation — either the chat list OR the active conversation with a `‹ Chats` back button in the header.
 - **No animations during benchmark measurements** (or instant scroll jumps) so frame timing reflects layout/paint throughput, not easing curves.
 
@@ -27,26 +27,29 @@ Clean, modern dark-first desktop/mobile messaging app inspired by iMessage / Lin
 
 All four apps generate the exact same deterministic dataset locally at startup (no network, no disk write required for initial seed):
 
-- **12 conversations** in the sidebar:
-  1. `Engineering` (index `0`, **10,000 messages**, initially **not opened** on launch if testing "opening the 10k chat", or let's make chat list show all 12 chats and launch on a lightweight chat `Inbox` / `Notes to Self` with 24 messages OR an empty "Select a conversation" / chat list view? Wait: to measure **"opening the 10k chat"** cleanly on every framework, launch opens on Conversation `0` (`Welcome`, 20 messages) or the chat list, and **Conversation `1` (`Engineering`, 10,000 messages)** is the second row in the sidebar — clicking it opens the 10,000-message chat and renders the bottom/latest messages!).
-  - Exact list of 12 conversations:
-    0. `Alex Chen` (20 messages, avatar `AC`, unread 0, last timestamp `09:42`) — **selected by default on launch**
-    1. `Engineering` (**10,000 messages**, avatar `EN`, unread 3, last timestamp `09:41`) — **the 10k chat**
-    2. `Maya Patel` (48 messages, avatar `MP`, unread 1, last timestamp `09:18`)
-    3. `Design Review` (64 messages, avatar `DR`, unread 0, last timestamp `08:55`)
-    4. `Tokyo Trip 2027` (36 messages, avatar `TT`, unread 2, last timestamp `Yesterday`)
-    5. `Sara Lindqvist` (18 messages, avatar `SL`, unread 0, last timestamp `Yesterday`)
-    6. `Release Ops` (120 messages, avatar `RO`, unread 0, last timestamp `Mon`)
-    7. `Yuki Tanaka` (24 messages, avatar `YT`, unread 0, last timestamp `Mon`)
-    8. `Omar Hassan` (15 messages, avatar `OH`, unread 0, last timestamp `Sun`)
-    9. `Book Club` (32 messages, avatar `BC`, unread 0, last timestamp `Dec 22`)
-    10. `Hemo Core` (80 messages, avatar `HC`, unread 0, last timestamp `Dec 21`)
-    11. `Family` (40 messages, avatar `FM`, unread 0, last timestamp `Dec 19`)
+- **12 conversations** in the sidebar, launched on conversation `0` (`Alex Chen`, 20 messages):
+
+  | # | Conversation | Messages | Avatar | Unread | Last timestamp |
+  | --- | --- | --- | --- | --- | --- |
+  | 0 | `Alex Chen` | 20 | `AC` | 0 | `09:42` |
+  | 1 | `Engineering` | 10,000 | `EN` | 3 | `09:41` |
+  | 2 | `Maya Patel` | 48 | `MP` | 1 | `09:18` |
+  | 3 | `Design Review` | 64 | `DR` | 0 | `08:55` |
+  | 4 | `Tokyo Trip 2027` | 36 | `TT` | 2 | `Yesterday` |
+  | 5 | `Sara Lindqvist` | 18 | `SL` | 0 | `Yesterday` |
+  | 6 | `Release Ops` | 120 | `RO` | 0 | `Mon` |
+  | 7 | `Yuki Tanaka` | 24 | `YT` | 0 | `Mon` |
+  | 8 | `Omar Hassan` | 15 | `OH` | 0 | `Sun` |
+  | 9 | `Book Club` | 32 | `BC` | 0 | `Dec 22` |
+  | 10 | `Hemo Core` | 80 | `HC` | 0 | `Dec 21` |
+  | 11 | `Family` | 40 | `FM` | 0 | `Dec 19` |
+
+  `Engineering` is row `1` in the sidebar and holds the 10,000 messages; opening it renders the latest messages first.
 
 - **Message corpus** (realistic per-chat conversations, deterministic):
   - **No visible `(#N)` suffixes** in message text, **no duplicate previews** across the 12 sidebar chats, **no benchmark/meta self-references**, and **chronological timestamps** ending at each chat's latest sidebar timestamp.
-  - Each chat has a hidden message index (`id`, `1..count`) exposed in the UI node/accessibility key (`msg-${m.id}`) and searchable with `#N` in the sidebar search box for automated tests.
-  - `Engineering` (index `1`, 10,000 messages) cycles 16 realistic varied-length templates (`i % 16`) containing ASCII, short/medium/long prose, emoji (`👍`, `🚀`, `🎉🔥✨`, `✅`), Japanese, Arabic, Korean, Cyrillic, and accented Latin.
+  - Each message row carries a stable id exposed in the UI node/accessibility key (`msg-${m.id}`).
+  - `Engineering` cycles 16 realistic varied-length templates (`i % 16`): short and long English prose, accented Latin (French, Spanish, German), Greek, Cyrillic, and the symbols `✓`, `♻` and `⚠`. Right-to-left text (Arabic, Hebrew) is **not supported yet** and is left out of the shared dataset until it renders correctly on every target; CJK text (Japanese, Korean) returns once the Linux measurer and painter agree on fallback fonts.
   - The other 11 chats each have their own distinct 6-line conversation script and unique sidebar preview.
   - `sender`: `i % 3 == 0` is outgoing (`me`), else incoming (`them`).
   - `author`: for direct chats uses the contact's first name; for group chats cycles `["Alex", "Maya", "Yuki", "Omar", "Sara"]` by `(i / 2) % 5`.
@@ -57,21 +60,22 @@ All four apps generate the exact same deterministic dataset locally at startup (
 1. **Chat list**: Displays all 12 conversations with initials avatar, title, last timestamp, last message preview (truncated), and unread badge. Clicking a conversation opens it (and clears its unread badge).
 2. **10,000-message chat**: Proper **list virtualization** in every framework:
    - Hemo: `ui.VList` + `v.list(...)` (Fenwick tree, O(log N) seeks, only visible window + overscan declared).
-   - Electron / Tauri: windowed virtual scroller (absolute-positioned visible slice + dynamic measured height cache / ResizeObserver or exact row estimator updated on mount, keeping only visible rows + overscan in the DOM).
+   - Electron / Tauri: windowed virtual scroller (absolute-positioned visible slice + measured height cache / ResizeObserver or an estimate replaced by measured heights, keeping only visible rows + overscan in the DOM).
    - Flutter: `ListView.builder` (lazy SliverChildBuilderDelegate with variable heights, reverse or jumped to bottom).
-3. **Sending**: Bottom composer text input + `Send` button (and Enter key). Appends an outgoing message with current/next timestamp, clears input, keeps scroll anchored to bottom, updates the sidebar preview.
-4. **Search**: Sidebar search box that filters conversations by title and last message preview (case-insensitive). Clearing restores all 12 conversations. (Also optional in-chat search or message number jump? Spec keeps search cleanly as sidebar conversation search so every framework implements the identical simple contract; we can additionally support searching messages inside the active chat if `#num` or matching text is typed.)
-   - Let's make search filter **both** conversation titles and message bodies within each conversation (pre-lowercased or direct case-insensitive scan). When a query has no matches, display a clear "No matching chats" empty state.
-5. **Wide & narrow layouts**: Responsive at `600 pt` logical width. Narrow mode shows either chat list or conversation with `‹ Chats` back button.
+   - Rows are laid out at **measured heights**, not a fixed estimate: the first frame may use estimates, then realized rows take their measured heights and the layout is corrected. Opening a chat shows the newest message with its last line fully above the composer, never clipped behind it.
+3. **Sending**: Bottom composer text input + `Send` button (and Enter key). Appends an outgoing message, clears the input, keeps scroll anchored to the bottom, and updates the sidebar preview. Each conversation's timestamps advance one minute per send.
+4. **Drafts**: Each conversation keeps its own unsent draft. Switching chats swaps the composer text; sending clears only the active conversation's draft.
+5. **Search**: Sidebar search box that filters conversations by title, last-message preview, and loaded message bodies (case-insensitive). Clearing restores all 12 conversations. A query with no matches shows a clear "No matching chats" empty state.
+6. **Wide & narrow layouts**: Responsive at `600 pt` logical width. Narrow mode shows either chat list or conversation with `‹ Chats` back button.
+7. **Scroll anchoring**: Resizing keeps the message row at the top of the timeline anchored (same row and offset), and the bottom stays pinned when the newest message was showing.
 
 ## 4. Exact Benchmark Definitions (6 + 1 Metrics)
 
-Runner: one command (`python3 bench/messages/run.py ...`).
-All apps built in **release mode**, rotated order per round (Latin-square / shuffled deterministic seed), **at least 5 rounds**.
+Runner: one script drives every built app through the same steps (each app's dev agent for taps and screenshots, window bounds and process tree from the OS). It ships with the comparison harness, not with the app. All apps built in **release mode**, rotated order per round (Latin-square / shuffled deterministic seed), **at least 5 rounds**.
 Every memory & CPU metric sums **the entire process tree** (parent + all child / web-engine / GPU / helper processes; on macOS, Tauri's WKWebView helper processes via `pgrep`/`ps` bundle/parent matching or `footprint` so WKWebView is never omitted).
 
 | # | Metric | Exact Definition | Unit |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | 1 | **Launch to first frame** | Wall time from `subprocess.Popen` to first verified painted frame of the app window (default `Alex Chen` chat + sidebar visible, window non-blank). | ms (median) |
 | 2 | **Launch memory** | Total physical footprint (macOS `phys_footprint` / Linux PSS / Windows private working set) of the app process **and all child/helper/web-engine processes** after launch settles (3 s post first frame, before opening the 10k chat). | MB (median) |
 | 3 | **Open 10k chat** | Wall time from clicking the `Engineering` (10,000 messages) row to first verified painted frame displaying the 10k chat messages (bottom/latest messages visible). | ms (median) |

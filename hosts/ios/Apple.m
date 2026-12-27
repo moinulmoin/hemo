@@ -1,12 +1,14 @@
 #import <TargetConditionals.h>
 #if TARGET_OS_IOS
 #import <UIKit/UIKit.h>
+#import <objc/runtime.h>
 #import "ios/BloodViewController.h"
 @interface BloodSurface : UIView
 @property(nonatomic,readonly) UITextField *input;
 - (BOOL)send:(uint32_t)kind mods:(uint32_t)mods a:(int32_t)a b:(int32_t)b text:(NSData *)text;
 @end
 static __weak BloodSurface *surface;
+static __weak BloodViewController *controller;
 typedef UITextView Text;
 typedef UIView Box;
 #else
@@ -197,9 +199,11 @@ void apple_save(const uint8_t *bytes, uint64_t n) {
     else [NSFileManager.defaultManager removeItemAtPath:draft error:nil];
 }
 void apple_begin(uint64_t session, bool dark) {
+    bool style_changed = isDark != dark;
     isDark = dark;
 #if TARGET_OS_IOS
-    surface.window.overrideUserInterfaceStyle = isDark ? UIUserInterfaceStyleDark : UIUserInterfaceStyleLight;
+    // The status bar follows the app's root background; the window keeps the system appearance.
+    if (style_changed && controller) [controller setNeedsStatusBarAppearanceUpdate];
 #endif
     if (session != current || !fields) {
         for (Field *f in fields.allValues) [f.box removeFromSuperview];
@@ -352,6 +356,22 @@ uint64_t apple_read(uint64_t uid, uint8_t *out, uint64_t cap, uint64_t *pos, uin
 }
 
 #if TARGET_OS_IOS
+// Light status bar text over a dark app in light mode, without pinning the window's interface
+// style (which would stop the app following system appearance changes).
+static Class status_bar_controller(void) {
+    static Class cls = Nil;
+    if (cls) return cls;
+    cls = objc_allocateClassPair(BloodViewController.class, "BloodStatusBarController", 0);
+    if (!cls) return BloodViewController.class;
+    IMP style = imp_implementationWithBlock(^UIStatusBarStyle(id self) {
+        (void)self;
+        return isDark ? UIStatusBarStyleLightContent : UIStatusBarStyleDarkContent;
+    });
+    Method base = class_getInstanceMethod(UIViewController.class, @selector(preferredStatusBarStyle));
+    class_addMethod(cls, @selector(preferredStatusBarStyle), style, method_getTypeEncoding(base));
+    objc_registerClassPair(cls);
+    return cls;
+}
 @interface Scene : UIResponder <UIWindowSceneDelegate>
 @property(nonatomic,strong) UIWindow *window;
 @end
@@ -359,7 +379,8 @@ uint64_t apple_read(uint64_t uid, uint8_t *out, uint64_t cap, uint64_t *pos, uin
 - (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)session options:(UISceneConnectionOptions *)options {
     apple_setup();
     self.window = [[UIWindow alloc] initWithWindowScene:(UIWindowScene *)scene];
-    BloodViewController *vc = [[BloodViewController alloc] initWithSnapshotURL:[NSURL fileURLWithPath:draft]];
+    BloodViewController *vc = [[status_bar_controller() alloc] initWithSnapshotURL:[NSURL fileURLWithPath:draft]];
+    controller = vc;
     self.window.rootViewController = vc;
     for (UIView *v in vc.view.subviews) if ([v isKindOfClass:BloodSurface.class]) surface = (BloodSurface *)v;
     [self.window makeKeyAndVisible];
@@ -372,7 +393,7 @@ uint64_t apple_read(uint64_t uid, uint8_t *out, uint64_t cap, uint64_t *pos, uin
 - (void)sceneWillResignActive:(UIScene *)scene { [surface send:257 mods:0 a:0 b:0 text:nil]; }
 - (void)sceneDidBecomeActive:(UIScene *)scene {
     if (current) apple_save(NULL,0);
-    wake();
+    [surface send:259 mods:0 a:0 b:0 text:nil];
 }
 @end
 @interface App : UIResponder <UIApplicationDelegate>

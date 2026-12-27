@@ -7,10 +7,11 @@ struct State {
     browsing: bool = false
     query: ui.TextField = ui.TextField {}
     composer: ui.TextField = ui.TextField {}
+    matched: Vec<bool> = []
+    match_count: u64 = 0u64
     view_h: f32 = DEFAULT_VIEW_H
     wrap_w: f32 = BUBBLE_INNER_MAX
     next_msg_id: u64 = 20000u64
-    send_count: u64 = 0u64
 }
 
 enum Msg {
@@ -87,12 +88,28 @@ fn font_with_line(pt: f32, face: u8, line_h: f32) -> ui.Font {
 fn init(launch: Launch) -> State {
     let chats = seed_chats()
     ensure_chat_loaded(mut chats[0u64], DEFAULT_VIEW_H, BUBBLE_INNER_MAX)
-    State {
+    let s = State {
         session: launch.session
         chats: move chats
         current: 0u64
         browsing: false
     }
+    refilter(mut s)
+    move s
+}
+
+// The sidebar's matches for the current query, recomputed when the query or a preview changes
+// instead of scanning every loaded message body on each draw.
+fn refilter(mut s: State) {
+    let matched: Vec<bool> = []
+    let count = 0u64
+    for i in 0..s.chats.len() {
+        let hit = chat_matches(s.chats[i], s.query.value)
+        matched.push(hit)
+        if hit { count += 1u64 }
+    }
+    s.matched = move matched
+    s.match_count = count
 }
 
 fn can_back(s: State) -> bool { !s.browsing || s.query.value.len > 0u64 }
@@ -102,7 +119,10 @@ fn load(_bytes: [u8]) -> Option<State> { .None }
 
 fn open_chat(mut s: State, idx: u64) {
     if idx >= s.chats.len() { return }
-    s.current = idx
+    if s.current != idx {
+        s.current = idx
+        s.composer.set(s.chats[idx].draft.clone())
+    }
     s.chats[idx].unread = 0u64
     ensure_chat_loaded(mut s.chats[idx], s.view_h, s.wrap_w)
     s.browsing = false
@@ -115,9 +135,14 @@ fn send_message(mut s: State) {
     if idx >= s.chats.len() { return }
     ensure_chat_loaded(mut s.chats[idx], s.view_h, s.wrap_w)
     s.next_msg_id += 1u64
-    s.send_count += 1u64
-    let m = (s.send_count * 3u64) % 60u64
-    let time = "09:${pad2((42u64 + m / 10u64) % 60u64)}"
+    if s.chats[idx].clock_min == 0u64 {
+        let hm = chat_end_hm(idx)
+        s.chats[idx].clock_min = hm.0 * 60u64 + hm.1
+    }
+    // Each sent message is one minute after the last, rolling over at midnight.
+    s.chats[idx].clock_min = (s.chats[idx].clock_min + 1u64) % 1440u64
+    let mins = s.chats[idx].clock_min
+    let time = "${pad2(mins / 60u64)}:${pad2(mins % 60u64)}"
     let est_h = estimate_row_h(text, s.wrap_w)
     let id = s.next_msg_id
     s.chats[idx].messages.push(MsgItem {
@@ -136,12 +161,14 @@ fn send_message(mut s: State) {
         end = std.text.next_grapheme(text, end)
     }
     s.chats[idx].preview = if end < text.len { "${text[0..end]}…" } else { move text }
+    s.chats[idx].draft = ""
     s.composer.set("")
     if !s.chats[idx].vlist.push(est_h, false) {
         s.chats[idx].vlist = make_vlist(s.chats[idx], s.view_h)
     } else {
         let _ = s.chats[idx].vlist.scroll_to(s.chats[idx].vlist.rows.total())
     }
+    refilter(mut s)
 }
 
 fn resize_window(mut s: State, w: f32, h: f32) {
@@ -160,12 +187,42 @@ fn resize_window(mut s: State, w: f32, h: f32) {
     }
 }
 
+// Hosts call this after each frame with the layout the timeline just got. The rows it realized
+// take their measured heights, so the next frame realizes and anchors with real heights instead
+// of the first estimate; the bottom stays pinned when it was showing the latest row.
+pub fn sync_measured(mut s: State, decl: ui.engine.Decl, laid: ui.engine.Laid) -> bool {
+    if s.current >= s.chats.len() || !s.chats[s.current].loaded { return false }
+    let .Some(node) = timeline_node(decl) else { return false }
+    let vl = s.chats[s.current].vlist
+    let at_tail = vl.len() > 0u64 && vl.offset() + vl.view >= vl.rows.total()
+    let changed = s.chats[s.current].vlist.measured(decl, laid, node)
+    if changed && at_tail {
+        let _ = s.chats[s.current].vlist.scroll_to(s.chats[s.current].vlist.rows.total())
+    }
+    changed
+}
+
+fn timeline_node(decl: ui.engine.Decl) -> Option<u32> {
+    let id = ui.key("root").child("thread").child("timeline-wrap").child("messages")
+    if decl.find(id) is .Some(node) { return .Some(node) }
+    for i in 0..decl.len() {
+        if decl.kind[i] is ui.engine.Kind.List { at: _ } { return .Some(i.to_u32()) }
+    }
+    .None
+}
+
 fn on(mut s: State, msg: Msg, mut _cmds: ui.Cmds<Msg>, mut _out: Vec<Request>) {
     match msg {
         .SelectChat(idx) => open_chat(mut s, idx)
         .Browse => { s.browsing = true }
-        .Search(change) => { let _ = s.query.apply_change(change) }
-        .Compose(change) => { let _ = s.composer.apply_change(change) }
+        .Search(change) => {
+            let _ = s.query.apply_change(change)
+            refilter(mut s)
+        }
+        .Compose(change) => {
+            let _ = s.composer.apply_change(change)
+            if s.current < s.chats.len() { s.chats[s.current].draft = s.composer.value.clone() }
+        }
         .Send => send_message(mut s)
         .Scroll(dy) => { let _ = s.chats[s.current].vlist.scroll_by(dy) }
         .ScrollTop => { let _ = s.chats[s.current].vlist.scroll_to(0) }
@@ -225,15 +282,13 @@ fn draw_sidebar(s: State, mut v: ui.View<Msg>, p: Palette, wide: bool, is_mac: b
         })
         v.text_field("search", "Search chats", s.query, ui.FieldSpec { style: search_st, h: .Fixed(38.0) }, |move c| .Search(move c))
 
-        let matches = 0u64
         v.scroll("chats", ui.Box { h: .Fill, gap: 4.0 }) { mut v =>
             for i in 0..s.chats.len() {
+                if i >= s.matched.len() || !s.matched[i] { continue }
                 let c = s.chats[i]
-                if !chat_matches(c, s.query.value) { continue }
-                matches += 1u64
                 draw_chat_row(mut v, c, i, i == s.current && wide, p)
             }
-            if matches == 0u64 {
+            if s.match_count == 0u64 {
                 let empty_st = v.style(ui.Style { color: .Some(p.muted), font: ui.Font.sized(14.0, ui.FACE_REGULAR), pad: ui.Insets.all(16.0) })
                 v.text_box("empty", "No matching chats", .Fill, .Hug, empty_st)
             }
