@@ -1,0 +1,384 @@
+namespace messages
+
+struct State {
+    session: u64 = 0u64
+    chats: Vec<Chat> = []
+    current: u64 = 0u64
+    browsing: bool = false
+    query: ui.TextField = ui.TextField {}
+    composer: ui.TextField = ui.TextField {}
+    view_h: f32 = 580.0
+    next_msg_id: u64 = 20000u64
+    send_count: u64 = 0u64
+}
+
+enum Msg {
+    SelectChat(u64)
+    Browse
+    Search(ui.FieldChange)
+    Compose(ui.FieldChange)
+    Send
+    Scroll(f32)
+    ScrollTop
+    ScrollBottom
+    Host(Event)
+}
+
+@derive(Copy)
+struct Palette {
+    bg: ui.Color
+    rail: ui.Color
+    surface: ui.Color
+    line: ui.Color
+    incoming: ui.Color
+    outgoing: ui.Color
+    ink: ui.Color
+    muted: ui.Color
+    accent: ui.Color
+    white: ui.Color
+}
+
+fn palette() -> Palette {
+    Palette {
+        bg: ui.Color.from_rgb(0x111318u32, 1.0)
+        rail: ui.Color.from_rgb(0x171a21u32, 1.0)
+        surface: ui.Color.from_rgb(0x1e222bu32, 1.0)
+        line: ui.Color.from_rgb(0x282d3au32, 1.0)
+        incoming: ui.Color.from_rgb(0x232834u32, 1.0)
+        outgoing: ui.Color.from_rgb(0x2563ebu32, 1.0)
+        ink: ui.Color.from_rgb(0xf1f3f7u32, 1.0)
+        muted: ui.Color.from_rgb(0x8d96a8u32, 1.0)
+        accent: ui.Color.from_rgb(0x3b82f6u32, 1.0)
+        white: ui.Color.from_rgb(0xffffffu32, 1.0)
+    }
+}
+
+fn init(launch: Launch) -> State {
+    let chats = seed_chats()
+    ensure_chat_loaded(mut chats[0u64], 580.0)
+    State {
+        session: launch.session
+        chats: move chats
+        current: 0u64
+        browsing: false
+    }
+}
+
+fn can_back(s: State) -> bool { !s.browsing || s.query.value.len > 0u64 }
+
+fn save(_s: State) -> Vec<u8> { [] }
+fn load(_bytes: [u8]) -> Option<State> { .None }
+
+fn open_chat(mut s: State, idx: u64) {
+    if idx >= s.chats.len() { return }
+    s.current = idx
+    s.chats[idx].unread = 0u64
+    ensure_chat_loaded(mut s.chats[idx], s.view_h)
+    s.browsing = false
+}
+
+fn send_message(mut s: State) {
+    let text = std.text.trim_view(s.composer.value).to_owned()
+    if text.len == 0u64 { return }
+    let idx = s.current
+    if idx >= s.chats.len() { return }
+    ensure_chat_loaded(mut s.chats[idx], s.view_h)
+    s.next_msg_id += 1u64
+    s.send_count += 1u64
+    let m = (s.send_count * 3u64) % 60u64
+    let time = "09:${pad2((42u64 + m / 10u64) % 60u64)}"
+    let est_h = estimate_row_h(text, true)
+    let id = s.next_msg_id
+    s.chats[idx].messages.push(MsgItem {
+        id
+        from_me: true
+        author: "You"
+        time: time.clone()
+        body: text.clone()
+        est_h
+    })
+    s.chats[idx].count = s.chats[idx].messages.len()
+    s.chats[idx].time = move time
+    let end = 0u64
+    for _step in 0..42 {
+        if end >= text.len { break }
+        end = std.text.next_grapheme(text, end)
+    }
+    s.chats[idx].preview = if end < text.len { "${text[0..end]}…" } else { move text }
+    s.composer.set("")
+    if !s.chats[idx].vlist.push(est_h, false) {
+        s.chats[idx].vlist = make_vlist(s.chats[idx], s.view_h)
+    } else {
+        let _ = s.chats[idx].vlist.scroll_to(s.chats[idx].vlist.rows.total())
+    }
+}
+
+fn on(mut s: State, msg: Msg, mut _cmds: ui.Cmds<Msg>, mut _out: Vec<Request>) {
+    match msg {
+        .SelectChat(idx) => open_chat(mut s, idx)
+        .Browse => { s.browsing = true }
+        .Search(change) => { let _ = s.query.apply_change(change) }
+        .Compose(change) => { let _ = s.composer.apply_change(change) }
+        .Send => send_message(mut s)
+        .Scroll(dy) => { let _ = s.chats[s.current].vlist.scroll_by(dy) }
+        .ScrollTop => { let _ = s.chats[s.current].vlist.scroll_to(0) }
+        .ScrollBottom => { let _ = s.chats[s.current].vlist.scroll_to(s.chats[s.current].vlist.rows.total()) }
+        .Host(.Back) => {
+            if !s.browsing { s.browsing = true }
+            else if s.query.value.len > 0u64 { s.query.set("") }
+        }
+        _ => ()
+    }
+}
+
+fn draw(s: State, env: Env, mut v: ui.View<Msg>) {
+    let p = palette()
+    let wide = env.size is .Regular
+    let root_st = v.style(ui.Style { bg: .Some(p.bg), color: .Some(p.ink) })
+    v.row("root", ui.Box { h: .Fill, style: root_st }) { mut v =>
+        if wide || s.browsing {
+            draw_sidebar(s, mut v, p, wide, env.platform is .MacOS)
+        }
+        if wide {
+            let div_st = v.style(ui.Style { bg: .Some(p.line) })
+            v.rect("divider", ui.Box { w: .Fixed(1.0), h: .Fill, style: div_st })
+            v.decorative()
+        }
+        if wide || !s.browsing {
+            draw_thread(s, mut v, p, wide, env.platform is .MacOS)
+        }
+    }
+}
+
+fn draw_sidebar(s: State, mut v: ui.View<Msg>, p: Palette, wide: bool, is_mac: bool) {
+    let top_pad = if is_mac { 30.0 } else { 14.0 }
+    let rail_st = v.style(ui.Style {
+        bg: .Some(p.rail)
+        pad: ui.Insets { top: top_pad, left: 12.0, right: 12.0, bottom: 12.0 }
+    })
+    let width: ui.Sizing = if wide { .Fixed(300.0) } else { .Fill }
+    v.col("sidebar", ui.Box { w: width, h: .Fill, gap: 10.0, style: rail_st }) { mut v =>
+        v.row("header", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+            let title_st = v.style(ui.Style { color: .Some(p.ink), font: ui.Font.sized(24.0, ui.FACE_BOLD) })
+            v.text_box("title", "Messages", .Fill, .Hug, title_st)
+            v.describe_heading()
+            let count_st = v.style(ui.Style { color: .Some(p.muted), font: ui.Font.sized(12.0, ui.FACE_MEDIUM) })
+            v.text("count", "${s.chats.len()}", count_st)
+        }
+        let search_st = v.style(ui.Style {
+            bg: .Some(p.surface)
+            color: .Some(p.ink)
+            radius: 10.0
+            pad: ui.Insets.xy(12.0, 0.0)
+            border_w: 1.0
+            border: .Some(p.line)
+            font: ui.Font.sized(14.0, ui.FACE_REGULAR)
+            focus_for: v.scope_id().child("search")
+        })
+        v.text_field("search", "Search chats", s.query, ui.FieldSpec { style: search_st, h: .Fixed(38.0) }, |move c| .Search(move c))
+
+        let matches = 0u64
+        v.scroll("chats", ui.Box { h: .Fill, gap: 4.0 }) { mut v =>
+            for i in 0..s.chats.len() {
+                let c = s.chats[i]
+                if !chat_matches(c, s.query.value) { continue }
+                matches += 1u64
+                draw_chat_row(mut v, c, i, i == s.current && wide, p)
+            }
+            if matches == 0u64 {
+                let empty_st = v.style(ui.Style { color: .Some(p.muted), font: ui.Font.sized(14.0, ui.FACE_REGULAR), pad: ui.Insets.all(16.0) })
+                v.text_box("empty", "No matching chats", .Fill, .Hug, empty_st)
+            }
+        }
+    }
+}
+
+fn draw_chat_row(mut v: ui.View<Msg>, c: Chat, idx: u64, selected: bool, p: Palette) {
+    let row_bg = if selected { ui.Color.from_rgb(0x232a3bu32, 1.0) } else { ui.Color.clear() }
+    let row_st = v.style(ui.Style {
+        bg: .Some(row_bg)
+        hover_bg: .Some(p.surface)
+        radius: 10.0
+        pad: ui.Insets.xy(10.0, 8.0)
+        focus_for: v.scope_id().child("chat-${c.id}")
+    })
+    v.row("chat-${c.id}", ui.Box { h: .Hug, align: .Center, gap: 10.0, style: row_st }) { mut v =>
+        v.on_click(.SelectChat(idx))
+        let av_st = v.style(ui.Style {
+            bg: .Some(ui.Color.from_rgb(c.accent, 1.0))
+            color: .Some(p.white)
+            radius: 19.0
+            font: ui.Font.aligned(13.0, ui.FACE_BOLD, .Center)
+        })
+        v.col("avatar", ui.Box { w: .Fixed(38.0), h: .Fixed(38.0), align: .Center, justify: .Center, style: av_st }) { mut v =>
+            let ini_st = v.style(ui.Style { color: .Some(p.white), font: ui.Font.aligned(13.0, ui.FACE_BOLD, .Center) })
+            v.text_box("ini", c.initials, .Fill, .Hug, ini_st)
+        }
+        v.col("meta", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+            v.row("top", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+                let name_st = v.style(ui.Style { color: .Some(p.ink), font: ui.Font.sized(14.0, ui.FACE_SEMIBOLD) })
+                v.text_box("name", c.name, .Fill, .Hug, name_st)
+                let time_st = v.style(ui.Style { color: .Some(p.muted), font: ui.Font.sized(11.0, ui.FACE_REGULAR) })
+                v.text("time", c.time, time_st)
+            }
+            v.row("bottom", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+                let prev_st = v.style(ui.Style { color: .Some(p.muted), font: ui.Font.sized(12.0, ui.FACE_REGULAR) })
+                v.text_box("preview", c.preview, .Fill, .Fixed(17.0), prev_st)
+                if c.unread > 0u64 {
+                    let b_st = v.style(ui.Style {
+                        bg: .Some(p.accent)
+                        color: .Some(p.white)
+                        radius: 9.0
+                    })
+                    v.col("unread", ui.Box { w: .Fixed(18.0), h: .Fixed(18.0), align: .Center, justify: .Center, style: b_st }) { mut v =>
+                        let bt = v.style(ui.Style { color: .Some(p.white), font: ui.Font.aligned(11.0, ui.FACE_BOLD, .Center) })
+                        v.text_box("n", "${c.unread}", .Fill, .Hug, bt)
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn draw_thread(s: State, mut v: ui.View<Msg>, p: Palette, wide: bool, is_mac: bool) {
+    let c = s.chats[s.current]
+    let top_pad = if is_mac && !wide { 30.0 } else { 12.0 }
+    v.col("thread", ui.Box { h: .Fill }) { mut v =>
+        // Header
+        let hdr_st = v.style(ui.Style {
+            bg: .Some(p.rail)
+            pad: ui.Insets { top: top_pad, left: 16.0, right: 16.0, bottom: 12.0 }
+        })
+        v.row("header", ui.Box { align: .Center, gap: 10.0, style: hdr_st }) { mut v =>
+            if !wide {
+                let back_st = v.style(ui.Style {
+                    color: .Some(p.accent)
+                    radius: 8.0
+                    pad: ui.Insets.xy(8.0, 6.0)
+                    hover_bg: .Some(p.surface)
+                    font: ui.Font.sized(14.0, ui.FACE_SEMIBOLD)
+                })
+                v.button_styled("back", "‹ Chats", back_st, .Browse)
+            }
+            let av_st = v.style(ui.Style {
+                bg: .Some(ui.Color.from_rgb(c.accent, 1.0))
+                radius: 17.0
+            })
+            v.col("avatar", ui.Box { w: .Fixed(34.0), h: .Fixed(34.0), align: .Center, justify: .Center, style: av_st }) { mut v =>
+                let ini_st = v.style(ui.Style { color: .Some(p.white), font: ui.Font.aligned(12.0, ui.FACE_BOLD, .Center) })
+                v.text_box("ini", c.initials, .Fill, .Hug, ini_st)
+            }
+        v.col("info", ui.Box { w: .Fill, h: .Hug, gap: 1.0 }) { mut v =>
+            let name_st = v.style(ui.Style { color: .Some(p.ink), font: ui.Font.sized(16.0, ui.FACE_SEMIBOLD) })
+            v.text("name", c.name, name_st)
+            let sub_st = v.style(ui.Style { color: .Some(p.muted), font: ui.Font.sized(12.0, ui.FACE_REGULAR) })
+            let label = if c.count == 1u64 { "1 message" } else { "${c.count} messages" }
+            v.text("sub", label, sub_st)
+        }
+            let jump_st = v.style(ui.Style {
+                bg: .Some(p.surface)
+                color: .Some(p.muted)
+                radius: 8.0
+                hover_bg: .Some(p.line)
+                font: ui.Font.aligned(12.0, ui.FACE_MEDIUM, .Center)
+            })
+            v.col("top", ui.Box { w: .Fixed(46.0), h: .Fixed(30.0), align: .Center, justify: .Center, style: jump_st }) { mut v =>
+                v.on_click(.ScrollTop)
+                let lbl = v.style(ui.Style { color: .Some(p.muted), font: ui.Font.aligned(12.0, ui.FACE_MEDIUM, .Center) })
+                v.text_box("lbl", "Top", .Fill, .Hug, lbl)
+            }
+            v.col("bottom", ui.Box { w: .Fixed(58.0), h: .Fixed(30.0), align: .Center, justify: .Center, style: jump_st }) { mut v =>
+                v.on_click(.ScrollBottom)
+                let lbl = v.style(ui.Style { color: .Some(p.muted), font: ui.Font.aligned(12.0, ui.FACE_MEDIUM, .Center) })
+                v.text_box("lbl", "Latest", .Fill, .Hug, lbl)
+            }
+        }
+        let line_st = v.style(ui.Style { bg: .Some(p.line) })
+        v.rect("hdr-line", ui.Box { h: .Fixed(1.0), style: line_st })
+        v.decorative()
+
+        // Virtualized message timeline
+        let at = c.vlist.shown()
+        let vp_st = v.style(ui.Style { bg: .Some(p.bg), pad: ui.Insets.xy(16.0, 0.0), clip_children: true })
+        v.col("timeline-wrap", ui.Box { h: .Fill, style: vp_st }) { mut v =>
+            v.list("messages", ui.Box { h: .Fill }, at) { mut v =>
+                for r in at.first..at.end {
+                    if r < c.messages.len() {
+                        draw_bubble(mut v, c.messages[r], r, p)
+                    }
+                }
+            }
+        }
+        v.on_input(|move ev| {
+            match ev.kind {
+                .Wheel { dy, .. } => .Send(.Scroll(dy))
+                _ => .Pass
+            }
+        })
+
+        // Composer bar
+        v.rect("cmp-line", ui.Box { h: .Fixed(1.0), style: line_st })
+        v.decorative()
+        let cmp_st = v.style(ui.Style { bg: .Some(p.rail), pad: ui.Insets.xy(14.0, 10.0) })
+        v.row("composer", ui.Box { align: .Center, gap: 10.0, style: cmp_st }) { mut v =>
+            let input_st = v.style(ui.Style {
+                bg: .Some(p.surface)
+                color: .Some(p.ink)
+                radius: 20.0
+                pad: ui.Insets.xy(16.0, 0.0)
+                border_w: 1.0
+                border: .Some(p.line)
+                font: ui.Font.sized(14.0, ui.FACE_REGULAR)
+                focus_for: v.scope_id().child("input")
+            })
+            v.text_field("input", "Message ${c.name}", s.composer, ui.FieldSpec { style: input_st, h: .Fixed(40.0) }, |move ch| .Compose(move ch))
+            v.on_key(.Enter, ui.Mods {}, .Send)
+            let send_st = v.style(ui.Style {
+                bg: .Some(p.accent)
+                color: .Some(p.white)
+                radius: 20.0
+                hover_bg: .Some(ui.Color.from_rgb(0x2563ebu32, 1.0))
+                font: ui.Font.aligned(14.0, ui.FACE_SEMIBOLD, .Center)
+            })
+            v.col("send", ui.Box { w: .Fixed(72.0), h: .Fixed(40.0), align: .Center, justify: .Center, style: send_st }) { mut v =>
+                v.on_click(.Send)
+                let st_lbl = v.style(ui.Style { color: .Some(p.white), font: ui.Font.aligned(14.0, ui.FACE_SEMIBOLD, .Center) })
+                v.text_box("lbl", "Send", .Fill, .Hug, st_lbl)
+            }
+        }
+    }
+}
+
+fn draw_bubble(mut v: ui.View<Msg>, m: MsgItem, row_ix: u64, p: Palette) {
+    let row_st = v.style(ui.Style { pad: ui.Insets.xy(0.0, 4.0) })
+    v.row_at("msg", row_ix, ui.Box {
+        h: .Hug
+        justify: if m.from_me { .End } else { .Start }
+        style: row_st
+    }) { mut v =>
+        let bubble_bg = if m.from_me { p.outgoing } else { p.incoming }
+        let b_st = v.style(ui.Style {
+            bg: .Some(bubble_bg)
+            radius: 16.0
+            pad: ui.Insets.xy(14.0, 9.0)
+        })
+        v.col("bubble", ui.Box { w: .Hug, max_w: 480.0, gap: 3.0, style: b_st }) { mut v =>
+            v.row("meta", ui.Box { w: .Hug, align: .Center, gap: 10.0 }) { mut v =>
+                if !m.from_me {
+                    let auth_st = v.style(ui.Style { color: .Some(p.accent), font: ui.Font.sized(11.0, ui.FACE_SEMIBOLD) })
+                    v.text("author", m.author, auth_st)
+                }
+                let time_st = v.style(ui.Style {
+                    color: .Some(if m.from_me { ui.Color.from_rgb(0xdbeafeu32, 0.85) } else { p.muted })
+                    font: ui.Font.sized(10.0, ui.FACE_REGULAR)
+                })
+                v.text("time", m.time, time_st)
+            }
+            let body_st = v.style(ui.Style {
+                color: .Some(if m.from_me { p.white } else { p.ink })
+                font: ui.Font.sized(14.0, ui.FACE_REGULAR)
+            })
+            v.text("body", m.body, body_st)
+        }
+    }
+}

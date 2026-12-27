@@ -1,0 +1,298 @@
+name: Messages 5-platform verify and macOS peak profile
+on:
+  workflow_dispatch:
+  push:
+    branches: [messages-bench]
+    paths:
+      - 'examples/messages/**'
+      - 'patches/**'
+      - '.github/workflows/messages-verify.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Install Hemo and build Messages + Notes
+        run: |
+          bash install
+          tools/build macos dev examples/messages
+          tools/build macos release examples/messages
+          tools/build macos release examples/notes
+      - name: Verify Messages screenshots on macOS
+        run: |
+          mkdir -p "$RUNNER_TEMP/shots"
+          APP_DIR=examples/messages APP_NAMESPACE=messages APP_NAME=Messages python3 - <<'PY'
+          import os, sys, tempfile, time
+          from pathlib import Path
+          sys.path.insert(0, "agent")
+          from ui import Host
+          shots = Path(os.environ["RUNNER_TEMP"]) / "shots"
+          with tempfile.TemporaryDirectory() as d:
+              h = Host("macos", d)
+              h.open()
+              try:
+                  frame = h.send()
+                  print("macOS initial nodes:", len(frame["nodes"]), [n.get("id") for n in frame["nodes"][:10]])
+                  (shots / "macos-wide-alex.png").write_bytes(h.shot())
+                  eng = next((n for n in frame["nodes"] if "Engineering" in n.get("name", "") or n.get("id") == "chat-1"), None)
+                  if eng:
+                      h.action("tap", eng)
+                      time.sleep(0.4)
+                      frame2 = h.send()
+                      print("macOS 10k nodes:", len(frame2["nodes"]))
+                      (shots / "macos-wide-10k.png").write_bytes(h.shot())
+                      top = next((n for n in frame2["nodes"] if n.get("name") == "Top" or n.get("id") == "top"), None)
+                      if top:
+                          h.action("tap", top)
+                          time.sleep(0.4)
+                          (shots / "macos-top-unicode.png").write_bytes(h.shot())
+              finally:
+                  h.close()
+          PY
+      - name: Profile macOS Notes and Messages launch peak phys_footprint
+        run: |
+          python3 - <<'PY'
+          import re, subprocess, time
+          from pathlib import Path
+          def profile_app(app_path, label):
+              exe = Path(app_path) / "Contents/MacOS" / Path(app_path).stem
+              p = subprocess.Popen([str(exe)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+              samples = []
+              first_dirty = ""
+              t0 = time.monotonic()
+              while time.monotonic() - t0 < 8.0:
+                  out = subprocess.run(["footprint", "-p", str(p.pid)], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True).stdout
+                  m = re.search(r"phys_footprint:\s*([\d.]+)\s*([KMG]?B)", out)
+                  mp = re.search(r"phys_footprint_peak:\s*([\d.]+)\s*([KMG]?B)", out)
+                  if m:
+                      samples.append((round(time.monotonic()-t0, 2), m.group(0), mp.group(0) if mp else ""))
+                  if len(samples) == 1:
+                      first_dirty = out[:3500]
+                  time.sleep(0.2)
+              vmmap_out = subprocess.run(["vmmap", "-summary", str(p.pid)], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True).stdout[:5000]
+              p.terminate()
+              try:
+                  p.wait(timeout=5)
+              except Exception:
+                  p.kill()
+              print(f"=== {label} ===")
+              for s in samples[:15]:
+                  print(" ", s)
+              print("--- last ---")
+              for s in samples[-3:]:
+                  print(" ", s)
+              print("--- first footprint ---")
+              print(first_dirty)
+              print("--- vmmap summary ---")
+              print(vmmap_out)
+          slug = Path("tools/name").read_text().strip()
+          profile_app(f".{slug}/macos/release/notes/Notes.app", "Notes release")
+          profile_app(f".{slug}/macos/release/messages/Messages.app", "Messages release")
+          PY
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always()
+        with:
+          name: macos-shots
+          path: ${{ runner.temp }}/shots/*.png
+          if-no-files-found: warn
+
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Build Messages (dev and release) on Windows
+        run: |
+          python -X utf8 hosts/windows/native.py release --app examples/messages
+          python -X utf8 hosts/windows/native.py dev --app examples/messages
+      - name: Capture Messages screenshots on Windows
+        run: |
+          python -m pip install pillow
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\shots" | Out-Null
+          $env:APP_DIR = "examples/messages"
+          $env:APP_NAMESPACE = "messages"
+          $env:APP_NAME = "Messages"
+          python -X utf8 -c @"
+          import os, sys, tempfile, time
+          from pathlib import Path
+          sys.path.insert(0, 'agent')
+          from ui import Host
+          shots = Path(os.environ['RUNNER_TEMP']) / 'shots'
+          with tempfile.TemporaryDirectory() as d:
+              h = Host('windows', d)
+              h.open()
+              try:
+                  frame = h.send()
+                  print('Windows initial nodes:', len(frame['nodes']), [n.get('id') for n in frame['nodes'][:10]])
+                  (shots / 'windows-wide-alex.png').write_bytes(h.shot())
+                  eng = next((n for n in frame['nodes'] if 'Engineering' in n.get('name', '') or n.get('id') == 'chat-1'), None)
+                  if eng:
+                      h.action('tap', eng)
+                      time.sleep(0.4)
+                      frame2 = h.send()
+                      print('Windows 10k nodes:', len(frame2['nodes']))
+                      (shots / 'windows-wide-10k.png').write_bytes(h.shot())
+                      top = next((n for n in frame2['nodes'] if n.get('name') == 'Top' or n.get('id') == 'top'), None)
+                      if top:
+                          h.action('tap', top)
+                          time.sleep(0.4)
+                          (shots / 'windows-top-unicode.png').write_bytes(h.shot())
+              finally:
+                  h.close()
+          "@
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always()
+        with:
+          name: windows-shots
+          path: ${{ runner.temp }}\shots\*.png
+          if-no-files-found: warn
+
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Build and screenshot Messages on iOS simulator
+        run: |
+          bash install
+          xcrun --sdk iphonesimulator clang -std=c23 -fsyntax-only -x c /dev/null
+          tools/build ios dev examples/messages
+          simulator=$(python3 - <<'PY'
+          import json, subprocess
+          devices = json.loads(subprocess.check_output(["xcrun", "simctl", "list", "devices", "available", "-j"]))["devices"]
+          phones = []
+          for runtime, candidates in devices.items():
+              if ".iOS-" not in runtime: continue
+              version = tuple(map(int, runtime.split(".iOS-")[1].split("-")))
+              if version >= (17, 4):
+                  for device in candidates:
+                      if device["name"].startswith("iPhone"):
+                          phones.append((version[:2] == (18, 5), version, device["udid"]))
+          if not phones: raise SystemExit("No available iPhone simulator")
+          print(max(phones)[2])
+          PY
+          )
+          export APP_SIMULATOR="$simulator"
+          trap 'xcrun simctl shutdown "$APP_SIMULATOR" || true' EXIT
+          xcrun simctl bootstatus "$APP_SIMULATOR" -b
+          mkdir -p "$RUNNER_TEMP/shots"
+          APP_DIR=examples/messages APP_NAMESPACE=messages APP_NAME=Messages python3 - <<'PY'
+          import os, sys, tempfile, time
+          from pathlib import Path
+          sys.path.insert(0, "agent")
+          from ui import Host
+          shots = Path(os.environ["RUNNER_TEMP"]) / "shots"
+          with tempfile.TemporaryDirectory() as d:
+              h = Host("ios", d)
+              h.open()
+              try:
+                  frame = h.send()
+                  print("iOS initial nodes:", len(frame["nodes"]), [n.get("id") for n in frame["nodes"][:10]])
+                  (shots / "ios-chat.png").write_bytes(h.shot())
+                  back = next((n for n in frame["nodes"] if "Chats" in n.get("name", "") or n.get("id") == "back"), None)
+                  if back:
+                      h.action("tap", back)
+                      time.sleep(0.4)
+                      f2 = h.send()
+                      (shots / "ios-list.png").write_bytes(h.shot())
+                      eng = next((n for n in f2["nodes"] if "Engineering" in n.get("name", "") or n.get("id") == "chat-1"), None)
+                      if eng:
+                          h.action("tap", eng)
+                          time.sleep(0.4)
+                          (shots / "ios-10k.png").write_bytes(h.shot())
+              finally:
+                  h.close()
+          PY
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always()
+        with:
+          name: ios-shots
+          path: ${{ runner.temp }}/shots/*.png
+          if-no-files-found: warn
+
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Build and screenshot Messages on Android emulator
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-19 lld-19
+          bash install
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/29.0.14206865"
+          export ANDROID_USER_HOME="$RUNNER_TEMP/android-user"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          image='system-images;android-35;google_apis;x86_64'
+          sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'ndk;29.0.14206865' 'emulator' "$image" </dev/null
+          avdmanager create avd -n messages -k "$image" --device pixel_6 <<< no
+          sudo chown "$(id -u)" /dev/kvm
+          emulator -avd messages -no-window -no-audio -no-boot-anim -no-snapshot -accel on -gpu swiftshader -feature Vulkan &
+          pid=$!
+          trap 'kill "$pid" || true' EXIT
+          for _ in {1..180}; do
+              kill -0 "$pid"
+              if [[ $(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true) == 1 ]]; then
+                  adb shell wm size 720x1440
+                  adb shell wm density 280
+                  for scale in window_animation_scale transition_animation_scale animator_duration_scale; do
+                      adb shell settings put global "$scale" 0
+                  done
+                  adb shell wm dismiss-keyguard
+                  tools/build android dev examples/messages
+                  mkdir -p "$RUNNER_TEMP/shots"
+                  APP_DIR=examples/messages APP_NAMESPACE=messages APP_NAME=Messages python3 - <<'PY'
+                  import os, sys, tempfile, time
+                  from pathlib import Path
+                  sys.path.insert(0, "agent")
+                  from ui import Host
+                  shots = Path(os.environ["RUNNER_TEMP"]) / "shots"
+                  with tempfile.TemporaryDirectory() as d:
+                      h = Host("android", d)
+                      h.open()
+                      try:
+                          frame = h.send()
+                          print("Android initial nodes:", len(frame["nodes"]), [n.get("id") for n in frame["nodes"][:10]])
+                          (shots / "android-chat.png").write_bytes(h.shot())
+                          back = next((n for n in frame["nodes"] if "Chats" in n.get("name", "") or n.get("id") == "back"), None)
+                          if back:
+                              h.action("tap", back)
+                              time.sleep(0.4)
+                              f2 = h.send()
+                              (shots / "android-list.png").write_bytes(h.shot())
+                              eng = next((n for n in f2["nodes"] if "Engineering" in n.get("name", "") or n.get("id") == "chat-1"), None)
+                              if eng:
+                                  h.action("tap", eng)
+                                  time.sleep(0.4)
+                                  (shots / "android-10k.png").write_bytes(h.shot())
+                      finally:
+                          h.close()
+                  PY
+                  exit 0
+              fi
+              sleep 2
+          done
+          echo 'Android emulator did not finish booting' >&2
+          exit 1
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always()
+        with:
+          name: android-shots
+          path: ${{ runner.temp }}/shots/*.png
+          if-no-files-found: warn

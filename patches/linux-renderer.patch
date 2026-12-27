@@ -1,7 +1,75 @@
-diff -ur a/pkg/ui/linux/text_linux.c b/pkg/ui/linux/text_linux.c
---- a/pkg/ui/linux/text_linux.c
-+++ b/pkg/ui/linux/text_linux.c
-@@ -217,7 +217,9 @@
+--- a/pkg/ui/linux/text_linux.c	2026-12-27 08:45:17.531531561 +0000
++++ b/pkg/ui/linux/text_linux.c	2026-12-27 08:45:18.579534678 +0000
+@@ -42,8 +42,9 @@
+ #define GLYPH_MAX_PX        (UI_ATLAS_DIM - 3u)
+ // Above 128 px, keep one raster per glyph instead of four subpixel bins (matches metal_mac.m).
+ #define GLYPH_SINGLE_BIN_PX 128u
+-// The fallback face takes the slot after the last registrable one.
++// Fallback faces occupy slots starting after the last registrable one.
+ #define FALLBACK_SLOT UI_FACE_SLOTS
++#define FALLBACK_MAX  6u
+ 
+ // Where a face slot's glyphs come from: a font file and the face inside it.
+ typedef struct {
+@@ -72,12 +73,12 @@
+     bool     used;
+ } GlyphEntry;
+ 
+-// One shaped glyph: its id in its face (the fallback face when fb), its advance and offsets in pixels.
++// One shaped glyph: its id in its face (fallback[fb_idx-1] when fb_idx > 0), its advance and offsets in pixels.
+ typedef struct {
+     uint32_t gid;
+     uint32_t cluster;
+     float    adv, dx, dy;
+-    bool     fb;
++    uint8_t  fb_idx;
+ } Shaped;
+ 
+ // One cached shaped run: keyed by (font_key, fb_key, byte_len, bytes[0..byte_len]).
+@@ -106,7 +107,8 @@
+     FT_Library   ft;
+     float        scale;
+     FaceFile     faces[UI_FACE_SLOTS];
+-    FaceFile     fallback;
++    FaceFile     fallbacks[FALLBACK_MAX];
++    uint32_t     fallback_count;
+     SizedFont    fonts[FONT_CACHE];
+     uint64_t     clock;
+     GlyphEntry   glyphs[GLYPH_CAP];
+@@ -204,20 +206,35 @@
+     fc_find(FC_FAMILY, "monospace", FC_WEIGHT_REGULAR, false, &t->faces[UI_FACE_MONO]);
+     fc_find(FC_FAMILY, "sans-serif", FC_WEIGHT_LIGHT, false, &t->faces[UI_FACE_LIGHT]);
+     fc_find(FC_FAMILY, "monospace", FC_WEIGHT_REGULAR, false, &t->faces[UI_FACE_TABULAR_MONO]);
+-    if (!fc_find(FC_FAMILY, "Noto Sans CJK KR", FC_WEIGHT_REGULAR, true, &t->fallback) &&
+-        !fc_find(FC_FAMILY, "Noto Sans CJK SC", FC_WEIGHT_REGULAR, true, &t->fallback) &&
+-        !fc_find(FC_FAMILY, "Noto Sans CJK JP", FC_WEIGHT_REGULAR, true, &t->fallback) &&
+-        !fc_find(FC_FAMILY, "Source Han Sans", FC_WEIGHT_REGULAR, true, &t->fallback) &&
+-        !fc_find(FC_FAMILY, "DejaVu Sans", FC_WEIGHT_REGULAR, true, &t->fallback) &&
+-        !fc_find(FC_FAMILY, "Noto Sans", FC_WEIGHT_REGULAR, true, &t->fallback)) {
+-        t->fallback = t->faces[0];
++    static const char *const fb_candidates[][3] = {
++        { "Noto Sans CJK JP", "Noto Sans CJK KR", "Noto Sans CJK SC" },
++        { "Noto Naskh Arabic", "Noto Kufi Arabic", NULL },
++        { "DejaVu Sans", "Noto Sans", NULL },
++        { "Noto Sans Symbols2", "Noto Sans Symbols 2", NULL },
++        { "FreeSans", NULL, NULL },
++        { "FreeSerif", NULL, NULL },
++    };
++    t->fallback_count = 0u;
++    for (uint32_t g_ix = 0u; g_ix < (uint32_t)(sizeof(fb_candidates) / sizeof(fb_candidates[0])) && t->fallback_count < FALLBACK_MAX; g_ix++) {
++        FaceFile ff = { .set = false };
++        for (uint32_t c_ix = 0u; c_ix < 3u && fb_candidates[g_ix][c_ix]; c_ix++) {
++            if (fc_find(FC_FAMILY, fb_candidates[g_ix][c_ix], FC_WEIGHT_REGULAR, true, &ff)) break;
++        }
++        if (!ff.set) continue;
++        bool dup = false;
++        for (uint32_t k = 0u; k < t->fallback_count; k++) {
++            if (t->fallbacks[k].index == ff.index && strcmp(t->fallbacks[k].path, ff.path) == 0) { dup = true; break; }
++        }
++        if (!dup) t->fallbacks[t->fallback_count++] = ff;
+     }
+     if (!t->faces[0].set) {
+         fprintf(stderr, "ui text: Fontconfig found no sans-serif face\n");
          ui_text_destroy(t);
          return NULL;
      }
@@ -12,10 +80,157 @@ diff -ur a/pkg/ui/linux/text_linux.c b/pkg/ui/linux/text_linux.c
      return t;
  }
  
-diff -ur a/pkg/ui/linux/wgpu_linux.c b/pkg/ui/linux/wgpu_linux.c
---- a/pkg/ui/linux/wgpu_linux.c
-+++ b/pkg/ui/linux/wgpu_linux.c
-@@ -43,13 +43,13 @@
+@@ -286,8 +303,8 @@
+     // A zero size is the invalid/non-positive sentinel: draw nothing, never clamp up to 6 pt.
+     if (!t || size_milli == 0u) return NULL;
+     const FaceFile *ff;
+-    if (slot == FALLBACK_SLOT) {
+-        ff = &t->fallback;
++    if (slot >= FALLBACK_SLOT && slot < FALLBACK_SLOT + t->fallback_count) {
++        ff = &t->fallbacks[slot - FALLBACK_SLOT];
+     } else {
+         if (slot >= UI_FACE_SLOTS || !t->faces[slot].set) slot = 0;
+         ff = &t->faces[slot];
+@@ -452,13 +469,13 @@
+ 
+ // Shapes 'len' bytes; a glyph 'f' lacks comes from the fallback face. Answers the glyph count
+ // and, through width_px, their whole advance, and returns the glyphs in *out_glyphs.
+-static uint32_t shape(UiText *t, SizedFont *f, SizedFont *fb, const uint8_t *s, uint32_t len, float *width_px, const Shaped **out_glyphs) {
++static uint32_t shape(UiText *t, SizedFont *f, uint16_t size_milli, const uint8_t *s, uint32_t len, float *width_px, const Shaped **out_glyphs) {
+     if (!s || len == 0u) {
+         *width_px = 0.0f;
+         *out_glyphs = t->shaped;
+         return 0u;
+     }
+-    uint32_t fb_key = fb ? fb->key : 0u;
++    uint32_t fb_key = (t->fallback_count << 16) | (uint32_t)size_milli;
+     bool cacheable = len <= SHAPE_CACHE_MAX_BYTES;
+     uint64_t key_hash = 0uLL;
+     ShapeEntry *victim = NULL;
+@@ -497,12 +514,18 @@
+             .gid = info[i].codepoint, .cluster = info[i].cluster,
+             .adv = (float)pos[i].x_advance / 64.0f,
+             .dx = (float)pos[i].x_offset / 64.0f, .dy = (float)pos[i].y_offset / 64.0f,
+-            .fb = false,
++            .fb_idx = 0u,
+         };
+-        if (g.gid == 0 && fb) {
+-            FT_UInt fg = FT_Get_Char_Index(fb->ft, ui_utf8_scalar_at(s, len, g.cluster));
+-            if (fg && FT_Load_Glyph(fb->ft, fg, FT_LOAD_DEFAULT | FT_LOAD_TARGET_LIGHT) == 0) {
+-                g = (Shaped){ .gid = fg, .cluster = g.cluster, .adv = (float)fb->ft->glyph->advance.x / 64.0f, .fb = true };
++        if (g.gid == 0 && t->fallback_count > 0u) {
++            uint32_t cp = ui_utf8_scalar_at(s, len, g.cluster);
++            for (uint32_t k = 0u; k < t->fallback_count; k++) {
++                SizedFont *fb = get_font(t, FALLBACK_SLOT + k, size_milli);
++                if (!fb || fb == f) continue;
++                FT_UInt fg = FT_Get_Char_Index(fb->ft, cp);
++                if (fg && FT_Load_Glyph(fb->ft, fg, FT_LOAD_DEFAULT | FT_LOAD_TARGET_LIGHT) == 0) {
++                    g = (Shaped){ .gid = fg, .cluster = g.cluster, .adv = (float)fb->ft->glyph->advance.x / 64.0f, .fb_idx = (uint8_t)(k + 1u) };
++                    break;
++                }
+             }
+         }
+         t->shaped[i] = g;
+@@ -572,21 +595,26 @@
+ }
+ 
+ // Shaped glyphs [i0, i1) from pen x_px on the baseline base_px.
+-static void emit_range(UiText *t, Emit *em, SizedFont *f, SizedFont *fb, const Shaped *shaped, uint32_t i0, uint32_t i1, float x_px, float base_px) {
++static void emit_range(UiText *t, Emit *em, SizedFont *f, uint16_t size_milli, const Shaped *shaped, uint32_t i0, uint32_t i1, float x_px, float base_px) {
+     float pen = x_px;
+     for (uint32_t i = i0; i < i1; i++) {
+         const Shaped *g = &shaped[i];
+-        emit_glyph(t, em, g->fb ? fb : f, g->gid, pen + g->dx, base_px, g->dy);
++        SizedFont *gf = f;
++        if (g->fb_idx > 0u && g->fb_idx <= t->fallback_count) {
++            SizedFont *fb = get_font(t, FALLBACK_SLOT + (uint32_t)(g->fb_idx - 1u), size_milli);
++            if (fb) gf = fb;
++        }
++        emit_glyph(t, em, gf, g->gid, pen + g->dx, base_px, g->dy);
+         pen += g->adv;
+     }
+ }
+ 
+-static void emit_line(UiText *t, Emit *em, SizedFont *f, SizedFont *fb, const uint8_t *s, uint32_t len, const TextRun *tr) {
++static void emit_line(UiText *t, Emit *em, SizedFont *f, uint16_t size_milli, const uint8_t *s, uint32_t len, const TextRun *tr) {
+     float sc = t->scale;
+     float box_x = tr->rect[0] * sc, box_w = tr->rect[2] * sc;
+     float tw = 0.0f;
+     const Shaped *shaped = NULL;
+-    uint32_t n = shape(t, f, fb, s, len, &tw, &shaped);
++    uint32_t n = shape(t, f, size_milli, s, len, &tw, &shaped);
+     uint32_t keep = n;
+     uint32_t ell = 0;
+     if (tw > (tr->rect[2] + 1.0f) * sc && tr->rect[2] > 20.0f) {
+@@ -606,7 +634,7 @@
+     float base = ((tr->align & UI_RUN_TRIM_CAP) != 0u && f->cap_px > 0.0f)
+         ? (tr->rect[1] * sc + (tr->rect[3] * sc + f->cap_px) * 0.5f)
+         : (tr->rect[1] * sc + (tr->rect[3] * sc + f->ascent_px - f->descent_px) * 0.5f);
+-    emit_range(t, em, f, fb, shaped, 0, keep, ox, base);
++    emit_range(t, em, f, size_milli, shaped, 0, keep, ox, base);
+     if (keep < n && ell) {
+         float pen = ox;
+         for (uint32_t i = 0; i < keep; i++) pen += shaped[i].adv;
+@@ -615,7 +643,7 @@
+ }
+ 
+ // A run taller than 2.2 lines: each paragraph wrapped greedily at its spaces.
+-static void emit_wrapped(UiText *t, Emit *em, SizedFont *f, SizedFont *fb, const uint8_t *s, uint32_t len, const TextRun *tr) {
++static void emit_wrapped(UiText *t, Emit *em, SizedFont *f, uint16_t size_milli, const uint8_t *s, uint32_t len, const TextRun *tr) {
+     float sc = t->scale;
+     float box_x = tr->rect[0] * sc, box_w = tr->rect[2] * sc;
+     float bottom = (tr->rect[1] + tr->rect[3]) * sc;
+@@ -628,7 +656,7 @@
+         while (p1 < len && s[p1] != '\n') p1++;
+         float pw = 0.0f;
+         const Shaped *shaped = NULL;
+-        uint32_t n = p1 > p0 ? shape(t, f, fb, s + p0, p1 - p0, &pw, &shaped) : 0u;
++        uint32_t n = p1 > p0 ? shape(t, f, size_milli, s + p0, p1 - p0, &pw, &shaped) : 0u;
+         uint32_t start = 0;
+         do {
+             if (base + f->descent_px > bottom + 0.5f || lines >= MAX_LINES) return;
+@@ -648,7 +676,7 @@
+             }
+             uint32_t end = i, next = i;
+             if (i < n && brk != UINT32_MAX && brk > start) { end = brk; next = brk + 1; }
+-            emit_range(t, em, f, fb, shaped, start, end, box_x, base);
++            emit_range(t, em, f, size_milli, shaped, start, end, box_x, base);
+             lines++;
+             base += pitch;
+             start = next;
+@@ -729,7 +757,6 @@
+         if (!isfinite(cx) || !isfinite(cy) || !(cw > 0.5f) || !(ch > 0.5f)) continue;
+         // Every text run requires a clip slot; fail closed (drop) when the clip table is full.
+         if (!clips || !clip_count || *clip_count >= clip_cap) continue;
+-        SizedFont *fb = get_font(t, FALLBACK_SLOT, tr->size_milli);
+         SizedFont *f = get_font(t, tr->face, tr->size_milli);
+         if (!f) continue;
+         uint32_t slot = (*clip_count)++;
+@@ -759,9 +786,7 @@
+             (_Float16)(srgb_to_lin(tr->rgba[0]) * a), (_Float16)(srgb_to_lin(tr->rgba[1]) * a),
+             (_Float16)(srgb_to_lin(tr->rgba[2]) * a), (_Float16)a,
+         };
+-        // Making f may have evicted fb; the fallback is optional, so look it up once more.
+-        if (fb && !fb->used) fb = get_font(t, FALLBACK_SLOT, tr->size_milli);
+-        if (fb == f) fb = NULL;
++
+         const uint8_t *s = text_bytes + tr->byte_off;
+         em.zoom = ui_run_scale(tr);
+         em.zoom_y = ui_run_scale_y(tr, em.zoom);
+@@ -774,8 +799,8 @@
+             em.shift_y /= em.zoom_y;
+         }
+         float size_pt = (float)tr->size_milli / 16.0f;
+-        if ((tr->align & UI_RUN_TRIM_CAP) == 0u && tr->rect[3] > size_pt * 2.2f) emit_wrapped(t, &em, f, fb, s, tr->byte_len, tr);
+-        else emit_line(t, &em, f, fb, s, tr->byte_len, tr);
++        if ((tr->align & UI_RUN_TRIM_CAP) == 0u && tr->rect[3] > size_pt * 2.2f) emit_wrapped(t, &em, f, tr->size_milli, s, tr->byte_len, tr);
++        else emit_line(t, &em, f, tr->size_milli, s, tr->byte_len, tr);
+     }
+     return em.n - start;
+ }
+--- a/pkg/ui/linux/wgpu_linux.c	2026-12-26 18:20:24.000000000 +0000
++++ b/pkg/ui/linux/wgpu_linux.c	2026-12-27 08:45:18.579534678 +0000
+@@ -43,13 +43,15 @@
  #include "../ui_clips.h"
  
  // Instances each buffer starts with; reserve_instances grows it for a larger frame.
@@ -25,6 +240,8 @@ diff -ur a/pkg/ui/linux/wgpu_linux.c b/pkg/ui/linux/wgpu_linux.c
 +#define INITIAL_QUADS   512u
 +#define INITIAL_TRIS    128u
 +#define INITIAL_STROKES 128u
++#define INITIAL_GLYPHS  2048u
++#define INITIAL_CLIPS   512u
  #define MAX_GLYPHS      32768u
  #define MAX_CLIPS       16384u
  _Static_assert(MAX_CLIPS == UI_CLIP_CAP, "MAX_CLIPS must match ui_clips.h UI_CLIP_CAP");
@@ -33,7 +250,16 @@ diff -ur a/pkg/ui/linux/wgpu_linux.c b/pkg/ui/linux/wgpu_linux.c
  // Image ids are 1..MAX_IMAGES; 0 names none.
  #define MAX_IMAGES      256u
  
-@@ -528,17 +528,34 @@
+@@ -126,7 +128,7 @@
+     WGPUBuffer          readback_buf;
+     uint64_t            readback_cap;
+     // Instances that fit each buffer and its CPU copy, and the largest storage buffer a shader may read.
+-    uint32_t            quad_cap, tri_cap, stroke_cap, image_cap;
++    uint32_t            quad_cap, tri_cap, stroke_cap, image_cap, glyph_cap, clip_cap;
+     uint64_t            max_storage;
+     // The largest buffer the device makes.
+     uint64_t            max_buffer;
+@@ -528,17 +530,34 @@
      g->image_pl = wgpuDeviceCreatePipelineLayout(g->device, &pld);
      if (!g->frame_pl || !g->image_pl) return false;
  
@@ -74,7 +300,33 @@ diff -ur a/pkg/ui/linux/wgpu_linux.c b/pkg/ui/linux/wgpu_linux.c
  }
  
  static WGPUBindGroup make_frame_group(UiGpu *g) {
-@@ -735,6 +752,10 @@
+@@ -689,10 +708,12 @@
+     g->tri_cap = INITIAL_TRIS;
+     g->stroke_cap = INITIAL_STROKES;
+     g->image_cap = INITIAL_IMAGE_INSTS;
++    g->glyph_cap = INITIAL_GLYPHS;
++    g->clip_cap = INITIAL_CLIPS;
+     g->uni_buf = make_buffer(g, WGPUBufferUsage_Uniform, sizeof(FrameUniforms));
+     g->quad_buf = make_buffer(g, WGPUBufferUsage_Storage, (uint64_t)INITIAL_QUADS * sizeof(QuadInst));
+-    g->glyph_buf = make_buffer(g, WGPUBufferUsage_Storage, (uint64_t)MAX_GLYPHS * sizeof(GlyphInst));
+-    g->clip_buf = make_buffer(g, WGPUBufferUsage_Storage, (uint64_t)MAX_CLIPS * sizeof(ClipRect));
++    g->glyph_buf = make_buffer(g, WGPUBufferUsage_Storage, (uint64_t)INITIAL_GLYPHS * sizeof(GlyphInst));
++    g->clip_buf = make_buffer(g, WGPUBufferUsage_Storage, (uint64_t)INITIAL_CLIPS * sizeof(ClipRect));
+     g->tri_buf = make_buffer(g, WGPUBufferUsage_Storage, (uint64_t)INITIAL_TRIS * sizeof(TriInst));
+     g->stroke_buf = make_buffer(g, WGPUBufferUsage_Storage, (uint64_t)INITIAL_STROKES * sizeof(StrokeInst));
+     g->image_buf = make_buffer(
+@@ -719,8 +740,8 @@
+     g->frame_bg = make_frame_group(g);
+ 
+     g->quads = calloc(INITIAL_QUADS, sizeof(QuadInst));
+-    g->glyphs = calloc(MAX_GLYPHS, sizeof(GlyphInst));
+-    g->clips = calloc(MAX_CLIPS, sizeof(ClipRect));
++    g->glyphs = calloc(INITIAL_GLYPHS, sizeof(GlyphInst));
++    g->clips = calloc(INITIAL_CLIPS, sizeof(ClipRect));
+     g->imgs = calloc(INITIAL_IMAGE_INSTS, sizeof(ImageInst));
+     return g->frame_bg && g->quads && g->glyphs && g->clips && g->imgs;
+ }
+@@ -735,6 +756,10 @@
      pthread_mutex_lock(&g_instance_mu);
      if (!g_instance) {
          WGPUInstanceDescriptor idesc = WGPU_INSTANCE_DESCRIPTOR_INIT;
@@ -85,7 +337,69 @@ diff -ur a/pkg/ui/linux/wgpu_linux.c b/pkg/ui/linux/wgpu_linux.c
          g_instance = wgpuCreateInstance(&idesc);
      }
      WGPUInstance instance = g_instance;
-@@ -1375,6 +1396,7 @@
+@@ -1113,14 +1138,14 @@
+ static uint32_t shape_layer_glyphs(
+     UiText *text, const TextRun *runs, uint32_t run_count,
+     const uint8_t *text_bytes, uint64_t text_len, bool overlay,
+-    GlyphInst *glyphs, uint32_t start,
+-    ClipRect *clips, uint32_t *cn, uint32_t fb_cn,
++    GlyphInst *glyphs, uint32_t start, uint32_t glyph_cap,
++    ClipRect *clips, uint32_t *cn, uint32_t clip_cap, uint32_t fb_cn,
+     uint32_t max_band, const uint32_t g_mask[UI_BAND_MASK_WORDS],
+     uint32_t *g_first, uint32_t *g_count
+ ) {
+     if (max_band == 0u) {
+         return ui_text_shape(text, runs, run_count, text_bytes, text_len, overlay,
+-            glyphs, start, MAX_GLYPHS, clips, cn, MAX_CLIPS, fb_cn);
++            glyphs, start, glyph_cap, clips, cn, clip_cap, fb_cn);
+     }
+     memset(g_first, 0, (UI_MAX_DRAW_BAND + 1u) * sizeof(uint32_t));
+     memset(g_count, 0, (UI_MAX_DRAW_BAND + 1u) * sizeof(uint32_t));
+@@ -1128,10 +1153,10 @@
+     for (uint32_t b = ui_band_mask_next(g_mask, 0u); b <= UI_MAX_DRAW_BAND; b = ui_band_mask_next(g_mask, b + 1u)) {
+         uint32_t pos = start + total;
+         g_first[b] = pos;
+-        if (pos >= MAX_GLYPHS) break;
++        if (pos >= glyph_cap) break;
+         uint32_t wrote = ui_text_shape_band(text, runs, run_count, text_bytes, text_len, overlay,
+-            glyphs, pos, MAX_GLYPHS, clips, cn, MAX_CLIPS, fb_cn, (int32_t)b);
+-        if (wrote > MAX_GLYPHS - pos) wrote = MAX_GLYPHS - pos;
++            glyphs, pos, glyph_cap, clips, cn, clip_cap, fb_cn, (int32_t)b);
++        if (wrote > glyph_cap - pos) wrote = glyph_cap - pos;
+         g_count[b] = wrote;
+         total += wrote;
+     }
+@@ -1284,6 +1309,20 @@
+         g, (quads ? (uint64_t)quad_count : 0u) + sidebar,
+         tris ? tri_count : 0u, strokes ? stroke_count : 0u, img_need
+     );
++    uint64_t need_clips = (uint64_t)(clips ? (clip_count < MAX_CLIPS ? clip_count : MAX_CLIPS) : 0u) + run_count + 1u;
++    if (need_clips > MAX_CLIPS) need_clips = MAX_CLIPS;
++    if (need_clips > g->clip_cap) {
++        void *items = reserve_instances(g, &g->clip_buf, &g->clip_cap, need_clips, sizeof(ClipRect));
++        if (items) { free(g->clips); g->clips = items; }
++    }
++    if (runs && run_count > 0u) {
++        uint64_t est_glyphs = (uint64_t)run_count * 12u;
++        if (est_glyphs > MAX_GLYPHS) est_glyphs = MAX_GLYPHS;
++        if (est_glyphs > g->glyph_cap) {
++            void *items = reserve_instances(g, &g->glyph_buf, &g->glyph_cap, est_glyphs, sizeof(GlyphInst));
++            if (items) { free(g->glyphs); g->glyphs = items; }
++        }
++    }
+     if (is_device_lost(g)) return 0;
+     bool fresh = ui_text_begin_frame(g->text);
+ 
+@@ -1305,7 +1344,7 @@
+     }
+     // The frame's own clips take slots 0..fb_cn; the clips ui_text_shape appends for TextRuns
+     // follow them, so neither overwrites the other.
+-    uint32_t fb_cn = clips ? (clip_count < MAX_CLIPS ? clip_count : MAX_CLIPS) : 0u;
++    uint32_t fb_cn = clips ? (clip_count < g->clip_cap ? clip_count : g->clip_cap) : 0u;
+     if (fb_cn > 0u) memcpy(g->clips, clips, (size_t)fb_cn * sizeof(ClipRect));
+ 
+     uint32_t part_base_q = 0u, ov_q = 0u, base_q_max = 0u, ov_q_max = 0u;
+@@ -1375,6 +1414,7 @@
          if (ov_t_max > ov_max_band) ov_max_band = ov_t_max;
      }
  
@@ -93,3 +407,137 @@ diff -ur a/pkg/ui/linux/wgpu_linux.c b/pkg/ui/linux/wgpu_linux.c
      uint32_t base_ig_mask[UI_BAND_MASK_WORDS] = { 0 };
      uint32_t ov_ig_mask[UI_BAND_MASK_WORDS] = { 0 };
      uint32_t base_g_mask[UI_BAND_MASK_WORDS] = { 0 };
+@@ -1417,21 +1457,44 @@
+     do {
+         cn = fb_cn;
+         base_g = shape_layer_glyphs(g->text, caller_runs, caller_rn, text_bytes, text_len, false,
+-            g->glyphs, 0u, g->clips, &cn, fb_cn, base_max_band, base_g_mask,
++            g->glyphs, 0u, g->glyph_cap, g->clips, &cn, g->clip_cap, fb_cn, base_max_band, base_g_mask,
+             base_max_band ? base_g_first : NULL, base_max_band ? base_g_count : NULL);
+         ov_g = shape_layer_glyphs(g->text, caller_runs, caller_rn, text_bytes, text_len, true,
+-            g->glyphs, base_g, g->clips, &cn, fb_cn, ov_max_band, ov_g_mask,
++            g->glyphs, base_g, g->glyph_cap, g->clips, &cn, g->clip_cap, fb_cn, ov_max_band, ov_g_mask,
+             ov_max_band ? ov_g_first : NULL, ov_max_band ? ov_g_count : NULL);
+         base_ig = ov_ig = 0u;
+         if (ic_prefix > 0u && runs) {
+             base_ig = shape_layer_glyphs(g->text, runs, ic_prefix, text_bytes, text_len, false,
+-                g->glyphs, base_g + ov_g, g->clips, &cn, fb_cn, base_max_band, base_ig_mask,
++                g->glyphs, base_g + ov_g, g->glyph_cap, g->clips, &cn, g->clip_cap, fb_cn, base_max_band, base_ig_mask,
+                 base_max_band ? base_ig_first : NULL, base_max_band ? base_ig_count : NULL);
+             ov_ig = shape_layer_glyphs(g->text, runs, ic_prefix, text_bytes, text_len, true,
+-                g->glyphs, base_g + ov_g + base_ig, g->clips, &cn, fb_cn, ov_max_band, ov_ig_mask,
++                g->glyphs, base_g + ov_g + base_ig, g->glyph_cap, g->clips, &cn, g->clip_cap, fb_cn, ov_max_band, ov_ig_mask,
+                 ov_max_band ? ov_ig_first : NULL, ov_max_band ? ov_ig_count : NULL);
+         }
+     } while (!fresh && (fresh = ui_text_begin_frame(g->text)));
++    if ((base_g + ov_g + base_ig + ov_ig) >= g->glyph_cap && g->glyph_cap < MAX_GLYPHS) {
++        void *items = reserve_instances(g, &g->glyph_buf, &g->glyph_cap, (uint64_t)g->glyph_cap * 2u, sizeof(GlyphInst));
++        if (items) {
++            free(g->glyphs);
++            g->glyphs = items;
++            cn = fb_cn;
++            base_g = shape_layer_glyphs(g->text, caller_runs, caller_rn, text_bytes, text_len, false,
++                g->glyphs, 0u, g->glyph_cap, g->clips, &cn, g->clip_cap, fb_cn, base_max_band, base_g_mask,
++                base_max_band ? base_g_first : NULL, base_max_band ? base_g_count : NULL);
++            ov_g = shape_layer_glyphs(g->text, caller_runs, caller_rn, text_bytes, text_len, true,
++                g->glyphs, base_g, g->glyph_cap, g->clips, &cn, g->clip_cap, fb_cn, ov_max_band, ov_g_mask,
++                ov_max_band ? ov_g_first : NULL, ov_max_band ? ov_g_count : NULL);
++            base_ig = ov_ig = 0u;
++            if (ic_prefix > 0u && runs) {
++                base_ig = shape_layer_glyphs(g->text, runs, ic_prefix, text_bytes, text_len, false,
++                    g->glyphs, base_g + ov_g, g->glyph_cap, g->clips, &cn, g->clip_cap, fb_cn, base_max_band, base_ig_mask,
++                    base_max_band ? base_ig_first : NULL, base_max_band ? base_ig_count : NULL);
++                ov_ig = shape_layer_glyphs(g->text, runs, ic_prefix, text_bytes, text_len, true,
++                    g->glyphs, base_g + ov_g + base_ig, g->glyph_cap, g->clips, &cn, g->clip_cap, fb_cn, ov_max_band, ov_ig_mask,
++                    base_max_band ? ov_ig_first : NULL, base_max_band ? ov_ig_count : NULL);
++            }
++        }
++    }
+     uint32_t gn = base_g + ov_g + base_ig + ov_ig;
+     uint32_t upload_cn = cn;
+     if (cn < g->prev_clip_count) {
+@@ -2265,7 +2328,9 @@
+     FT_Library        ft;
+     hb_buffer_t      *buf;
+     MeasureFaceFile   sys_faces[UI_FACE_USER];
+-    MeasureFaceFile   fallback;
++#define MEASURE_FALLBACK_MAX 6u
++    MeasureFaceFile   fallbacks[MEASURE_FALLBACK_MAX];
++    uint32_t          fallback_count;
+     MeasureRegFace    reg_faces[MEASURE_REG_CAP];
+     MeasureSizedFont  fonts[MEASURE_FONT_CAP];
+     uint64_t          clock;
+@@ -2359,9 +2424,26 @@
+     ui_measure_fc_find(FC_FAMILY, "monospace", FC_WEIGHT_REGULAR, false, &g_measure.sys_faces[UI_FACE_MONO]);
+     ui_measure_fc_find(FC_FAMILY, "sans-serif", FC_WEIGHT_LIGHT, false, &g_measure.sys_faces[UI_FACE_LIGHT]);
+     ui_measure_fc_find(FC_FAMILY, "monospace", FC_WEIGHT_REGULAR, false, &g_measure.sys_faces[UI_FACE_TABULAR_MONO]);
+-    if (!ui_measure_fc_find(FC_FAMILY, "DejaVu Sans", FC_WEIGHT_REGULAR, true, &g_measure.fallback) &&
+-        !ui_measure_fc_find(FC_FAMILY, "Noto Sans", FC_WEIGHT_REGULAR, true, &g_measure.fallback)) {
+-        g_measure.fallback = g_measure.sys_faces[0];
++    static const char *const fb_candidates[][3] = {
++        { "Noto Sans CJK JP", "Noto Sans CJK KR", "Noto Sans CJK SC" },
++        { "Noto Naskh Arabic", "Noto Kufi Arabic", NULL },
++        { "DejaVu Sans", "Noto Sans", NULL },
++        { "Noto Sans Symbols2", "Noto Sans Symbols 2", NULL },
++        { "FreeSans", NULL, NULL },
++        { "FreeSerif", NULL, NULL },
++    };
++    g_measure.fallback_count = 0u;
++    for (uint32_t g_ix = 0u; g_ix < (uint32_t)(sizeof(fb_candidates) / sizeof(fb_candidates[0])) && g_measure.fallback_count < MEASURE_FALLBACK_MAX; g_ix++) {
++        MeasureFaceFile ff = { .set = false };
++        for (uint32_t c_ix = 0u; c_ix < 3u && fb_candidates[g_ix][c_ix]; c_ix++) {
++            if (ui_measure_fc_find(FC_FAMILY, fb_candidates[g_ix][c_ix], FC_WEIGHT_REGULAR, true, &ff)) break;
++        }
++        if (!ff.set) continue;
++        bool dup = false;
++        for (uint32_t k = 0u; k < g_measure.fallback_count; k++) {
++            if (g_measure.fallbacks[k].face_ix == ff.face_ix && strcmp(g_measure.fallbacks[k].path, ff.path) == 0) { dup = true; break; }
++        }
++        if (!dup) g_measure.fallbacks[g_measure.fallback_count++] = ff;
+     }
+     if (!g_measure.sys_faces[0].set) {
+         g_measure.failed = true;
+@@ -2572,17 +2654,11 @@
+         if (!ff) ff = &g_measure.sys_faces[0];
+     }
+ 
+-    MeasureSizedFont *fb = ui_measure_get_sized_locked(&g_measure.fallback, px_q4);
+     MeasureSizedFont *f = ui_measure_get_sized_locked(ff, px_q4);
+     if (!f) {
+         pthread_mutex_unlock(&g_measure_mu);
+         return 0.0f;
+     }
+-    if (fb && (!fb->used || fb->px_q4 != px_q4 || fb->path_hash != g_measure.fallback.path_hash ||
+-               fb->face_ix != g_measure.fallback.face_ix || strcmp(fb->path, g_measure.fallback.path) != 0)) {
+-        fb = NULL;
+-    }
+-    if (fb == f) fb = NULL;
+ 
+     hb_buffer_clear_contents(g_measure.buf);
+     hb_buffer_add_utf8(g_measure.buf, (const char *)text, (int)text_len, 0, (int)text_len);
+@@ -2593,12 +2669,20 @@
+     const hb_glyph_position_t *pos = hb_buffer_get_glyph_positions(g_measure.buf, &count);
+     double w_px = 0.0;
+     for (unsigned int i = 0; i < count; i++) {
+-        if (info[i].codepoint == 0u && fb && fb->used) {
+-            FT_UInt fg = FT_Get_Char_Index(fb->ft, ui_utf8_scalar_at(text, (uint32_t)text_len, info[i].cluster));
+-            if (fg != 0u && FT_Load_Glyph(fb->ft, fg, FT_LOAD_DEFAULT | FT_LOAD_TARGET_LIGHT) == 0) {
+-                w_px += (double)fb->ft->glyph->advance.x / 64.0;
+-                continue;
++        if (info[i].codepoint == 0u && g_measure.fallback_count > 0u) {
++            uint32_t cp = ui_utf8_scalar_at(text, (uint32_t)text_len, info[i].cluster);
++            bool found_fb = false;
++            for (uint32_t k = 0u; k < g_measure.fallback_count; k++) {
++                MeasureSizedFont *fb = ui_measure_get_sized_locked(&g_measure.fallbacks[k], px_q4);
++                if (!fb || fb == f || !fb->used) continue;
++                FT_UInt fg = FT_Get_Char_Index(fb->ft, cp);
++                if (fg != 0u && FT_Load_Glyph(fb->ft, fg, FT_LOAD_DEFAULT | FT_LOAD_TARGET_LIGHT) == 0) {
++                    w_px += (double)fb->ft->glyph->advance.x / 64.0;
++                    found_fb = true;
++                    break;
++                }
+             }
++            if (found_fb) continue;
+         }
+         w_px += (double)pos[i].x_advance / 64.0;
+     }
