@@ -18,6 +18,8 @@ struct Editor {
     selection: ui.FieldSelection
     rows: Vec<Row> = []
     fields: Vec<ui.TextField> = []
+    focused: bool = false
+    focus_row: u64 = 0
     width: f32 = 0.0
     shaped_host: u64 = 0
     shaped_width: f32 = 0.0
@@ -280,29 +282,31 @@ fn show_editor(e: Editor, mut v: ui.View<Msg>, key: str, label: str) {
             let style = kit_editor_style(mut v)
             let spec = ui.FieldSpec {
                 blank_hint: e.doc.len() > 0, style, font: .Some(ui.Font.sized(16.0, 32u8))
-                show_unfocused_selection: true
+                show_unfocused_selection: true, ime_group: field_id(index)
             }
             v.text_field("line${i}", label, f, spec, |move change| editor_message(index, .Line(index, rev, i, move change)))
             v.on_drag(|ev| .Some(editor_message(index, .Drag(i, ev))))
-            v.on_key(.Enter, ui.Mods {}, editor_message(index, .Key(i, .Break)))
-            v.on_key(.Char { ch: 97 }, ui.Mods { cmd: true }, editor_message(index, .Key(i, .All)))
-            v.on_key(.Char { ch: 99 }, ui.Mods { cmd: true }, editor_message(index, .Key(i, .Copy(false))))
-            v.on_key(.Char { ch: 120 }, ui.Mods { cmd: true }, editor_message(index, .Key(i, .Copy(true))))
-            for k in 0..2 {
-                let shift = k == 1
-                let mods = ui.Mods { shift }
-                v.on_key(.Up, mods, editor_message(index, .Key(i, .Vertical(false, shift))))
-                v.on_key(.Down, mods, editor_message(index, .Key(i, .Vertical(true, shift))))
-                v.on_key(.Left, mods, editor_message(index, .Key(i, .Horizontal(false, shift))))
-                v.on_key(.Right, mods, editor_message(index, .Key(i, .Horizontal(true, shift))))
-                v.on_key(.Home, mods, editor_message(index, .Key(i, .RowEdge(false, shift))))
-                v.on_key(.End, mods, editor_message(index, .Key(i, .RowEdge(true, shift))))
-                v.on_key(.Left, ui.Mods { cmd: true, shift }, editor_message(index, .Key(i, .Word(false, shift))))
-                v.on_key(.Right, ui.Mods { cmd: true, shift }, editor_message(index, .Key(i, .Word(true, shift))))
-                v.on_key(.Left, ui.Mods { opt: true, shift }, editor_message(index, .Key(i, .Word(false, shift))))
-                v.on_key(.Right, ui.Mods { opt: true, shift }, editor_message(index, .Key(i, .Word(true, shift))))
-                v.on_key(.Home, ui.Mods { cmd: true, shift }, editor_message(index, .Key(i, .Edge(false, shift))))
-                v.on_key(.End, ui.Mods { cmd: true, shift }, editor_message(index, .Key(i, .Edge(true, shift))))
+            if i == e.focus_row {
+                v.on_key(.Enter, ui.Mods {}, editor_message(index, .Key(i, .Break)))
+                v.on_key(.Char { ch: 97 }, ui.Mods { cmd: true }, editor_message(index, .Key(i, .All)))
+                v.on_key(.Char { ch: 99 }, ui.Mods { cmd: true }, editor_message(index, .Key(i, .Copy(false))))
+                v.on_key(.Char { ch: 120 }, ui.Mods { cmd: true }, editor_message(index, .Key(i, .Copy(true))))
+                for k in 0..2 {
+                    let shift = k == 1
+                    let mods = ui.Mods { shift }
+                    v.on_key(.Up, mods, editor_message(index, .Key(i, .Vertical(false, shift))))
+                    v.on_key(.Down, mods, editor_message(index, .Key(i, .Vertical(true, shift))))
+                    v.on_key(.Left, mods, editor_message(index, .Key(i, .Horizontal(false, shift))))
+                    v.on_key(.Right, mods, editor_message(index, .Key(i, .Horizontal(true, shift))))
+                    v.on_key(.Home, mods, editor_message(index, .Key(i, .RowEdge(false, shift))))
+                    v.on_key(.End, mods, editor_message(index, .Key(i, .RowEdge(true, shift))))
+                    v.on_key(.Left, ui.Mods { cmd: true, shift }, editor_message(index, .Key(i, .Word(false, shift))))
+                    v.on_key(.Right, ui.Mods { cmd: true, shift }, editor_message(index, .Key(i, .Word(true, shift))))
+                    v.on_key(.Left, ui.Mods { opt: true, shift }, editor_message(index, .Key(i, .Word(false, shift))))
+                    v.on_key(.Right, ui.Mods { opt: true, shift }, editor_message(index, .Key(i, .Word(true, shift))))
+                    v.on_key(.Home, ui.Mods { cmd: true, shift }, editor_message(index, .Key(i, .Edge(false, shift))))
+                    v.on_key(.End, ui.Mods { cmd: true, shift }, editor_message(index, .Key(i, .Edge(true, shift))))
+                }
             }
         }
     }
@@ -313,7 +317,7 @@ fn commit_document(mut e: Editor, index: u64, op: ui.doc.Edit, mut cmds: ui.Cmds
     let pos = ui.doc.boundary(e.doc.text(), d.at + d.inserted_len, .After)
     e.selection = ui.FieldSelection { anchor: pos, caret: pos }
     rows_after_edit(mut e, d.at, d.deleted_len, d.inserted_len)
-    cmds.focus(row_id(index, active_row(e)))
+    if e.focused { cmds.focus(row_id(index, active_row(e))) }
     true
 }
 fn splice(mut e: Editor, index: u64, sel: ui.FieldSelection, text: str, mut cmds: ui.Cmds<Msg>) -> bool {
@@ -586,6 +590,11 @@ fn sync_editor(mut rt: ui.app.Runner<ui.app.Main, Msg>, mut r: Runtime) needs { 
         let wrapped = false
         let focus_i = focused_row(e, index, focused)
         let was_focused = focused == row_id(index, focus_i)
+        let focus_changed = e.focused != was_focused
+        e.focused = was_focused
+        let key_row = if was_focused { focus_i } else { active_row(e) }
+        let key_row_changed = e.focus_row != key_row
+        e.focus_row = key_row
         let rect_w = 0.0
         if bounds is .Some(rect) { rect_w = rect.w }
         if bounds is .Some(_) && rect_w > 8.0 && r.env.platform is .Linux {
@@ -630,14 +639,10 @@ fn sync_editor(mut rt: ui.app.Runner<ui.app.Main, Msg>, mut r: Runtime) needs { 
             let selection = if ev.clicks == 2 {
                 let at = fitted(slot.sh, text, row_i.start, row_i.end, ev.start_x - ev.rect.x)
                 let origin = if at >= row_i.end && row_i.end > row_i.start { std.text.prev_grapheme(text, row_i.end) } else { at }
-                let (olo, ohi) = ui.edit_run(text, row_i.start, row_i.end - row_i.start, local_offset(row_i, origin))
-                let origin_lo = row_i.start + olo
-                let origin_hi = row_i.start + ohi
+                let (origin_lo, origin_hi) = ui.edit_run(text, 0u64, e.doc.len(), origin)
                 let tat = fitted(slot.sh, text, row_j.start, row_j.end, ev.x - ev.rect.x)
                 let target = if tat >= row_j.end && row_j.end > row_j.start { std.text.prev_grapheme(text, row_j.end) } else { tat }
-                let (tlo, thi) = ui.edit_run(text, row_j.start, row_j.end - row_j.start, local_offset(row_j, target))
-                let target_lo = row_j.start + tlo
-                let target_hi = row_j.start + thi
+                let (target_lo, target_hi) = ui.edit_run(text, 0u64, e.doc.len(), target)
                 if target_lo < origin_lo {
                     ui.FieldSelection { anchor: origin_hi, caret: target_lo }
                 } else if target_hi > origin_hi {
@@ -692,7 +697,7 @@ fn sync_editor(mut rt: ui.app.Runner<ui.app.Main, Msg>, mut r: Runtime) needs { 
                 }
         }
         rt.restore_slot(ix, move slot)
-        if fields_changed || wrapped {
+        if fields_changed || wrapped || focus_changed || key_row_changed {
             set_field_editor(mut r.state, index, e)
             rt.invalidate_all()
             rt.wake_now()

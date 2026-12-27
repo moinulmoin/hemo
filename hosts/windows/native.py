@@ -132,8 +132,6 @@ def main():
     checksums = Path("patches/SHA256SUMS").read_text().splitlines()
     prefix = dest.relative_to(ROOT).as_posix()
     patches = {"composition.patch": [], "windows-atlas.patch": [], "field-geometry.patch": [], "field-input.patch": []}
-    if args.headless:
-        patches["linux-host.patch"] = [f"--exclude={prefix}/pkg/ui/package.blood", f"--include={prefix}/pkg/ui/*.blood"]
     for name, filters in patches.items():
         patch = Path("patches") / name
         data = patch.read_bytes().replace(b"\r\n", b"\n")
