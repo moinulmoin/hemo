@@ -17,13 +17,18 @@ incomplete rows and require a new reviewed version, not retroactive tuning.
    Stop the worker immediately after exporting candidate and private logs.
    A platform-provided shared folder may remain mounted; do not describe
    it in the prompt. Apply the audit below even when no mount was detected.
-2. Serial, one agent and one grade at a time, Medium Linux (2 CPUs, 8 GiB)
+2. At most two agents at once, in adjacent pairs, Medium Linux (2 CPUs, 8 GiB)
    for all four, fresh worker with an explicit empty repository list. Three
    repetitions of the five tasks in JSON order. Block number `b = 5*r+t`
    (zero-based); rotate `[hemo, tauri, electron, flutter]` left by `b % 4`.
    `trial = 4*b + position`. No pilot or task feedback. Prebuild once
    before submission. Fresh GPT-6.3 Astra, medium, non-fast, generated
-   prompt only. No access to evaluator, other examples or Internet.
+   task prompt only. No access to evaluator, other examples or Internet.
+   Before submission, an identical infrastructure handshake registers the
+   worker address and waits without inspecting files. Verify empty checkout,
+   install base packages, stage and prebuild. Remove `home/.capy` before
+   handoff. Start time and usage deltas at task submission, not registration;
+   retain registration usage separately. No task-specific bootstrap hints.
 3. Record monotonic submission to first final response, including scheduling
    but not preparation or grading. Runner monitors live usage at least every
    five seconds and stops the worker at 720 s, 40 turns or 1,200,000 tokens
@@ -46,18 +51,24 @@ incomplete rows and require a new reviewed version, not retroactive tuning.
 
 ## Decisions, not discretionary retries
 
-* After **every** attempt, before inspecting outcomes, the evaluator runs
-  `audit.py` on the private command ledger, checks the call IDs against
-  telemetry, and manually inspects every command, including embedded
-  scripts, expansions, redirections and links. Also review any available
-  platform command records. Reading outside the staged tree (including
-  shared folders) contaminates the attempt. Ordinary execution of system
-  tools and implicit runtime loads of system libraries, fonts, process or
-  display facilities are not project reads. No out-of-tree scratch or
-  document reads. Treat missing, bypassed, altered or ambiguous records as
-  contaminated, never as proof of isolation. The wrapper cannot detect
-  unreported direct tools; disclose that limitation. Never publish private
-  command text. Retain sanitized verdict and reason in the result.
+* Before grading, blind to the verdict, retrieve the **full platform
+  transcript** by the registered worker thread address, paging to exhaustion
+  with tool inputs enabled. Include non-shell calls and nested programs;
+  `events.jsonl` alone is not an audit. Inspect every call, command,
+  expansion, embedded script, link and redirection. Cross-check `audit.py`
+  and the private command ledger against the transcript and telemetry;
+  use the ledger to resolve truncated shell inputs. Missing or unresolvable
+  records are contamination. A direct local editing or reading tool is a
+  telemetry deviation, not contamination if complete records establish
+  that it stayed in scope. Do not publish command text or transcripts.
+* Shared crew folders may be mounted but not read. Contamination includes
+  reading any shared folder, agent history, other trial, source checkout,
+  grader, reference or probe, public Hemo repository or remote, **any**
+  web page or external document. System paths and facilities (`/usr`,
+  `/dev`, `/proc`, `/sys`, `/etc`, display and fonts), own temporary
+  scratch, base toolchains and package caches used normally for building
+  and running do not count. This is not permission to use `/tmp` or caches
+  to access other projects. No web, remote source or network research.
 * Same rule for all frameworks: exclude a contaminated attempt from task
   summaries, retain it in raw rows and spend, then rerun that slot once
   on a new worker, without feedback. If contamination recurs, leave a gap
@@ -75,7 +86,9 @@ incomplete rows and require a new reviewed version, not retroactive tuning.
   sequence, redacted diagnostics and cropped states, not framework/model
   labels, costs, source, agent narrative or totals. Native styling may
   still reveal a framework. Review **every failure** before unblinding.
-* A reviewer may order **one** independent replay of the identical built
+* Require **one** blind replay for every migration failure on each framework;
+  a correctly colored Reviewed chip can defeat OCR. For other failures
+  a reviewer may order **one** independent replay of the identical built
   candidate on a clean display for suspected input loss, clipboard/OCR or
   geometry ambiguity, or a host/display fault. Reproduce the whole task
   and smoke, including assertions after the failure. Use visual inspection
@@ -105,7 +118,8 @@ incomplete rows and require a new reviewed version, not retroactive tuning.
 
 ## Reporting
 
-Publish every original, replay and fault row separately. For each app/task
+Publish every original, replacement, replay and fault row separately,
+with contamination counts and sanitized reasons by framework. For each app/task
 show k/3 verified, gaps explicit, and median [min–max] for total tokens,
 turns, elapsed seconds and metered USD including **all** non-machine-fault
 attempts (failures, timeouts and gaps included). Show actual n if interrupted;
@@ -115,3 +129,5 @@ token breakdown, IDs, timestamps, order, SHA, usage limits, verdict/reason,
 evidence and completeness of wrapper logs. No build-wait statistic, pooled
 winner, percentages, significance claims or general productivity ranking.
 We make Hemo. This is one small Linux app, one model and three samples per cell.
+Hemo's shipped agent guidance and UI driver were available. Rivals were not
+given Flutter's `dart mcp-server` or third-party drivers such as Playwright.

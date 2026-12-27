@@ -54,6 +54,32 @@ def copy_sdk(source, dest):
     )
 
 
+def hemo_tools(sdk, home):
+    installed = Path.home() / ".local/share/hemo"
+    version = "blood-0.0.24"
+    compiler = installed / version
+    if not (compiler / "blood").is_file():
+        compiler = (
+            Path(shutil.which("blood") or Path.home() / ".blood/bin/blood")
+            .resolve()
+            .parent
+        )
+    destination = home / ".local/share/hemo" / version
+    destination.parent.mkdir(parents=True)
+    copy_sdk(compiler, destination)
+    digest = next(
+        line.split("=", 1)[1]
+        for line in (sdk / "tools/downloads").read_text().splitlines()
+        if line.startswith("wgpu_sha=")
+    )
+    wgpu = Path(os.environ.get("WGPU_PREFIX", installed / f"wgpu-{digest}"))
+    if not (wgpu / "lib/libwgpu_native.so").is_file():
+        wgpu = Path("/usr/local")
+    (sdk / "wgpu/lib").mkdir(parents=True)
+    shutil.copy2(wgpu / "lib/libwgpu_native.so", sdk / "wgpu/lib")
+    shutil.copytree(wgpu / "include/webgpu", sdk / "wgpu/include/webgpu")
+
+
 def prepare(app, task, root):
     project = root / "project"
     root.mkdir(parents=True)
@@ -62,7 +88,7 @@ def prepare(app, task, root):
     sdk = root / "sdk"
     env = {
         "HOME": str(home),
-        "PATH": f"{root}:{sdk}/bin:{home}/.blood/bin:/usr/local/bin:/usr/bin:/bin",
+        "PATH": f"{root}:{sdk}/bin:{home}/.local/share/hemo/blood-0.0.24:/usr/local/bin:/usr/bin:/bin",
     }
     launch = root / "start"
     shutil.copyfile(Path(__file__).with_name("tool.py"), root / "tool")
@@ -88,11 +114,7 @@ def prepare(app, task, root):
             cwd=SDK,
         )
         subprocess.run(["tar", "-xC", sdk], input=archive, check=True)
-        copy_sdk(Path.home() / ".blood", home / ".blood")
-        wgpu = Path(os.environ.get("WGPU_PREFIX", "/usr/local"))
-        (sdk / "wgpu/lib").mkdir(parents=True)
-        shutil.copy2(wgpu / "lib/libwgpu_native.so", sdk / "wgpu/lib")
-        shutil.copytree(wgpu / "include/webgpu", sdk / "wgpu/include/webgpu")
+        hemo_tools(sdk, home)
         env["WGPU_PREFIX"] = str(sdk / "wgpu")
         (sdk / ".hemo").mkdir()
         for file in (SDK / ".hemo").glob("*.tar.gz"):
@@ -255,6 +277,7 @@ else
 fi
 """)
     launch.chmod(0o755)
+    shutil.rmtree(home / ".capy", ignore_errors=True)
     (root / "prompt").write_text(
         f"""Work only in the clean Notes project at {project}. Use only shell calls, each exactly {root}/tool CATEGORY 'COMMAND' (category: read/search/edit/build/test/run/docs/other). It sources the environment and starts in the project. Use shell commands for reading and patching too. Redirect background app output to a file. Use the shell, project files, installed SDK and official docs only. Official API reference: {docs}. Do not inspect other projects, benchmark files, or parent directories. Do not change the launch helpers. Use $RUN/start build synchronously and $RUN/start run for Linux. A disposable X display and profile are provided; xdotool, ImageMagick, xclip and tesseract are available. Do not use other displays or profiles. No git or external publishing. No delegation. Budget: 12 minutes, 40 model turns, 1200000 total tokens including context. Report changes and actual checks succinctly. Task: {TASKS[task]}\n"""
     )
