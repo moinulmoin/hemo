@@ -143,6 +143,15 @@ RUN_METRICS = [
     "scroll_blank_pct",
 ]
 
+NO_INPUT_METRICS = ["launch_to_first_frame_ms", "launch_memory_mb", "idle_cpu_pct"]
+NO_INPUT_OMITTED = {
+    "open_10k_chat_ms": "not measured: no-input mode sends no clicks, typing or scrolling",
+    "peak_memory_mb": "not measured: no-input mode stops after the idle CPU sample",
+    "scroll_fps": "not measured: no-input mode sends no scrolling",
+    "scroll_blank_pct": "not measured: no-input mode sends no scrolling",
+}
+NO_INPUT_IDLE_SETTLE_S = 3.0
+
 SOFTWARE_GPU_RE = re.compile(
     r"llvmpipe|lavapipe|softpipe|swiftshader|swrast|software rasterizer|"
     r"microsoft basic render|basic display adapter|\bwarp\b|virgl|"
@@ -302,6 +311,17 @@ class CuaDriverClient:
             timeout=15.0,
         )
         self._notify("notifications/initialized", {})
+        self._log(f"started {' '.join(cmd)} pid={self.proc.pid}")
+
+    def _log(self, message: str) -> None:
+        if self._log_fd is None:
+            return
+        try:
+            stamp = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime())
+            self._log_fd.write(f"{stamp}Z {message}\n")
+            self._log_fd.flush()
+        except Exception:
+            pass
 
     def _write(self, payload: dict[str, Any]) -> None:
         if self.proc.stdin is None:
@@ -362,8 +382,13 @@ class CuaDriverClient:
     def call(self, tool: str, args: Optional[dict[str, Any]] = None, timeout: float = 15.0) -> CuaToolResult:
         payload = dict(args or {})
         payload.setdefault("session", self.session)
+        self._log(f"call {tool} {json.dumps(payload, sort_keys=True)[:500]}")
         started = time.perf_counter()
-        result = self._request("tools/call", {"name": tool, "arguments": payload}, timeout)
+        try:
+            result = self._request("tools/call", {"name": tool, "arguments": payload}, timeout)
+        except Exception as exc:
+            self._log(f"error {tool}: {type(exc).__name__}: {exc}")
+            raise
         delivered = time.perf_counter()
         texts: list[str] = []
         for item in result.get("content") or []:
@@ -397,11 +422,13 @@ class CuaDriverClient:
         if is_error or refused:
             code = structured.get("code") or structured.get("error_code")
             summary = out.summary or "; ".join(texts) or f"{tool} failed"
+            self._log(f"refused {tool} delay={out.driver_delay_ms:.1f}ms {code or 'error'}: {summary[:300]}")
             raise CuaDriverError(
                 f"cua-driver {tool} refused: {code or 'error'}: {summary}",
                 code=str(code) if code is not None else None,
                 details={"structured": structured, "texts": texts, "tool": tool},
             )
+        self._log(f"ok {tool} delay={out.driver_delay_ms:.1f}ms summary={out.summary[:300]!r}")
         return out
 
     def close(self) -> None:
@@ -453,6 +480,16 @@ def sleep_until(deadline: float) -> None:
         if remaining <= 0:
             return
         time.sleep(min(remaining, 0.05))
+
+
+def process_start_wall(pid: int) -> Optional[float]:
+    """OS process start time in epoch seconds (psutil; retried briefly)."""
+    for _ in range(5):
+        try:
+            return float(psutil.Process(pid).create_time())
+        except Exception:
+            time.sleep(0.01)
+    return None
 
 
 def read_file_tail(path: Path, max_chars: int = 800) -> str:
@@ -1318,10 +1355,12 @@ class PlatformBackend:
         cua_driver_bin: str = "cua-driver",
         cua_driver_socket: Optional[str] = None,
         debug_dir: Optional[Path] = None,
+        no_input: bool = False,
     ):
         self.platform = platform
         self.repo_root = repo_root
         self.input_backend = input_backend
+        self.no_input = bool(no_input or input_backend == "cua-driver")
         self.cua_driver_bin = cua_driver_bin
         self.cua_driver_socket = cua_driver_socket
         self._cua_debug_dir = debug_dir
@@ -1339,13 +1378,10 @@ class PlatformBackend:
         self.cua_display: Optional[dict[str, Any]] = None
         self.cua_version: Optional[str] = None
         self.cua_permissions: Optional[dict[str, Any]] = None
-        self.cua_window_read_error: Optional[str] = None
         self.cua_events: list[dict[str, Any]] = []
         self._cua_target: Optional[tuple[int, int]] = None
-        self._cua_window: Optional[WindowInfo] = None
         self._cua_last_driver_delay_ms: Optional[float] = None
         self._cua_last_result: Optional[CuaToolResult] = None
-        self._cua_window_read_count = 0
         self.x11: Optional[LinuxX11] = None
         self._x11_dpy = None
         self._xtst = None
@@ -1421,7 +1457,15 @@ class PlatformBackend:
             raise MetricError(f"unknown input backend {input_backend!r}")
         if input_backend == "cua-driver" and platform != "macos":
             raise MetricError("cua-driver input backend is supported on macOS only")
-        self.wheel_method = self._wheel_description()
+        if self.no_input and input_backend == "native":
+            self.input_method = "no-input mode: no clicks, typing or scrolling; app launched with Popen"
+            self.placement_method = (
+                "native no-input: app default window position (not moved or activated)"
+            )
+        if self.no_input:
+            self.wheel_method = "not used (no-input mode)"
+        else:
+            self.wheel_method = self._wheel_description()
 
     # -- input setup -------------------------------------------------------
 
@@ -1562,13 +1606,6 @@ class PlatformBackend:
                 "screen_recording": perms.get("screen_recording"),
                 "input_monitoring": perms.get("input_monitoring"),
             }
-            if perms.get("accessibility") is False or perms.get("screen_recording") is False:
-                raise MetricError(
-                    "cua-driver permissions are not granted "
-                    f"(accessibility={perms.get('accessibility')}, "
-                    f"screen_recording={perms.get('screen_recording')}); grant both to "
-                    "CuaDriver.app in System Settings -> Privacy & Security, then rerun"
-                )
             disp = client.call(
                 "agent_display",
                 {
@@ -1600,8 +1637,8 @@ class PlatformBackend:
         self.cua = client
         version = f" {self.cua_version}" if self.cua_version else ""
         self.input_method = (
-            f"cua-driver{version} background MCP (launch_app, click, type_text, press_key, scroll; "
-            "virtual agent_display; no pointer/focus changes)"
+            f"cua-driver{version} background no-input MCP (launch_app + set_window_frame; "
+            "no clicks, typing or scrolling; virtual agent_display; pointer/focus untouched)"
         )
         self.placement_method = (
             "cua-driver launch_app (background) + set_window_frame onto a session-owned "
@@ -1661,18 +1698,7 @@ class PlatformBackend:
         label = action or tool
         started = time.perf_counter()
         try:
-            try:
-                result = self.cua.call(tool, payload, timeout=timeout)
-            except CuaDriverError as exc:
-                if (
-                    exc.code in ("screenshot_context_missing", "window_never_read")
-                    and self._cua_target is not None
-                    and tool in ("click", "scroll", "type_text", "press_key")
-                ):
-                    self._cua_read_window()
-                    result = self.cua.call(tool, payload, timeout=timeout)
-                else:
-                    raise
+            result = self.cua.call(tool, payload, timeout=timeout)
         except CuaDriverError as exc:
             ended = time.perf_counter()
             if record:
@@ -1684,39 +1710,6 @@ class PlatformBackend:
         if record:
             self._cua_record_event(label, started, ended, result)
         return result
-
-    def _cua_read_window(self) -> Optional[CuaToolResult]:
-        if self._cua_target is None or self.cua is None:
-            return None
-        pid, wid = self._cua_target
-        fd, name = tempfile.mkstemp(prefix="cua-window-", suffix=".png")
-        os.close(fd)
-        out_path = Path(name)
-        try:
-            result = self._cua_call(
-                "get_window_state",
-                {
-                    "pid": pid,
-                    "window_id": wid,
-                    "include_accessibility_tree": False,
-                    "screenshot_out_file": str(out_path),
-                    "max_image_dimension": 0,
-                },
-                timeout=20.0,
-                action="get_window_state",
-                record=False,
-            )
-            self.cua_window_read_error = None
-            self._cua_window_read_count += 1
-            return result
-        except CuaDriverError as exc:
-            self.cua_window_read_error = str(exc)
-            return None
-        finally:
-            try:
-                out_path.unlink()
-            except OSError:
-                pass
 
     def _cua_window_record(self, pid: int, window_id: int) -> Optional[dict[str, Any]]:
         try:
@@ -1737,12 +1730,17 @@ class PlatformBackend:
                 continue
         return None
 
-    def cua_idle_focus_baseline(self, pid: int, win: WindowInfo) -> bool:
+    def cua_idle_focus_check(self, pid: int, win: WindowInfo) -> tuple[Optional[bool], str]:
+        """Read the AX focused element after the idle sample (never before)."""
         if self._cua_target is None:
-            return False
+            return None, "cua-driver target not set"
         _, wid = self._cua_target
+        text_roles = (
+            "textarea", "textfield", "text field", "text area", "searchfield",
+            "search field", "combobox", "textinput", "text input", "edittext",
+        )
         try:
-            self._cua_call(
+            result = self._cua_call(
                 "get_window_state",
                 {
                     "pid": pid,
@@ -1753,67 +1751,21 @@ class PlatformBackend:
                     "timeout_ms": 5000,
                 },
                 timeout=15.0,
-                action="idle_focus_baseline",
+                action="idle_focus_check",
                 record=False,
             )
-            return True
-        except CuaDriverError:
-            return False
-
-    def cua_idle_focus_check(self, pid: int, win: WindowInfo) -> tuple[Optional[bool], str]:
-        if self._cua_target is None:
-            return None, "cua-driver target not set"
-        _, wid = self._cua_target
-        text_roles = (
-            "textarea",
-            "textfield",
-            "text field",
-            "text area",
-            "searchfield",
-            "search field",
-            "combobox",
-            "textinput",
-            "text input",
-            "edittext",
-        )
-        last_status: Optional[str] = None
-        last_error: Optional[str] = None
-        for _ in range(5):
-            try:
-                result = self._cua_call(
-                    "get_window_state",
-                    {
-                        "pid": pid,
-                        "window_id": wid,
-                        "include_screenshot": False,
-                        "include_accessibility_tree": True,
-                        "max_elements": 2000,
-                        "timeout_ms": 5000,
-                        "since": "latest",
-                    },
-                    timeout=15.0,
-                    action="idle_focus_check",
-                    record=False,
-                )
-            except CuaDriverError as exc:
-                last_error = str(exc)
-                break
-            structured = result.structured
-            last_status = str(structured.get("since_status")) if structured.get("since_status") is not None else None
-            if "focused_element" in structured:
-                focused = structured.get("focused_element")
-                if focused is None or str(focused).strip() == "":
-                    return True, "no focused element after sidebar header click"
-                text = str(focused).lower()
-                if any(role in text for role in text_roles):
-                    return False, f"focused element is still a text input: {focused}"
-                return True, f"focused element is not a text input: {focused}"
-            if last_status == "no_change":
-                return True, "no focused element after sidebar header click"
-            time.sleep(0.2)
-        if last_error:
-            return None, f"window state read failed: {last_error}"
-        return None, f"cua-driver window state did not report focused_element (since_status={last_status})"
+        except CuaDriverError as exc:
+            return None, f"window state read failed: {exc}"
+        structured = result.structured
+        if "focused_element" not in structured:
+            return None, f"window state did not report focused_element: {result.summary[:160]}"
+        focused = structured.get("focused_element")
+        if focused is None or str(focused).strip() == "":
+            return True, "no focused element"
+        text = str(focused).lower()
+        if any(role in text for role in text_roles):
+            return False, f"focused element is a text input: {focused}"
+        return True, f"focused element is not a text input: {focused}"
 
     def cua_check_window_state(self, pid: int, win: WindowInfo) -> dict[str, Any]:
         reasons: list[str] = []
@@ -1847,8 +1799,6 @@ class PlatformBackend:
                         reasons.append("window is outside the agent_display virtual display")
                 except (TypeError, ValueError):
                     pass
-        if self.cua_window_read_error:
-            reasons.append(f"cua-driver window read failed: {self.cua_window_read_error}")
         return {"throttled": bool(reasons), "reasons": reasons, "record": record}
 
     def find_bundle_pids(self, bundle_path: Path) -> list[int]:
@@ -1976,7 +1926,6 @@ class PlatformBackend:
         new_win.method = "cua-driver set_window_frame onto agent_display"
         new_win.titlebar_h = titlebar
         self._cua_target = (int(pid), int(wid))
-        self._cua_window = new_win
         return new_win
 
     def _macos_phys_footprint(self, pid: int) -> Optional[int]:
@@ -2013,11 +1962,6 @@ class PlatformBackend:
         if self.platform == "linux":
             return "XTestFakeButtonEvent button 5 press/release (one wheel notch per step; xdotool click 5 fallback)"
         if self.platform == "macos":
-            if self.input_backend == "cua-driver":
-                return (
-                    "cua-driver background scroll tool (pid-targeted wheel at the thread point, "
-                    "one line notch per call; no real pointer movement)"
-                )
             return "Quartz CGEventCreateScrollWheelEvent pixel unit, -200 per step"
         return "mouse_event MOUSEEVENTF_WHEEL, delta -200 per step"
 
@@ -2777,22 +2721,9 @@ class PlatformBackend:
                 need_shift = char.isupper()
         return code, need_shift
 
-    def _cua_local_point(self, x_abs: float, y_abs: float) -> tuple[float, float]:
-        win = self._cua_window
-        if win is None or self._cua_target is None:
-            raise MetricError("cua-driver window target is not set")
-        # get_window_state captures the whole window frame (titlebar included),
-        # so cua-driver pixel coordinates are relative to the outer window
-        # origin, not the content origin below the titlebar.
-        return (float(x_abs) - win.outer_x, float(y_abs) - win.outer_y)
-
     def move_pointer(self, x: float, y: float) -> None:
         self._last_pointer = (float(x), float(y))
         self._last_pointer_set = True
-        if self.platform == "macos" and self.input_backend == "cua-driver":
-            # Background path: never move the user's real pointer. Actions
-            # carry window-local coordinates to cua-driver instead.
-            return
         if self.platform == "linux":
             if self._xtest_ready:
                 self._xtst.XTestFakeMotionEvent(
@@ -2829,28 +2760,6 @@ class PlatformBackend:
             )
             return t
         if self.platform == "macos":
-            if self.input_backend == "cua-driver":
-                if self._cua_target is None:
-                    raise MetricError("cua-driver window target is not set")
-                pid, wid = self._cua_target
-                x, y = self._last_pointer
-                lx, ly = self._cua_local_point(x, y)
-                result = self._cua_call(
-                    "click",
-                    {
-                        "pid": pid,
-                        "window_id": wid,
-                        "x": lx,
-                        "y": ly,
-                        "button": "left",
-                        "count": 1,
-                        "delivery_mode": "background",
-                        "post_action_wait": "none",
-                    },
-                    timeout=15.0,
-                    action="click",
-                )
-                return result.delivered
             x, y = self._last_pointer
             t = time.perf_counter()
             self._macos_mouse_event(1, x, y)  # kCGEventLeftMouseDown
@@ -2895,26 +2804,6 @@ class PlatformBackend:
             )
             return t
         if self.platform == "macos":
-            if self.input_backend == "cua-driver":
-                if self._cua_target is None:
-                    raise MetricError("cua-driver window target is not set")
-                pid, wid = self._cua_target
-                args: dict[str, Any] = {
-                    "pid": pid,
-                    "window_id": wid,
-                    "text": text,
-                    "literal": True,
-                    "delivery_mode": "background",
-                    "post_action_wait": "none",
-                }
-                if self._last_pointer_set:
-                    lx, ly = self._cua_local_point(*self._last_pointer)
-                    args["x"] = lx
-                    args["y"] = ly
-                result = self._cua_call(
-                    "type_text", args, timeout=20.0, action="type_text"
-                )
-                return result.delivered
             keycodes = {
                 "a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7,
                 "c": 8, "v": 9, "b": 11, "q": 12, "w": 13, "e": 14, "r": 15,
@@ -2965,25 +2854,6 @@ class PlatformBackend:
             )
             return t
         if self.platform == "macos":
-            if self.input_backend == "cua-driver":
-                if self._cua_target is None:
-                    raise MetricError("cua-driver window target is not set")
-                pid, wid = self._cua_target
-                args: dict[str, Any] = {
-                    "pid": pid,
-                    "window_id": wid,
-                    "key": "return",
-                    "delivery_mode": "background",
-                    "post_action_wait": "none",
-                }
-                if self._last_pointer_set:
-                    lx, ly = self._cua_local_point(*self._last_pointer)
-                    args["x"] = lx
-                    args["y"] = ly
-                result = self._cua_call(
-                    "press_key", args, timeout=15.0, action="press_enter"
-                )
-                return result.delivered
             t = time.perf_counter()
             self._macos_key_event(36, True)  # kVK_Return
             time.sleep(0.01)
@@ -3021,29 +2891,6 @@ class PlatformBackend:
             )
             return t
         if self.platform == "macos":
-            if self.input_backend == "cua-driver":
-                if self._cua_target is None:
-                    raise MetricError("cua-driver window target is not set")
-                pid, wid = self._cua_target
-                key_name = {
-                    "backspace": "backspace",
-                    "escape": "escape",
-                    "delete": "delete",
-                    "tab": "tab",
-                }[name]
-                result = self._cua_call(
-                    "press_key",
-                    {
-                        "pid": pid,
-                        "window_id": wid,
-                        "key": key_name,
-                        "delivery_mode": "background",
-                        "post_action_wait": "none",
-                    },
-                    timeout=15.0,
-                    action=f"press_key:{key_name}",
-                )
-                return result.delivered
             t = time.perf_counter()
             self._macos_key_event(mac_kc, True)
             time.sleep(0.01)
@@ -3239,34 +3086,6 @@ class PlatformBackend:
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=1,
             )
         elif self.platform == "macos":
-            if self.input_backend == "cua-driver":
-                if self._cua_target is None:
-                    raise MetricError("cua-driver window target is not set")
-                pid, wid = self._cua_target
-                if self._last_pointer_set:
-                    lx, ly = self._cua_local_point(*self._last_pointer)
-                else:
-                    win = self._cua_window
-                    lx = (win.outer_w / 2.0) if win is not None else 400.0
-                    ly = (win.outer_h / 2.0) if win is not None else 300.0
-                result = self._cua_call(
-                    "scroll",
-                    {
-                        "pid": pid,
-                        "window_id": wid,
-                        "x": lx,
-                        "y": ly,
-                        "direction": "down",
-                        "by": "line",
-                        "amount": 1,
-                        "delivery_mode": "background",
-                        "post_action_wait": "none",
-                    },
-                    timeout=3.0,
-                    action="scroll",
-                    record=False,
-                )
-                return result.delivered
             if self._cg is not None:
                 if hasattr(self._cg, "CGEventCreateScrollWheelEvent2"):
                     ev = self._cg.CGEventCreateScrollWheelEvent2(None, 0, 1, -200, 0, 0)
@@ -3354,70 +3173,6 @@ class PeakSampler(threading.Thread):
             for a, b in zip(self.sample_times, self.sample_times[1:])
         ]
         return statistics.median(deltas)
-
-
-class LaunchPidWatcher(threading.Thread):
-    """Find a just-launched macOS app process while launch_app is in flight.
-
-    cua-driver's launch_app blocks until the window exists, so waiting for its
-    reply would miss the start of the launch memory window. This watcher looks
-    for a new process whose executable lives inside the bundle and starts the
-    peak sampler as soon as the process appears.
-    """
-
-    def __init__(
-        self,
-        backend: PlatformBackend,
-        bundle_path: Path,
-        launch_wall: float,
-        t0_mono: float,
-    ):
-        super().__init__(daemon=True)
-        self.backend = backend
-        self.bundle_path = bundle_path
-        self.launch_wall = launch_wall
-        self.t0_mono = t0_mono
-        self.stop_event = threading.Event()
-        self.pid: Optional[int] = None
-        self.sampler: Optional[PeakSampler] = None
-
-    def run(self) -> None:
-        prefixes = {str(self.bundle_path) + os.sep}
-        try:
-            prefixes.add(os.path.realpath(str(self.bundle_path)) + os.sep)
-        except OSError:
-            pass
-        while not self.stop_event.is_set():
-            try:
-                for proc in psutil.process_iter(["pid", "create_time"]):
-                    try:
-                        info = proc.info
-                        if (info.get("create_time") or 0.0) < self.launch_wall - 2.0:
-                            continue
-                        exe = proc.exe()
-                        if any(exe.startswith(prefix) for prefix in prefixes):
-                            self.pid = int(info["pid"])
-                            break
-                    except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
-                        continue
-            except Exception:
-                pass
-            if self.pid is not None:
-                self.sampler = PeakSampler(
-                    self.backend,
-                    self.pid,
-                    self.launch_wall,
-                    self.t0_mono,
-                    self.bundle_path,
-                    interval=0.1,
-                )
-                self.sampler.start()
-                return
-            self.stop_event.wait(0.05)
-
-    def stop(self) -> None:
-        self.stop_event.set()
-        self.join(timeout=1.0)
 
 
 # ---------------------------------------------------------------------------
@@ -3851,17 +3606,15 @@ def save_debug_png(
     backend: PlatformBackend,
     debug_dir: Optional[Path],
     path: Path,
+    win: WindowInfo,
     frame: Optional[Frame] = None,
-    region: Optional[tuple[float, float, float, float]] = None,
 ) -> Optional[str]:
+    """Save only a window content crop (or an already-cropped frame), never the desktop."""
     if debug_dir is None:
         return None
     try:
         if frame is None:
-            if region is None:
-                frame = backend.shot.grab_screen()
-            else:
-                frame = backend.shot.grab(*region)
+            frame = grab_content_frame(backend, win)
         write_png(path, frame)
         return str(path)
     except Exception:
@@ -4025,13 +3778,10 @@ def send_wheel_steps(
     go.wait(timeout=2.0)
     start = time.perf_counter()
     times: list[float] = []
-    driver_delays: list[float] = []
     errors: list[str] = []
     acc = 0.0
     sent = 0
     completed = False
-    fatal_code: Optional[str] = None
-    cua_mode = backend.input_backend == "cua-driver"
     for i in range(steps):
         if stop is not None and stop.is_set():
             break
@@ -4058,19 +3808,10 @@ def send_wheel_steps(
             try:
                 delivered_at = backend.wheel_step()
                 sent += 1
-                delay = getattr(backend, "_cua_last_driver_delay_ms", None)
-                if cua_mode and delay is not None:
-                    driver_delays.append(float(delay))
                 times.append(float(delivered_at) if delivered_at is not None else t_before)
             except Exception as exc:
                 if len(errors) < 5:
                     errors.append(f"{type(exc).__name__}: {exc}")
-                code = getattr(exc, "code", None)
-                if cua_mode:
-                    fatal_code = str(code or type(exc).__name__)
-                    break
-        if fatal_code is not None:
-            break
         if stop is not None and stop.is_set():
             break
     else:
@@ -4078,8 +3819,7 @@ def send_wheel_steps(
     result["times"] = times
     result["errors"] = errors
     result["notches_sent"] = sent
-    result["driver_delays_ms"] = driver_delays
-    result["fatal_code"] = fatal_code
+    result["driver_delays_ms"] = []
     result["completed"] = completed
     result["end"] = time.perf_counter()
 
@@ -4096,11 +3836,7 @@ def measure_scroll(
     before_top = grab_thread(backend, win)
     top_x, top_y = client_point(win, *geo["top_button"])
     backend.click(top_x, top_y)
-    top_click_delay = (
-        backend._cua_last_driver_delay_ms
-        if backend.input_backend == "cua-driver"
-        else None
-    )
+    top_click_delay = None
     deadline = time.perf_counter() + 1.0
     moved = False
     while time.perf_counter() < deadline:
@@ -4120,6 +3856,7 @@ def measure_scroll(
         backend,
         debug_dir,
         debug_dir / f"r{round_no}_{app_name}_scroll_start.png" if debug_dir else Path(),
+        win,
     )
 
     # Calibrate wheel distance: one wheel step, measure how far the content moved,
@@ -4134,13 +3871,9 @@ def measure_scroll(
     }
     try:
         backend.wheel_step()
-        if backend.input_backend == "cua-driver":
-            calib["driver_delay_ms"] = backend._cua_last_driver_delay_ms
     except Exception as exc:
         calib["error"] = f"{type(exc).__name__}: {exc}"
         calib["code"] = getattr(exc, "code", None)
-        if getattr(exc, "code", None) in ("background_unavailable", "refused", "screenshot_context_missing"):
-            calib["background_unavailable"] = True
     cal_deadline = time.perf_counter() + 2.0
     prev_cal = frame_top
     moved_at: Optional[float] = None
@@ -4175,48 +3908,6 @@ def measure_scroll(
             calib["expected_px_per_step"] = shift * nps
             calib["ok"] = True
     notches_per_step = float(calib["notches_per_step"])
-    cua_mode = backend.input_backend == "cua-driver"
-    if cua_mode and (calib.get("background_unavailable") or not calib.get("ok")):
-        if calib.get("background_unavailable"):
-            reason = (
-                "cua-driver background scroll unavailable: "
-                + str(calib.get("error") or calib.get("code") or "refused")
-            )
-        else:
-            reason = (
-                "cua-driver background scroll calibration failed: "
-                + str(calib.get("error") or "one wheel step did not move the thread")
-            )
-        return {
-            "scroll_fps": None,
-            "scroll_blank_pct": None,
-            "scroll_blank_max_band_pct": None,
-            "scroll_frames": 0,
-            "scroll_distinct_frames": 0,
-            "scroll_blank_frames": 0,
-            "scroll_elapsed_s": 0.0,
-            "scroll_capture_hz": 0.0,
-            "scroll_send_hz": 0.0,
-            "scroll_send_hz_actual": None,
-            "scroll_fps_approximate": None,
-            "scroll_top_click_moved": moved,
-            "scroll_top_click_driver_delay_ms": top_click_delay,
-            "scroll_send_errors": [reason],
-            "scroll_notches_sent": 0,
-            "scroll_px_per_notch": calib.get("px_per_notch"),
-            "scroll_notches_per_step": notches_per_step,
-            "scroll_expected_px_per_step": calib.get("expected_px_per_step"),
-            "scroll_settle_ms": calib.get("settle_ms"),
-            "scroll_calibration_ok": False,
-            "scroll_calibration_error": calib.get("error") or reason,
-            "scroll_calibration_driver_delay_ms": calib.get("driver_delay_ms"),
-            "scroll_driver_delay_ms_median": None,
-            "scroll_driver_delay_ms_max": None,
-            "scroll_send_completed": False,
-            "scroll_capture_max_gap_ms": None,
-            "scroll_unpublishable_reason": reason,
-        }
-
     steps = 120
     duration = 2.0
     period = 1.0 / SCROLL_CAPTURE_TARGET_HZ
@@ -4276,53 +3967,24 @@ def measure_scroll(
     sender.join(timeout=2.0)
     if sender.is_alive():
         stop.set()
-        sender.join(timeout=4.0 if cua_mode else 1.0)
+        sender.join(timeout=1.0)
     if sender.is_alive():
-        raise MetricError(
-            "scroll sender did not stop after the capture window; refusing to reuse the "
-            "cua-driver client concurrently"
-        )
+        raise MetricError("scroll sender did not stop after the capture window")
     notches_sent = result.get("notches_sent") or 0
-    if not cua_mode and (not result.get("completed") or notches_sent < steps):
+    if not result.get("completed") or notches_sent < steps:
         raise MetricError(
             f"scroll input schedule incomplete: {notches_sent}/{steps} notches delivered"
         )
     elapsed = (last_ts - first_ts) if (first_ts is not None and last_ts is not None and last_ts > first_ts) else 0.0
     capture_hz = ((frames - 1) / elapsed) if (frames > 1 and elapsed > 0) else 0.0
     notch_hz = (notches_sent / duration) if duration > 0 else 0.0
-    delivery_times = result.get("times") or []
     send_hz_actual: Optional[float] = None
-    if cua_mode and len(delivery_times) >= 2:
-        span = delivery_times[-1] - delivery_times[0]
-        if span > 0:
-            send_hz_actual = (len(delivery_times) - 1) / span
-    delays = [float(d) for d in (result.get("driver_delays_ms") or [])]
-    delay_median = statistics.median(delays) if delays else None
-    delay_max = max(delays) if delays else None
+    delay_median = None
+    delay_max = None
     fps = (distinct / elapsed) if (elapsed > 0) else None
     blank_pct = (blank / frames * 100.0) if frames > 0 else None
     approximate = bool(capture_hz < SCROLL_APPROX_HZ or frames < 100)
     unpublishable_reason: Optional[str] = None
-    if cua_mode:
-        if result.get("fatal_code"):
-            unpublishable_reason = (
-                "cua-driver background scroll refused: "
-                + str(result.get("fatal_code"))
-                + (" (" + "; ".join(result.get("errors") or []) + ")" if result.get("errors") else "")
-            )
-        elif not result.get("completed"):
-            unpublishable_reason = (
-                "cua-driver background scroll did not complete 120 steps within the 2 s capture window"
-            )
-        elif send_hz_actual is not None and send_hz_actual < 45.0:
-            unpublishable_reason = (
-                f"cua-driver background scroll delivered {send_hz_actual:.1f} notches/s "
-                "(< 45 Hz; input cadence differs from the native path)"
-            )
-        elif max_gap_ms > 150.0:
-            unpublishable_reason = (
-                f"scroll capture gap {max_gap_ms:.0f} ms suggests throttled frames"
-            )
     return {
         "scroll_fps": fps,
         "scroll_blank_pct": blank_pct,
@@ -4436,8 +4098,6 @@ def measure_run(
     errors: list[str] = row["errors"]
     notes: list[str] = row["notes"]
     unpublishable: dict[str, str] = row["unpublishable"]
-    if backend.input_backend == "cua-driver":
-        backend.cua_events.clear()
 
     def mark_unpublishable(metrics: Iterable[str], reason: str) -> None:
         for metric in metrics:
@@ -4488,97 +4148,35 @@ def measure_run(
         t0 = time.perf_counter()
         launch_wall = time.time()
         placed_before_first = False
-        if backend.input_backend == "cua-driver":
-            if app_paths.bundle_path is None:
-                raise MetricError(f"{app} has no .app bundle to launch through cua-driver")
-            existing = backend.find_bundle_pids(app_paths.bundle_path)
-            if existing:
-                raise MetricError(
-                    f"an instance of {app_paths.bundle_path.name} is already running "
-                    f"(pid {', '.join(str(p) for p in existing[:4])}); quit it before the benchmark "
-                    "so the background launch owns a fresh instance"
-                )
-            watcher = LaunchPidWatcher(backend, app_paths.bundle_path, launch_wall, t0)
-            watcher.start()
-            try:
-                pid, launch_res = backend.cua_launch_bundle(app_paths.bundle_path)
-            except Exception:
-                if watcher.sampler is not None:
-                    watcher.sampler.stop()
-                raise
-            finally:
-                watcher.stop()
-            launch_call_end = time.perf_counter()
-            row["launch_driver_delay_ms"] = launch_res.driver_delay_ms
-            row["launch_handshake_ms"] = (launch_call_end - t0) * 1000.0
-            row["cua_launch_state"] = launch_res.structured.get("launch_state")
-            row["cua_launch_self_activation_suppressed"] = launch_res.structured.get(
-                "self_activation_suppressed"
-            )
-            proc = PidProc(pid)
-            if watcher.sampler is not None and watcher.sampler.pid == pid:
-                sampler = watcher.sampler
-                row["peak_memory_sampling_start"] = "process detected during launch_app"
-            else:
-                if watcher.sampler is not None:
-                    watcher.sampler.stop()
-                sampler = PeakSampler(
-                    backend, pid, launch_wall, t0, app_paths.bundle_path, interval=0.1
-                )
-                sampler.start()
-                row["peak_memory_sampling_start"] = "launch_app response"
-            win_deadline = time.perf_counter() + 8.0
-            initial_win: Optional[WindowInfo] = None
-            while time.perf_counter() < win_deadline:
-                if proc.poll() is not None:
-                    raise MetricError(f"app exited after launch_app (code {proc.returncode})")
-                initial_win = backend.find_window(pid, backend.descendant_pids(pid))
-                if initial_win is not None:
-                    break
-                time.sleep(0.02)
-            if initial_win is None:
-                raise MetricError("cua-driver launch_app returned pid but no window appeared")
-            win = backend.place_window(initial_win, pid)
-            place_end = time.perf_counter()
-            row["launch_place_ms"] = (place_end - launch_call_end) * 1000.0
-            placed_before_first = True
-            win, t_first, first_frame, launch_milestones = wait_for_first_frame(
-                backend, proc, t0, baseline_screen, launch_wall, log_path
-            )
-            backend._cua_window = win
-        else:
-            popen_kwargs: dict[str, Any] = {
-                "cwd": str(exe.parent),
-                "env": env,
-                "stdout": log_fd,
-                "stderr": subprocess.STDOUT,
-            }
-            if platform != "windows":
-                popen_kwargs["start_new_session"] = True
-            argv = [str(exe)]
-            if app == "electron" and platform == "linux":
-                # Chromium's SUID sandbox helper is not setuid in a packaged build on CI.
-                argv.append("--no-sandbox")
-            proc = subprocess.Popen(argv, **popen_kwargs)
-            sampler = PeakSampler(
-                backend, proc.pid, launch_wall, t0, app_paths.bundle_path, interval=0.1
-            )
-            sampler.start()
+        popen_kwargs: dict[str, Any] = {
+            "cwd": str(exe.parent),
+            "env": env,
+            "stdout": log_fd,
+            "stderr": subprocess.STDOUT,
+        }
+        if platform != "windows":
+            popen_kwargs["start_new_session"] = True
+        argv = [str(exe)]
+        if app == "electron" and platform == "linux":
+            # Chromium's SUID sandbox helper is not setuid in a packaged build on CI.
+            argv.append("--no-sandbox")
+        proc = subprocess.Popen(argv, **popen_kwargs)
+        sampler = PeakSampler(
+            backend, proc.pid, launch_wall, t0, app_paths.bundle_path, interval=0.1
+        )
+        sampler.start()
 
-            win, t_first, first_frame, launch_milestones = wait_for_first_frame(
-                backend, proc, t0, baseline_screen, launch_wall, log_path
-            )
+        win, t_first, first_frame, launch_milestones = wait_for_first_frame(
+            backend, proc, t0, baseline_screen, launch_wall, log_path
+        )
         row["launch_to_first_frame_ms"] = (t_first - t0) * 1000.0
         row["launch_window_ms"] = launch_milestones.get("window_ms")
         row["launch_first_paint_ms"] = launch_milestones.get("sidebar_ms")
         row["screenshots"]["launch"] = save_debug_png(
-            backend, debug_dir, debug_dir / f"r{round_no}_{app}_launch.png" if debug_dir else Path()
+            backend, debug_dir, debug_dir / f"r{round_no}_{app}_launch.png" if debug_dir else Path(), win
         )
 
-        if not placed_before_first:
-            win = backend.place_window(win, proc.pid)
-        if backend.input_backend == "cua-driver":
-            backend._cua_read_window()
+        win = backend.place_window(win, proc.pid)
         geo = layout(platform)
         if abs(win.client_w - geo["w"]) > 2 or abs(win.client_h - geo["h"]) > 2:
             notes.append(
@@ -4590,34 +4188,8 @@ def measure_run(
                 f"window client too small after placement: {win.client_w}x{win.client_h}"
             )
         row["screenshots"]["placed"] = save_debug_png(
-            backend, debug_dir, debug_dir / f"r{round_no}_{app}_placed.png" if debug_dir else Path()
+            backend, debug_dir, debug_dir / f"r{round_no}_{app}_placed.png" if debug_dir else Path(), win
         )
-
-        if backend.input_backend == "cua-driver":
-            state = backend.cua_check_window_state(proc.pid, win)
-            row["window_state_checks"].append({"when": "placed", **state})
-            if state.get("throttled"):
-                row["throttled_frames"] = True
-                for reason in state.get("reasons") or []:
-                    if reason not in row["frame_throttle_reasons"]:
-                        row["frame_throttle_reasons"].append(reason)
-                reason = (
-                    "background cua-driver window state risks frame throttling: "
-                    + "; ".join(state.get("reasons") or [])
-                )
-                mark_unpublishable(
-                    [
-                        "launch_to_first_frame_ms",
-                        "launch_memory_mb",
-                        "open_10k_chat_ms",
-                        "peak_memory_mb",
-                        "idle_cpu_pct",
-                        "scroll_fps",
-                        "scroll_blank_pct",
-                    ],
-                    reason,
-                )
-                notes.append(reason)
 
         # 3 s settle after first frame, then launch memory (before opening 10k).
         sleep_until(t_first + 3.0)
@@ -4641,8 +4213,6 @@ def measure_run(
         backend.move_pointer(rx, ry)
         time.sleep(0.04)
         t_click = backend.click_here()
-        if backend.input_backend == "cua-driver":
-            row["open_click_driver_delay_ms"] = backend._cua_last_driver_delay_ms
         settled = poll_thread_settled(backend, win, before_thread, OPEN_TIMEOUT)
         if not settled["settled"] or settled["frame"] is None:
             raise MetricError(
@@ -4670,10 +4240,11 @@ def measure_run(
             and frame_range_rgb(changed_frame, step=8) > 6.0
         )
         row["screenshots"]["10k"] = save_debug_png(
-            backend, debug_dir, debug_dir / f"r{round_no}_{app}_10k.png" if debug_dir else Path()
+            backend, debug_dir, debug_dir / f"r{round_no}_{app}_10k.png" if debug_dir else Path(), win
         )
         row["screenshots"]["10k_thread"] = save_debug_png(
             backend, debug_dir, debug_dir / f"r{round_no}_{app}_10k_thread.png" if debug_dir else Path(),
+            win,
             frame=changed_frame,
         )
         if not identity.get("ok") or not thread_not_blank:
@@ -4757,37 +4328,10 @@ def measure_run(
                 notes.append(
                     "wheel send errors: " + "; ".join(scroll_result["scroll_send_errors"])
                 )
-            if backend.input_backend == "cua-driver":
-                state = backend.cua_check_window_state(proc.pid, win)
-                row["window_state_checks"].append({"when": "after_scroll", **state})
-                if state.get("throttled"):
-                    row["throttled_frames"] = True
-                    for reason in state.get("reasons") or []:
-                        if reason not in row["frame_throttle_reasons"]:
-                            row["frame_throttle_reasons"].append(reason)
-                    reason = (
-                        "background cua-driver window state risks frame throttling: "
-                        + "; ".join(state.get("reasons") or [])
-                    )
-                    mark_unpublishable(
-                        [
-                            "launch_to_first_frame_ms",
-                            "launch_memory_mb",
-                            "open_10k_chat_ms",
-                            "peak_memory_mb",
-                            "idle_cpu_pct",
-                            "scroll_fps",
-                            "scroll_blank_pct",
-                        ],
-                        reason,
-                    )
-                    notes.append(reason)
             # Return to the latest message so the sent message is visible.
             latest_x, latest_y = client_point(win, *geo["latest_button"])
             before_latest = grab_thread(backend, win)
             backend.click(latest_x, latest_y)
-            if backend.input_backend == "cua-driver":
-                row["latest_click_driver_delay_ms"] = backend._cua_last_driver_delay_ms
             latest_moved = False
             deadline = time.perf_counter() + 0.8
             while time.perf_counter() < deadline:
@@ -4807,66 +4351,34 @@ def measure_run(
         time.sleep(0.12)
         before_send = grab_thread(backend, win)
         row["screenshots"]["before_send"] = save_debug_png(
-            backend, debug_dir, debug_dir / f"r{round_no}_{app}_before_send.png" if debug_dir else Path()
+            backend, debug_dir, debug_dir / f"r{round_no}_{app}_before_send.png" if debug_dir else Path(), win
         )
-        cua_send_error: Optional[str] = None
         t_sent: Optional[float] = None
-        if backend.input_backend == "cua-driver":
-            try:
-                backend.type_text("bench ping")
-                row["type_driver_delay_ms"] = backend._cua_last_driver_delay_ms
-            except Exception as exc:
-                cua_send_error = f"type_text: {type(exc).__name__}: {exc}"
-            time.sleep(0.15)
-            if cua_send_error is None:
-                try:
-                    t_sent = backend.press_enter()
-                    row["enter_driver_delay_ms"] = backend._cua_last_driver_delay_ms
-                except Exception as exc:
-                    cua_send_error = f"press_enter: {type(exc).__name__}: {exc}"
-        else:
-            backend.type_text("bench ping")
-            time.sleep(0.15)
-            t_sent = backend.press_enter()
-        if cua_send_error is not None or t_sent is None:
-            send_settled = {
-                "settled": False,
-                "frame": None,
-                "t_first_change": None,
-                "last_diff": 0.0,
-            }
-            if cua_send_error is not None:
-                notes.append(f"send input not delivered in background: {cua_send_error}")
-        else:
-            send_settled = poll_thread_settled(
-                backend, win, before_send, SEND_TIMEOUT, threshold=SCROLL_DIFF_THRESHOLD
-            )
+        backend.type_text("bench ping")
+        time.sleep(0.15)
+        t_sent = backend.press_enter()
+        send_settled = poll_thread_settled(
+            backend, win, before_send, SEND_TIMEOUT, threshold=SCROLL_DIFF_THRESHOLD
+        )
         after_send_frame = send_settled["frame"]
         send_verified = bool(send_settled["settled"] and after_send_frame is not None)
         row["send_verified"] = send_verified
         if send_settled["t_first_change"] is not None and t_sent is not None:
             row["send_first_change_ms"] = (send_settled["t_first_change"] - t_sent) * 1000.0
         if not send_verified:
-            reason = (
-                f"send not verified in background: no settled thread within "
-                f"{SEND_TIMEOUT:.1f}s (last diff {send_settled['last_diff']:.2f})"
+            errors.append(
+                f"send not verified: no settled thread within {SEND_TIMEOUT:.1f}s "
+                f"(last diff {send_settled['last_diff']:.2f})"
             )
-            if backend.input_backend == "cua-driver":
-                notes.append(reason)
-                mark_unpublishable(["peak_memory_mb"], reason)
-            else:
-                errors.append(
-                    f"send not verified: no settled thread within {SEND_TIMEOUT:.1f}s "
-                    f"(last diff {send_settled['last_diff']:.2f})"
-                )
         row["screenshots"]["after_send"] = save_debug_png(
-            backend, debug_dir, debug_dir / f"r{round_no}_{app}_after_send.png" if debug_dir else Path()
+            backend, debug_dir, debug_dir / f"r{round_no}_{app}_after_send.png" if debug_dir else Path(), win
         )
         if after_send_frame is not None:
             row["screenshots"]["after_send_thread"] = save_debug_png(
                 backend,
                 debug_dir,
                 debug_dir / f"r{round_no}_{app}_after_send_thread.png" if debug_dir else Path(),
+                win,
                 frame=after_send_frame,
             )
 
@@ -4906,8 +4418,6 @@ def measure_run(
         hx, hy = client_point(win, 150.0, 32.0)
         backend.click(hx, hy)
         row["idle_focus"] = "none (clicked sidebar header)"
-        if backend.input_backend == "cua-driver":
-            row["idle_click_driver_delay_ms"] = backend._cua_last_driver_delay_ms
         if platform == "macos":
             # Move off the titlebar so a hover menu cannot open during the
             # idle window; on Linux/Windows moving the pointer away can make
@@ -4930,21 +4440,6 @@ def measure_run(
             row["idle_cpu_pct"] = max(0.0, pct)
             row["idle_cpu_window_s"] = wall
             row["idle_cpu_process_count"] = count1
-        if backend.input_backend == "cua-driver":
-            # Focus verification reads the accessibility tree, so it runs only
-            # after the idle CPU sample; cua may switch Chromium into full
-            # accessibility mode and that cost is uneven across apps.
-            row["idle_focus_baseline_ok"] = backend.cua_idle_focus_baseline(proc.pid, win)
-            focus_ok, focus_detail = backend.cua_idle_focus_check(proc.pid, win)
-            row["idle_focus_checked_after_sample"] = True
-            row["idle_focus_verified"] = focus_ok
-            row["idle_focus_check"] = focus_detail
-            if focus_ok is True:
-                row["idle_focus"] = "none (clicked sidebar header)"
-            else:
-                row["idle_focus"] = "unverified"
-                notes.append("idle focus not verified after the idle sample: " + focus_detail)
-
         numeric_metrics = [
             row[k]
             for k in RUN_METRICS
@@ -4998,43 +4493,374 @@ def measure_run(
             ]
             if not numeric_metrics:
                 row["status"] = "failed"
+    return row
+
+
+def measure_no_input_run(
+    backend: PlatformBackend,
+    app_paths: AppPaths,
+    platform: str,
+    round_no: int,
+    order_index: int,
+    args: argparse.Namespace,
+    sizes: dict[str, Optional[float]],
+    app_meta: dict[str, Any],
+    debug_dir: Optional[Path],
+) -> dict[str, Any]:
+    app = app_paths.app
+    row: dict[str, Any] = {
+        "round": round_no,
+        "app": app,
+        "order_index": order_index,
+        "launch_to_first_frame_ms": None,
+        "launch_window_ms": None,
+        "launch_first_paint_ms": None,
+        "launch_memory_mb": None,
+        "open_10k_chat_ms": None,
+        "peak_memory_mb": None,
+        "idle_cpu_pct": None,
+        "scroll_fps": None,
+        "scroll_blank_pct": None,
+        "download_size_mb": sizes.get("download_size_mb"),
+        "download_bytes": sizes.get("download_bytes"),
+        "unpacked_bytes": sizes.get("unpacked_bytes"),
+        "unpacked_mb": sizes.get("unpacked_mb"),
+        "launch_memory_breakdown": None,
+        "launch_memory_method": None,
+        "launch_start_method": None,
+        "process_start_wall": None,
+        "launch_process_start_offset_ms": None,
+        "launch_driver_delay_ms": None,
+        "launch_handshake_ms": None,
+        "launch_place_ms": None,
+        "cua_launch_state": None,
+        "cua_launch_self_activation_suppressed": None,
+        "window_client_size": None,
+        "window_method": None,
+        "placement_method": None,
+        "window_state_checks": [],
+        "throttled_frames": False,
+        "frame_throttle_reasons": [],
+        "idle_focus": None,
+        "idle_focus_verified": None,
+        "idle_focus_check": None,
+        "idle_settle_s": None,
+        "idle_cpu_window_s": None,
+        "idle_cpu_process_count": None,
+        "input_backend": backend.input_backend,
+        "no_input": True,
+        "input_events": [],
+        "unpublishable": {},
+        "status": "failed",
+        "notes": [],
+        "errors": [],
+        "screenshots": {},
+    }
+    errors: list[str] = row["errors"]
+    notes: list[str] = row["notes"]
+    unpublishable: dict[str, str] = row["unpublishable"]
+
+    def mark_unpublishable(metrics: Iterable[str], reason: str) -> None:
+        for metric in metrics:
+            unpublishable.setdefault(metric, reason)
+
+    exe = app_paths.executable
+    if app_meta.get("build_error"):
+        errors.append(f"build failed: {app_meta['build_error']}")
+        return row
+    if not exe.exists():
+        errors.append(f"executable missing: {exe} (build: {app_paths.build_command})")
+        return row
+    if platform != "windows" and not os.access(exe, os.X_OK):
+        errors.append(f"executable is not executable: {exe}")
+        return row
+
+    proc: Optional[Any] = None
+    log_fd = None
+    log_path: Optional[Path] = None
+    launch_wall = time.time()
+    t_request = time.perf_counter()
+
+    def log(message: str) -> None:
+        if log_fd is None:
+            return
+        try:
+            log_fd.write(f"[{time.strftime('%H:%M:%S')}] {message}\n")
+            log_fd.flush()
+        except Exception:
+            pass
+
+    try:
+        if debug_dir is not None:
+            debug_dir.mkdir(parents=True, exist_ok=True)
+            log_path = debug_dir / f"r{round_no}_{app}.log"
+        else:
+            fd, name = tempfile.mkstemp(prefix=f"messages-{app}-", suffix=".log")
+            os.close(fd)
+            log_path = Path(name)
+        log_fd = open(log_path, "w")
+        log(
+            f"no-input run round={round_no} app={app} platform={platform} "
+            f"backend={backend.input_backend}"
+        )
+
+        baseline_screen = backend.shot.grab_screen()
+        env = backend.launch_env()
+        t_request = time.perf_counter()
+        launch_wall = time.time()
+        placed_before_first = False
+        if backend.input_backend == "cua-driver":
+            if app_paths.bundle_path is None:
+                raise MetricError(f"{app} has no .app bundle to launch through cua-driver")
+            existing = backend.find_bundle_pids(app_paths.bundle_path)
+            if existing:
+                raise MetricError(
+                    f"an instance of {app_paths.bundle_path.name} is already running "
+                    f"(pid {', '.join(str(p) for p in existing[:4])}); quit it before the benchmark "
+                    "so the background launch owns a fresh instance"
+                )
+            pid, launch_res = backend.cua_launch_bundle(app_paths.bundle_path)
+            launch_call_end = time.perf_counter()
+            row["launch_driver_delay_ms"] = launch_res.driver_delay_ms
+            row["launch_handshake_ms"] = (launch_call_end - t_request) * 1000.0
+            row["cua_launch_state"] = launch_res.structured.get("launch_state")
+            row["cua_launch_self_activation_suppressed"] = launch_res.structured.get(
+                "self_activation_suppressed"
+            )
+            proc = PidProc(pid)
+            log(
+                f"cua-driver launch_app pid={pid} handshake_ms={row['launch_handshake_ms']:.1f} "
+                f"state={row['cua_launch_state']} self_activation_suppressed="
+                f"{row['cua_launch_self_activation_suppressed']}"
+            )
+            win_deadline = time.perf_counter() + 8.0
+            initial_win: Optional[WindowInfo] = None
+            while time.perf_counter() < win_deadline:
+                if proc.poll() is not None:
+                    raise MetricError(f"app exited after launch_app (code {proc.returncode})")
+                initial_win = backend.find_window(pid, backend.descendant_pids(pid))
+                if initial_win is not None:
+                    break
+                time.sleep(0.02)
+            if initial_win is None:
+                raise MetricError("cua-driver launch_app returned pid but no window appeared")
+            win = backend.place_window(initial_win, pid)
+            place_end = time.perf_counter()
+            row["launch_place_ms"] = (place_end - launch_call_end) * 1000.0
+            placed_before_first = True
+            log(
+                f"placed window on agent_display place_ms={row['launch_place_ms']:.1f} "
+                f"client={int(win.client_w)}x{int(win.client_h)} outer={int(win.outer_w)}x{int(win.outer_h)}"
+            )
+        else:
+            popen_kwargs: dict[str, Any] = {
+                "cwd": str(exe.parent),
+                "env": env,
+                "stdout": log_fd,
+                "stderr": subprocess.STDOUT,
+            }
+            if platform != "windows":
+                popen_kwargs["start_new_session"] = True
+            argv = [str(exe)]
+            if app == "electron" and platform == "linux":
+                argv.append("--no-sandbox")
+            proc = subprocess.Popen(argv, **popen_kwargs)
+            log(f"Popen pid={proc.pid} argv={argv!r}")
+
+        proc_start = process_start_wall(proc.pid)
+        t0_start = t_request
+        if proc_start is not None:
+            offset = proc_start - launch_wall
+            row["process_start_wall"] = proc_start
+            row["launch_process_start_offset_ms"] = offset * 1000.0
+            if -5.0 <= offset <= 60.0:
+                t0_start = t_request + offset
+                row["launch_start_method"] = "os_process_start"
+            else:
+                row["launch_start_method"] = "launch_request"
+                notes.append(
+                    "OS process start time outside the expected launch window; "
+                    "launch timer used the launch request"
+                )
+        else:
+            row["launch_start_method"] = "launch_request"
+            notes.append("could not read OS process start time; launch timer used the launch request")
+        log(
+            f"launch timer start method={row['launch_start_method']} "
+            f"process_start_offset_ms={row['launch_process_start_offset_ms']}"
+        )
+
+        win, t_first, first_frame, launch_milestones = wait_for_first_frame(
+            backend, proc, t0_start, baseline_screen, launch_wall, log_path
+        )
+        row["launch_to_first_frame_ms"] = (t_first - t0_start) * 1000.0
+        row["launch_window_ms"] = launch_milestones.get("window_ms")
+        row["launch_first_paint_ms"] = launch_milestones.get("sidebar_ms")
+        row["window_client_size"] = [int(win.client_w), int(win.client_h)]
+        row["window_method"] = win.method
+        log(
+            f"first frame launch_ms={row['launch_to_first_frame_ms']:.1f} "
+            f"window_ms={row['launch_window_ms']} first_paint_ms={row['launch_first_paint_ms']}"
+        )
+        row["screenshots"]["launch"] = save_debug_png(
+            backend,
+            debug_dir,
+            debug_dir / f"r{round_no}_{app}_launch.png" if debug_dir else Path(),
+            win,
+        )
+        if not placed_before_first:
+            row["placement_method"] = "native no-input: app default window position (not moved or activated)"
+        row["screenshots"]["placed"] = save_debug_png(
+            backend,
+            debug_dir,
+            debug_dir / f"r{round_no}_{app}_placed.png" if debug_dir else Path(),
+            win,
+        )
+
+        if backend.input_backend == "cua-driver":
+            state = backend.cua_check_window_state(proc.pid, win)
+            row["window_state_checks"].append({"when": "placed", **state})
+            if state.get("throttled"):
+                row["throttled_frames"] = True
+                for reason in state.get("reasons") or []:
+                    if reason not in row["frame_throttle_reasons"]:
+                        row["frame_throttle_reasons"].append(reason)
+                reason = (
+                    "background cua-driver window state risks frame throttling: "
+                    + "; ".join(state.get("reasons") or [])
+                )
+                mark_unpublishable(NO_INPUT_METRICS, reason)
+                notes.append(reason)
+                log(reason)
+
+        # Memory after launch once settled (3 s after first frame).
+        sleep_until(t_first + 3.0)
+        mem = backend.tree_memory(proc.pid, launch_wall, app_paths.bundle_path)
+        if mem is None:
+            raise MetricError("launch memory unavailable: no live app processes")
+        row["launch_memory_mb"] = mem["mb"]
+        row["launch_memory_breakdown"] = mem["processes"]
+        row["launch_memory_method"] = mem.get("method")
+        log(f"launch memory mb={mem['mb']:.3f} processes={len(mem.get('processes') or [])}")
+
+        # Idle CPU with no input sent: settle, then sample the process tree.
+        t_mem = time.perf_counter()
+        sleep_until(t_mem + NO_INPUT_IDLE_SETTLE_S)
+        row["idle_settle_s"] = NO_INPUT_IDLE_SETTLE_S
+        cpu0, count0 = backend.tree_cpu_seconds(proc.pid, launch_wall, app_paths.bundle_path)
+        t_i0 = time.perf_counter()
+        time.sleep(args.idle_seconds)
+        cpu1, count1 = backend.tree_cpu_seconds(proc.pid, launch_wall, app_paths.bundle_path)
+        t_i1 = time.perf_counter()
+        wall = t_i1 - t_i0
+        if cpu0 is None or cpu1 is None or wall <= 0:
+            errors.append("idle CPU unavailable: no live app processes")
+        else:
+            pct = (cpu1 - cpu0) / wall * 100.0
+            row["idle_cpu_pct"] = max(0.0, pct)
+            row["idle_cpu_window_s"] = wall
+            row["idle_cpu_process_count"] = count1
+            log(
+                f"idle CPU pct={row['idle_cpu_pct']:.4f} window_s={wall:.2f} "
+                f"processes={count1} no input sent"
+            )
+        if backend.input_backend == "cua-driver":
+            row["idle_focus"] = "none (no input sent; background launch)"
+            perms = backend.cua_permissions or {}
+            if perms.get("accessibility") is True:
+                focus_ok, focus_detail = backend.cua_idle_focus_check(proc.pid, win)
+                row["idle_focus_verified"] = focus_ok
+                row["idle_focus_check"] = focus_detail
+                if focus_ok is False:
+                    reason = "idle focus not verified after the idle sample: " + focus_detail
+                    notes.append(reason)
+                    mark_unpublishable(["idle_cpu_pct"], reason)
+                    row["idle_focus"] = "unverified"
+                    log(reason)
+                elif focus_ok is True:
+                    row["idle_focus"] = "none (no input sent; AX check: " + focus_detail + ")"
+                else:
+                    notes.append("idle focus check unavailable: " + focus_detail)
+                    log("idle focus check unavailable: " + focus_detail)
+            else:
+                row["idle_focus_verified"] = None
+                row["idle_focus_check"] = (
+                    "accessibility permission not granted; AX focus check skipped "
+                    "(no input was sent)"
+                )
+                notes.append(row["idle_focus_check"])
+                log(row["idle_focus_check"])
+            state = backend.cua_check_window_state(proc.pid, win)
+            row["window_state_checks"].append({"when": "after_idle", **state})
+            if state.get("throttled"):
+                row["throttled_frames"] = True
+                for reason in state.get("reasons") or []:
+                    if reason not in row["frame_throttle_reasons"]:
+                        row["frame_throttle_reasons"].append(reason)
+                reason = (
+                    "background cua-driver window state risks frame throttling: "
+                    + "; ".join(state.get("reasons") or [])
+                )
+                mark_unpublishable(NO_INPUT_METRICS, reason)
+                notes.append(reason)
+                log(reason)
+        else:
+            row["idle_focus"] = "none (no input sent; no clicks or typing)"
+            row["idle_focus_verified"] = None
+            row["idle_focus_check"] = (
+                "no input sent; native no-input launch did not click or type"
+            )
+
+        numeric_metrics = [
+            row[k] for k in NO_INPUT_METRICS if safe_float(row.get(k)) is not None
+        ]
+        if errors and numeric_metrics:
+            row["status"] = "partial"
+        elif numeric_metrics:
+            row["status"] = "ok"
+        else:
+            row["status"] = "failed"
+    except MetricError as exc:
+        errors.append(str(exc))
+        log(f"MetricError: {exc}")
+    except Exception as exc:
+        errors.append(f"{type(exc).__name__}: {exc}")
+        log(f"Exception: {type(exc).__name__}: {exc}")
+    finally:
+        if row["status"] not in ("ok", "partial"):
+            partial_metrics = [
+                row[k] for k in NO_INPUT_METRICS if safe_float(row.get(k)) is not None
+            ]
+            row["status"] = "partial" if partial_metrics else "failed"
+        if proc is not None:
+            try:
+                backend.terminate_tree(proc, launch_wall, app_paths.bundle_path)
+                log("terminated app process tree")
+            except Exception as exc:
+                notes.append(f"terminate error: {exc}")
+                log(f"terminate error: {exc}")
+        if log_fd is not None:
+            try:
+                log_fd.close()
+            except Exception:
+                pass
+        if log_path is not None and log_path.exists():
+            tail = read_file_tail(log_path)
+            if tail and row["status"] != "ok":
+                notes.append(f"app log tail: {tail}")
+            if debug_dir is None:
+                try:
+                    log_path.unlink()
+                except OSError:
+                    pass
+        if row["status"] != "failed":
+            numeric_metrics = [
+                row[k] for k in NO_INPUT_METRICS if safe_float(row.get(k)) is not None
+            ]
+            if not numeric_metrics:
+                row["status"] = "failed"
     if backend.input_backend == "cua-driver":
         row["input_events"] = list(backend.cua_events)
-        if backend.cua_window_read_error:
-            row["cua_window_read_error"] = backend.cua_window_read_error
-        cua_reasons = {
-            "launch_to_first_frame_ms": (
-                "cua-driver background path timings are not publishable pending the "
-                "BLOO-33 fairness dry run (driver delay and input route differ by app)"
-            ),
-            "open_10k_chat_ms": (
-                "cua-driver background path timings are not publishable pending the "
-                "BLOO-33 fairness dry run (driver delay and input route differ by app)"
-            ),
-            "launch_memory_mb": (
-                "cua-driver background path numbers are not publishable pending the "
-                "BLOO-33 fairness dry run"
-            ),
-            "peak_memory_mb": (
-                "cua-driver background peak memory is not publishable pending the "
-                "BLOO-33 fairness dry run (measured across a driver-dependent timing window)"
-            ),
-            "idle_cpu_pct": (
-                "cua-driver background idle CPU is not publishable pending the "
-                "BLOO-33 fairness dry run"
-            ),
-            "scroll_fps": (
-                "cua-driver background scroll is not publishable pending the "
-                "BLOO-33 fairness dry run"
-            ),
-            "scroll_blank_pct": (
-                "cua-driver background scroll is not publishable pending the "
-                "BLOO-33 fairness dry run"
-            ),
-        }
-        for metric in RUN_METRICS:
-            reason = cua_reasons.get(metric, cua_reasons["launch_memory_mb"])
-            unpublishable.setdefault(metric, reason)
     return row
 
 
@@ -5097,6 +4923,15 @@ def collect_metadata(
         "window_bounds_method": backend.placement_method,
         "input_backend": backend.input_backend,
         "input_method": backend.input_method,
+        "no_input": bool(backend.no_input),
+        "no_input_metrics": list(NO_INPUT_METRICS) if backend.no_input else [],
+        "no_input_omitted": dict(NO_INPUT_OMITTED) if backend.no_input else {},
+        "smoke_test": bool(args.rounds < 4),
+        "smoke_label": (
+            "smoke test (fewer than 4 rounds; not for publication)"
+            if args.rounds < 4
+            else None
+        ),
         "cua_driver": (
             {
                 "version": backend.cua_version,
@@ -5106,12 +4941,13 @@ def collect_metadata(
                 "session": backend.cua_session,
                 "permissions": backend.cua_permissions,
                 "agent_display": backend.cua_display,
-                "window_read_count": backend._cua_window_read_count,
-                "window_read_error": backend.cua_window_read_error,
-                "publishable": False,
-                "unpublishable_reason": (
-                    "cua-driver background path runtime metrics are not publishable "
-                    "pending the BLOO-33 fairness dry run"
+                "mode": "no-input",
+                "metrics_measured": list(NO_INPUT_METRICS),
+                "omitted_metrics": dict(NO_INPUT_OMITTED),
+                "launch_timer": "os_process_start (psutil create_time)",
+                "focus_policy": (
+                    "no input sent; background launch_app suppresses self-activation; "
+                    "optional AX focus check runs after the idle sample"
                 ),
                 "launch_display": (
                     "main display until set_window_frame moves the window to agent_display; "
@@ -5132,7 +4968,9 @@ def collect_metadata(
 
 
 def min_required_n(rounds: int) -> int:
-    """Minimum number of runs a metric needs: ceil(0.75 * rounds), at least 3."""
+    """Minimum runs a metric needs: ceil(0.75 * rounds), at least 3; smoke = all rounds."""
+    if rounds < 4:
+        return max(1, rounds)
     return max(3, (rounds * 3 + 3) // 4)
 
 
@@ -5211,8 +5049,13 @@ def build_markdown(
     unpub_by_app: dict[str, dict[str, str]] = meta.get("unpublishable_by_app") or {}
     min_n = summary.get("min_n") or min_required_n(meta.get("rounds") or 1)
     rounds = meta.get("rounds")
+    no_input = bool(meta.get("no_input"))
+    smoke = bool(meta.get("smoke_test"))
+    title = "# Messages benchmark results"
+    if smoke:
+        title += " — SMOKE TEST (not for publication)"
     lines = [
-        "# Messages benchmark results",
+        title,
         "",
         f"Machine: {meta.get('machine')} · OS: {meta.get('os_release')} "
         f"({meta.get('kernel')}, {meta.get('arch')}) · CPU: {meta.get('cpu_model') or 'unknown'} · "
@@ -5225,13 +5068,28 @@ def build_markdown(
         "(otherwise shown as — (n=X)). Missing values are shown as —.",
         "",
     ]
-    if scroll_omitted:
+    if smoke:
+        lines.append(
+            "> **Smoke test:** fewer than 4 rounds were requested; values are for wiring or "
+            "validation only and are not publishable."
+        )
+        lines.append("")
+    if no_input:
+        lines.append(
+            "> **No-input mode:** only launch to first frame, launch memory, idle CPU and "
+            "package sizes are measured. No clicks, typing or scrolling are sent; chat-open, "
+            "peak memory and scroll are omitted."
+        )
+        lines.append("")
+    if scroll_omitted and not no_input:
         lines.append(
             f"> Scroll FPS and scroll blank % are omitted: {summary.get('scroll_omitted_reason')}. "
             "Raw values stay in the JSON."
         )
         lines.append("")
-    elif meta.get("software_gpu") is True or meta.get("virtualized") not in (None, "none", "0"):
+    elif not no_input and (
+        meta.get("software_gpu") is True or meta.get("virtualized") not in (None, "none", "0")
+    ):
         lines.append("")
     if linux_soft:
         lines.append(
@@ -5243,18 +5101,24 @@ def build_markdown(
         lines.append("")
     if unpub_by_app:
         lines.append(
-            "> **Not publishable in background cua-driver mode:** metrics marked ‡ were not "
-            "measured fairly through the background input path (see “Not publishable” below). "
-            "Raw values stay in the JSON."
+            "> **Not publishable in this run:** metrics marked ‡ were not measured fairly "
+            "(see “Not publishable” below). Raw values stay in the JSON."
         )
         lines.append("")
     mem_mark = "†" if linux_soft else ""
-    lines.append(
-        f"| App | Launch to first frame (ms) | Launch memory (MB){mem_mark} | Open 10k chat (ms) | "
-        f"Peak memory (MB){mem_mark} | Idle CPU (%){mem_mark} | Scroll FPS | Scroll blank (%) | "
-        "Download (MB) | Unpacked (MB) | Runs ok/part/fail |"
-    )
-    lines.append("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
+    if no_input:
+        lines.append(
+            f"| App | Launch to first frame (ms) | Launch memory (MB){mem_mark} | "
+            f"Idle CPU (%){mem_mark} | Download (MB) | Unpacked (MB) | Runs ok/part/fail |"
+        )
+        lines.append("|---|---:|---:|---:|---:|---:|---:|")
+    else:
+        lines.append(
+            f"| App | Launch to first frame (ms) | Launch memory (MB){mem_mark} | Open 10k chat (ms) | "
+            f"Peak memory (MB){mem_mark} | Idle CPU (%){mem_mark} | Scroll FPS | Scroll blank (%) | "
+            "Download (MB) | Unpacked (MB) | Runs ok/part/fail |"
+        )
+        lines.append("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
 
     def cell(
         stats: dict[str, Any], digits: int = 1, suffix: str = "", mark: str = ""
@@ -5286,60 +5150,69 @@ def build_markdown(
             r.get("app") == app and r.get("scroll_fps_approximate") for r in rows
         ):
             fps_cell += "*"
-        lines.append(
-            f"| {app} | {app_cell(app, 'launch_to_first_frame_ms', 1)} | "
-            f"{app_cell(app, 'launch_memory_mb', 1)} | {app_cell(app, 'open_10k_chat_ms', 1)} | "
-            f"{app_cell(app, 'peak_memory_mb', 1)} | {app_cell(app, 'idle_cpu_pct', 2)} | "
-            f"{fps_cell} | {app_cell(app, 'scroll_blank_pct', 1)} | "
-            f"{cell(m['download_size_mb'], 2)} | {fmt_metric(unpacked_mb, 2)} | "
-            f"{s['ok_runs']}/{s['partial_runs']}/{s['failed_runs']} |"
-        )
+        if no_input:
+            lines.append(
+                f"| {app} | {app_cell(app, 'launch_to_first_frame_ms', 1)} | "
+                f"{app_cell(app, 'launch_memory_mb', 1)} | {app_cell(app, 'idle_cpu_pct', 2)} | "
+                f"{cell(m['download_size_mb'], 2)} | {fmt_metric(unpacked_mb, 2)} | "
+                f"{s['ok_runs']}/{s['partial_runs']}/{s['failed_runs']} |"
+            )
+        else:
+            lines.append(
+                f"| {app} | {app_cell(app, 'launch_to_first_frame_ms', 1)} | "
+                f"{app_cell(app, 'launch_memory_mb', 1)} | {app_cell(app, 'open_10k_chat_ms', 1)} | "
+                f"{app_cell(app, 'peak_memory_mb', 1)} | {app_cell(app, 'idle_cpu_pct', 2)} | "
+                f"{fps_cell} | {app_cell(app, 'scroll_blank_pct', 1)} | "
+                f"{cell(m['download_size_mb'], 2)} | {fmt_metric(unpacked_mb, 2)} | "
+                f"{s['ok_runs']}/{s['partial_runs']}/{s['failed_runs']} |"
+            )
     any_approx = any(r.get("scroll_fps_approximate") for r in rows)
-    if any_approx and not scroll_omitted:
+    if any_approx and not scroll_omitted and not no_input:
         lines.append("")
         lines.append(
             "* Scroll FPS is approximate: the capture loop achieved less than 55 Hz "
             "(or fewer than 100 frames)."
         )
 
-    # Scroll calibration table.
-    lines.append("")
-    lines.append("## Scroll calibration")
-    lines.append("")
-    lines.append(
-        "Each app is calibrated before the timed scroll: one wheel event is sent and "
-        "the thread shift is measured by row-profile cross-correlation, then fractional "
-        "wheel events per 60 Hz step are sent so every app travels 200 px per step "
-        "(120 steps over 2 s)."
-    )
-    lines.append("")
-    lines.append(
-        "| App | px per wheel event | wheel events per step | px per step | step settle (ms) | "
-        "capture Hz | max blank band (%) | distinct frames |"
-    )
-    lines.append("|---|---:|---:|---:|---:|---:|---:|---:|")
-
-    def med_of(app: str, key: str) -> Optional[float]:
-        vals = [
-            float(r[key])
-            for r in rows
-            if r.get("app") == app and safe_float(r.get(key)) is not None
-        ]
-        return statistics.median(vals) if vals else None
-
-    for app in apps:
-        px_notch = med_of(app, "scroll_px_per_notch")
-        nps = med_of(app, "scroll_notches_per_step")
-        pxs = med_of(app, "scroll_expected_px_per_step")
-        settle = med_of(app, "scroll_settle_ms")
-        cap = med_of(app, "scroll_capture_hz")
-        band = med_of(app, "scroll_blank_max_band_pct")
-        dist = med_of(app, "scroll_distinct_frames")
+    if not no_input:
+        # Scroll calibration table.
+        lines.append("")
+        lines.append("## Scroll calibration")
+        lines.append("")
         lines.append(
-            f"| {app} | {fmt_metric(px_notch, 0)} | {fmt_metric(nps, 2)} | "
-            f"{fmt_metric(pxs, 0)} | {fmt_metric(settle, 0)} | {fmt_metric(cap, 1)} | "
-            f"{fmt_metric(band, 1)} | {fmt_metric(dist, 0)} |"
+            "Each app is calibrated before the timed scroll: one wheel event is sent and "
+            "the thread shift is measured by row-profile cross-correlation, then fractional "
+            "wheel events per 60 Hz step are sent so every app travels 200 px per step "
+            "(120 steps over 2 s)."
         )
+        lines.append("")
+        lines.append(
+            "| App | px per wheel event | wheel events per step | px per step | step settle (ms) | "
+            "capture Hz | max blank band (%) | distinct frames |"
+        )
+        lines.append("|---|---:|---:|---:|---:|---:|---:|---:|")
+
+        def med_of(app: str, key: str) -> Optional[float]:
+            vals = [
+                float(r[key])
+                for r in rows
+                if r.get("app") == app and safe_float(r.get(key)) is not None
+            ]
+            return statistics.median(vals) if vals else None
+
+        for app in apps:
+            px_notch = med_of(app, "scroll_px_per_notch")
+            nps = med_of(app, "scroll_notches_per_step")
+            pxs = med_of(app, "scroll_expected_px_per_step")
+            settle = med_of(app, "scroll_settle_ms")
+            cap = med_of(app, "scroll_capture_hz")
+            band = med_of(app, "scroll_blank_max_band_pct")
+            dist = med_of(app, "scroll_distinct_frames")
+            lines.append(
+                f"| {app} | {fmt_metric(px_notch, 0)} | {fmt_metric(nps, 2)} | "
+                f"{fmt_metric(pxs, 0)} | {fmt_metric(settle, 0)} | {fmt_metric(cap, 1)} | "
+                f"{fmt_metric(band, 1)} | {fmt_metric(dist, 0)} |"
+            )
     if unpub_by_app:
         lines.append("")
         lines.append("## Not publishable")
@@ -5353,17 +5226,18 @@ def build_markdown(
     lines.append("")
     lines.append("## Notes")
     lines.append("")
-    lines.append(
-        f"- Memory: launch and peak sum the whole process tree ({meta.get('memory_method')}). "
-        "Peak memory is sampled every 100 ms from launch through opening the 10k chat, "
-        "scrolling and sending; per-round achieved intervals are in the JSON "
-        "(`peak_memory_interval_ms`)."
-    )
-    if meta.get("input_backend") == "cua-driver":
+    if no_input:
         lines.append(
-            "- Background peak-memory sampling starts when the new app process is detected "
-            "during `launch_app` (or at its reply if it cannot be matched), because the "
-            "background launch has no pid until the process exists."
+            f"- Memory: launch memory sums the whole process tree ({meta.get('memory_method')}) "
+            "after launch settles (3 s after first frame). Peak memory is not measured in "
+            "no-input mode."
+        )
+    else:
+        lines.append(
+            f"- Memory: launch and peak sum the whole process tree ({meta.get('memory_method')}). "
+            "Peak memory is sampled every 100 ms from launch through opening the 10k chat, "
+            "scrolling and sending; per-round achieved intervals are in the JSON "
+            "(`peak_memory_interval_ms`)."
         )
     lines.append(
         "- Size: download is the compressed release payload ("
@@ -5376,42 +5250,38 @@ def build_markdown(
             "- Electron is launched with `--no-sandbox` on Linux (the packaged "
             "`chrome-sandbox` helper is not setuid on CI)."
         )
-    lines.append(
-        "- Idle CPU is measured with no text input focused (the sidebar header is clicked "
-        "first) so a blinking caret does not count for some apps and not others."
-    )
+    if no_input:
+        lines.append(
+            "- Idle CPU is sampled with no input sent: the app is launched without clicks, "
+            "typing or scrolling, then the process tree is sampled over the idle window after "
+            "a 3 s settle. Nothing is focused by the runner; chat-open, peak memory and scroll "
+            "are omitted in no-input mode."
+        )
+    else:
+        lines.append(
+            "- Idle CPU is measured with no text input focused (the sidebar header is clicked "
+            "first) so a blinking caret does not count for some apps and not others."
+        )
     if meta.get("input_backend") == "cua-driver":
         lines.append(
-            "- Input path: background cua-driver (launch_app, background click, pixel-targeted "
-            "type_text, press_key, background scroll) with the user's pointer, keyboard focus, "
-            "front window and clipboard untouched. Click, type, enter and scroll timers start "
-            "when cua-driver acknowledges delivery, not when the command starts; each action's "
-            "driver delay is recorded in the JSON (`*_driver_delay_ms`, `input_events`). "
-            "Launch to first frame is timed from the launch_app request through the background "
-            "launch handshake and move onto the agent_display virtual display to the first "
-            "painted frame."
+            "- Input path: background cua-driver no-input mode (`launch_app` + "
+            "`set_window_frame`; no clicks, typing or scrolling) with the user's pointer, "
+            "keyboard focus, front window and clipboard untouched. Launch to first frame starts "
+            "at the app process's own OS start time (`psutil` create_time), so the cua-driver "
+            "launch handshake is not counted; the handshake and placement times are recorded "
+            "separately in the JSON."
         )
         lines.append(
             "- Window fairness: each app window is moved onto a session-owned agent_display "
             "virtual display so it stays uncovered. The runner checks cua-driver list_windows "
-            "`is_on_screen`/`on_current_space` and scroll capture gaps; metrics affected by "
-            "throttled or unverified frames are marked ‡ and excluded."
+            "`is_on_screen`/`on_current_space`/bounds; metrics affected by throttled or missing "
+            "window state are marked ‡ and excluded."
         )
         lines.append(
-            "- Scroll in background cua-driver mode must be accepted by the app and delivered "
-            "at the same 120 steps / 2 s cadence; where background scroll is refused (Electron), "
-            "does not calibrate, or runs slower than 45 notches/s, scroll FPS/blank are marked ‡ "
-            "instead of publishing an unfair value."
-        )
-        lines.append(
-            "- **Not publishable for now:** every cua-driver runtime metric (launch, launch "
-            "memory, open 10k chat, peak memory, idle CPU and scroll) is marked ‡ pending the "
-            "BLOO-33 fairness dry run, because driver delay and input routes differ by app and "
-            "the background path is not yet cleared for public numbers. Raw values stay in JSON."
-        )
-        lines.append(
-            "- Idle CPU is sampled before any accessibility-tree read; focus verification runs "
-            "after the idle sample so the AX cost cannot affect idle CPU."
+            "- Idle CPU is sampled before any accessibility-tree read; the optional focus check "
+            "runs only after the idle sample when Accessibility permission is granted. No input "
+            "is sent, so nothing is focused by the runner; on hosts without Accessibility the "
+            "AX check is skipped and recorded in the JSON."
         )
         lines.append(
             "- cua-driver 0.86.0 launch_app has no display/position argument, so each app window "
@@ -5423,22 +5293,34 @@ def build_markdown(
             "- † Not publishable: Linux memory and idle CPU on a software-GPU host are "
             "distorted by WebKitGTK's DMABuf renderer without a GPU."
         )
-    lines.append(
-        "- Launch to first frame requires the sidebar and the thread pane to be painted. "
-        "Open 10k chat is timed from the click press being delivered to the first settled "
-        "non-blank thread frame (two consecutive painted frames within 1.0 diff), same rule "
-        "for every app."
-    )
-    lines.append(
-        "- Scroll: a frame counts as blank when a contiguous unpainted background band "
-        "covers at least 20% of the message pane; FPS is distinct visual updates per second."
-    )
+    if no_input:
+        lines.append(
+            "- Launch to first frame requires the sidebar and the thread pane to be painted; "
+            "the timer starts at the app process's OS start time. Open 10k chat, peak memory "
+            "and scroll are not measured in no-input mode."
+        )
+    else:
+        lines.append(
+            "- Launch to first frame requires the sidebar and the thread pane to be painted. "
+            "Open 10k chat is timed from the click press being delivered to the first settled "
+            "non-blank thread frame (two consecutive painted frames within 1.0 diff), same rule "
+            "for every app."
+        )
+        lines.append(
+            "- Scroll: a frame counts as blank when a contiguous unpainted background band "
+            "covers at least 20% of the message pane; FPS is distinct visual updates per second."
+        )
     lines.append(
         f"- Rules: {meta.get('warmup_rounds', 0)} unmeasured warm-up launch per app; a round "
         f"that is not ok is retried once (max {meta.get('retries', 0)}); partial runs keep the "
         "metrics they measured; medians use every run with a value; no outlier trimming; "
         "no minimum-run substitution."
     )
+    if smoke:
+        lines.append(
+            "- Smoke test: fewer than 4 rounds were requested; these values are labelled for "
+            "wiring or validation only and must not be published as benchmark results."
+        )
     if meta.get("rounds_balanced") is False:
         lines.append(
             "- Warning: the round count is not a multiple of the app count, so position "
@@ -5478,6 +5360,8 @@ def print_summary(summary: dict[str, Any], apps: list[str], out_path: Path) -> N
         )
         for metric in SUMMARY_METRICS:
             st = s["metrics"][metric]
+            if st.get("omitted"):
+                continue
             if st["median"] is None:
                 print(f"  {metric}: —")
             elif st.get("sufficient") is False:
@@ -5511,7 +5395,7 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
         "--rounds",
         type=int,
         default=8,
-        help="measured rounds (default 8 = two full rotations for 4 apps; minimum 4)",
+        help="measured rounds (default 8 = two full rotations for 4 apps; 1-3 is a labelled smoke test)",
     )
     p.add_argument(
         "--warmup",
@@ -5540,9 +5424,17 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
         choices=["native", "cua-driver"],
         default="native",
         help=(
-            "input/launch backend on macOS: native Quartz/launch (default for hosted runners) "
-            "or cua-driver background path (launch_app/click/type/scroll with no cursor or "
-            "focus changes, agent_display virtual display)"
+            "launch backend on macOS: native Quartz/launch (default for hosted runners) "
+            "or cua-driver background no-input path (launch_app + set_window_frame on an "
+            "agent_display virtual display; no clicks, typing or scrolling)"
+        ),
+    )
+    p.add_argument(
+        "--no-input",
+        action="store_true",
+        help=(
+            "macOS only: measure only launch to first frame, launch memory, idle CPU and "
+            "package sizes; send no clicks, typing or scrolling (automatic for cua-driver)"
         ),
     )
     p.add_argument(
@@ -5570,8 +5462,13 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
         p.error("--apps must name at least one app")
     args.apps = apps
 
-    if args.rounds < 4:
-        p.error("--rounds must be >= 4 (use 8 = two full rotations for four apps)")
+    if args.rounds < 1:
+        p.error("--rounds must be >= 1")
+    args.smoke_test = args.rounds < 4
+    if args.input_backend == "cua-driver":
+        args.no_input = True
+    if args.no_input and args.platform != "macos":
+        p.error("--no-input is supported on macOS only")
     if args.warmup < 0:
         p.error("--warmup must be >= 0")
     if args.retries < 0:
@@ -5727,12 +5624,19 @@ def main(argv: Optional[list[str]] = None) -> int:
             cua_driver_bin=args.cua_driver_bin,
             cua_driver_socket=args.cua_driver_socket,
             debug_dir=args.debug_dir,
+            no_input=args.no_input,
         )
     except MetricError as exc:
         sys.stderr.write(f"Error: {exc}\n")
         return 2
 
     orders = round_order(args.apps, args.rounds, args.seed)
+    runtime_metrics = NO_INPUT_METRICS if args.no_input else RUN_METRICS
+    if args.smoke_test:
+        print(
+            f"[smoke] {args.rounds} round(s): smoke test only; values are not publishable",
+            flush=True,
+        )
     if args.rounds % len(args.apps) != 0:
         print(
             f"[warn] rounds ({args.rounds}) is not a multiple of app count ({len(args.apps)}); "
@@ -5742,7 +5646,8 @@ def main(argv: Optional[list[str]] = None) -> int:
 
     def run_once(app: str, round_no: int, order_index: int, debug_dir: Optional[Path]) -> dict[str, Any]:
         try:
-            return measure_run(
+            runner = measure_no_input_run if args.no_input else measure_run
+            return runner(
                 backend,
                 app_paths_map[app],
                 args.platform,
@@ -5788,7 +5693,7 @@ def main(argv: Optional[list[str]] = None) -> int:
 
     def status_rank(r: dict[str, Any]) -> tuple[int, int]:
         rank = {"ok": 2, "partial": 1}.get(r.get("status"), 0)
-        numeric = sum(1 for k in RUN_METRICS if safe_float(r.get(k)) is not None)
+        numeric = sum(1 for k in runtime_metrics if safe_float(r.get(k)) is not None)
         return (rank, numeric)
 
     rows: list[dict[str, Any]] = []
@@ -5843,38 +5748,20 @@ def main(argv: Optional[list[str]] = None) -> int:
     meta = collect_metadata(args, backend, repo_root, app_paths_map, app_meta)
     meta["round_orders"] = orders
     summary = summarize(rows, args.apps, min_required_n(args.rounds))
-    if backend.input_backend == "cua-driver":
-        scroll_missing = any(
-            bool(r.get("scroll_unpublishable_reason"))
-            and (
-                r.get("scroll_calibration_ok") is False
-                or r.get("scroll_send_completed") is False
-                or (safe_float(r.get("scroll_notches_sent")) or 0.0) < 120.0
-            )
-            for r in rows
-        )
-        send_missing = any(
-            "send not verified" in str((r.get("unpublishable") or {}).get("peak_memory_mb", ""))
-            for r in rows
-        )
-        if scroll_missing or send_missing:
-            reason = (
-                "background cua-driver workload differs across apps: "
-                + (
-                    "scroll was not delivered fairly for at least one app"
-                    if scroll_missing
-                    else "send was not verified for at least one app"
-                )
-            )
-            for r in rows:
-                r.setdefault("unpublishable", {}).setdefault("peak_memory_mb", reason)
-        if send_missing:
-            for r in rows:
-                r.setdefault("unpublishable", {}).setdefault(
-                    "idle_cpu_pct",
-                    "background cua-driver send was not verified for at least one app; "
-                    "idle state differs across apps",
-                )
+    if args.no_input:
+        meta["no_input"] = True
+        meta["no_input_metrics"] = list(NO_INPUT_METRICS)
+        meta["no_input_omitted"] = dict(NO_INPUT_OMITTED)
+        for app in args.apps:
+            for metric, reason in NO_INPUT_OMITTED.items():
+                st = summary["apps"][app]["metrics"].get(metric)
+                if st is not None:
+                    st["omitted"] = reason
+                    st["median"] = None
+                    st["min"] = None
+                    st["max"] = None
+                    st["n"] = 0
+                    st["sufficient"] = False
     unpub_by_app: dict[str, dict[str, str]] = {}
     for app in args.apps:
         reasons_by_metric: dict[str, str] = {}
@@ -5950,7 +5837,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         st.get("median") is not None and not st.get("omitted")
         for app in args.apps
         for metric, st in summary["apps"][app]["metrics"].items()
-        if metric in RUN_METRICS
+        if metric in runtime_metrics
     )
     if backend.input_backend == "cua-driver":
         backend.close_cua_driver()
@@ -5961,8 +5848,8 @@ def main(argv: Optional[list[str]] = None) -> int:
         return 1
     if not publishable_runtime:
         sys.stderr.write(
-            "No publishable runtime metrics: every metric was marked not publishable "
-            "in the background cua-driver path; see the report.\n"
+            "No publishable runtime metrics: every measured runtime metric was omitted "
+            "or marked not publishable; see the report.\n"
         )
         return 1
     return 0
