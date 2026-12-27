@@ -92,6 +92,7 @@ SIDEBAR_CROP = (8, 8, 284, 172)
 
 BG_RGB = (0x11, 0x13, 0x18)  # #111318
 RAIL_RGB = (0x17, 0x1A, 0x21)  # #171a21
+SURFACE_RGB = (0x1E, 0x22, 0x2B)  # #1e222b
 SELECTED_RGB = (0x23, 0x2A, 0x3B)  # #232a3b
 
 FIRST_FRAME_BASELINE_DIFF = 0.5
@@ -3819,7 +3820,9 @@ def open_identity_snapshot(
     for idx in (0, 1, 2):
         rgb = frame_pixel_rgb(backend, frame, 16.0, geo["row_centers"][idx][1])
         row_rgb[str(idx)] = list(rgb)
-        if color_near(rgb, SELECTED_RGB, 12):
+        # ONeg on Linux paints the hover surface over the selected row while the
+        # pointer remains on it after the click; other apps keep the selected fill.
+        if color_near(rgb, SELECTED_RGB, 12) or color_near(rgb, SURFACE_RGB, 12):
             selected_rows.append(idx)
     title_ratio = (title_w / before_title) if before_title > 0 else 0.0
     subtitle_ratio = (subtitle_w / before_subtitle) if before_subtitle > 0 else 0.0

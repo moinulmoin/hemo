@@ -545,8 +545,9 @@ def run_app(
         row0_px = v10.px(16, g["row_centers"][0][1])
         row1_px = v10.px(16, g["row_centers"][1][1])
         row2_px = v10.px(16, g["row_centers"][2][1])
+        row1_highlight = near(row1_px, SELECTED, 12) or near(row1_px, SURFACE, 12)
         identity_ok = (
-            near(row1_px, SELECTED, 12)
+            row1_highlight
             and near(row0_px, RAIL, 12)
             and near(row2_px, RAIL, 12)
             and title_ratio >= R.OPEN_TITLE_WIDTH_RATIO_MIN

@@ -438,7 +438,8 @@ every ~4 ms until:
 the same rule for every app, so a transitional empty pane (for example
 Flutter's first changed frame) is skipped rather than failing or winning. The
 runner then verifies **which chat opened**, within 2 s: the selected sidebar
-row must be row 1 (Engineering; row backgrounds sampled at neutral x=16) and
+row must be row 1 (Engineering; row backgrounds sampled at neutral x=16, accepting
+the hover surface ONeg Linux paints over the selected row) and
 the header title/subtitle ink widths must be wider than the initial Alex Chen
 (`20 messages`) header by at least 1.10× and 1.15× respectively, matching
 Engineering (`10000 messages`). The measured widths, ratios, selected rows and
