@@ -12,13 +12,13 @@ emulator -avd notes -no-window -no-audio -no-boot-anim -no-snapshot -accel on -g
 pid=$!
 trap 'kill "$pid" || true' EXIT
 export STORE_PASS=$(openssl rand -hex 20)
-keytool -genkeypair -alias notes -keystore "$RUNNER_TEMP/key" -storepass:env STORE_PASS -keyalg RSA -dname CN=Notes
+keytool -genkeypair -alias notes -keystore "$RUNNER_TEMP/normalized" -storepass:env STORE_PASS -keyalg RSA -dname CN=Notes
 for app in inputs/*; do
     name=$(basename "$app")
     python3 .github/pack.py "$app/app.apk"
     zipalign -P 16 -f 4 raw.apk aligned.apk
     apk="output/$name.apk"
-    apksigner sign --ks "$RUNNER_TEMP/key" --ks-pass env:STORE_PASS --min-sdk-version 28 --v1-signing-enabled false --v4-signing-enabled false --out "$apk" aligned.apk
+    apksigner sign --ks "$RUNNER_TEMP/normalized" --ks-pass env:STORE_PASS --min-sdk-version 28 --v1-signing-enabled false --v4-signing-enabled false --out "$apk" aligned.apk
     apksigner verify --min-sdk-version 28 "$apk"
     zipalign -c -P 16 4 "$apk"
     aapt2 dump xmltree --file AndroidManifest.xml "$apk" | grep -E 'extractNativeLibs|debuggable' || true
