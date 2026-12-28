@@ -59,7 +59,9 @@ if [[ $prefix == /usr/local && ! -w $prefix ]]; then admin=(sudo); fi
 "${admin[@]}" install -d "$prefix/include/webgpu" "$prefix/lib"
 "${admin[@]}" install -m644 ffi/webgpu-headers/webgpu.h ffi/wgpu.h "$prefix/include/webgpu/"
 "${admin[@]}" install libwgpu_native.so "$prefix/lib/"
-"${admin[@]}" install -m644 hemo-wgpu.a oneg-renderer.sha256 "$prefix/lib/"
+"${admin[@]}" install -m644 hemo-wgpu.a "$prefix/lib/"
+"${admin[@]}" rm -f "$prefix/lib/oneg-renderer.sha256"
 "${admin[@]}" install -m644 "target/$target/release/libwgpu_native.a" "$prefix/lib/oneg-renderer.a"
 "${admin[@]}" install -Dm644 NOTICES.txt "$prefix/share/licenses/wgpu-native/NOTICES.txt"
+"${admin[@]}" install -m644 oneg-renderer.sha256 "$prefix/lib/"
 if [[ $prefix == /usr/local ]]; then "${admin[@]}" ldconfig; fi

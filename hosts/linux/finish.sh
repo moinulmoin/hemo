@@ -6,7 +6,8 @@ cd "$app"
 lib=${WGPU_PREFIX:-/usr/local}/lib
 if [[ $APP_MODE == release && -f $lib/hemo-wgpu.a ]]; then
     archive="$lib/hemo-wgpu.a"
-    if [[ -f $lib/oneg-renderer.a ]] && (cd "$1/pkg/ui/linux" && sha256sum --check --status "$lib/oneg-renderer.sha256"); then
+    if [[ -f $lib/oneg-renderer.a && -f $lib/oneg-renderer.sha256 ]] &&
+       (cd "$1/pkg/ui/linux" && sha256sum --check --status "$lib/oneg-renderer.sha256"); then
         archive="$lib/oneg-renderer.a"
     fi
     exports=$(mktemp)
