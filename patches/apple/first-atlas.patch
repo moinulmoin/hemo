@@ -32,7 +32,19 @@
  #ifdef UI_METAL_TEST
      m->test_color_atlas_attempts++;
      id<MTLTexture> atlas = m->test_fail_color_atlas
-@@ -6261,6 +6268,7 @@
+@@ -2625,3 +2632,11 @@
++static bool glyph_atlas_idle(const UiMetal *m) {
++    if (m->atlas_needs_clear || m->color_atlas_needs_clear) return false;
++    for (uint32_t i = 0; i < RING_COUNT; i++) {
++        if (!slot_is_gpu_idle(m, i)) return false;
++    }
++    return true;
++}
++
+ // Only marks *buf empty (discarding shared physical pages immediately) when gpu_idle is proven for
+ // its ring slot; otherwise drops only the ARC reference so an in-flight command buffer stays valid.
+ static void release_idle_buffer(id<MTLBuffer> __strong *buf, bool gpu_idle) {
+@@ -6261,6 +6276,7 @@
          // Each shaped run appends at most one clip. Even unclipped strokes
          // and triangles require a bound clip buffer for their fragment shader.
          uint64_t clip_slots = (uint64_t)fb_cn + icon_count + run_count;
@@ -40,27 +52,30 @@
          if (!clip_slots && (quad_count || sidebar || image_count || tri_count || sn)) clip_slots = 1;
          if (!reserve_instances(m, &slot->quads, (uint64_t)quad_count + sidebar, sizeof(QuadInst), 1024) ||
              !reserve_instances(m, &slot->tris, tri_count, sizeof(TriInst), 256) ||
-@@ -6643,6 +6651,19 @@
+@@ -6643,6 +6659,22 @@
              if (tracing) trace_finish_drop(m, use_offscreen, sync_transaction, t_tr0, t_tr_dr, 0uLL, TRACE_PH_ENCODE, gn, &tf);
              return drop_frame(m);
          }
-+        bool direct = fresh_atlases && m->glyph_blit_n && !m->icon_atlas_prev && !m->icon_upload_n &&
-+                      m->atlas_tex.storageMode == MTLStorageModeShared;
-+        if (direct) {
++        bool direct = m->glyph_blit_n && !m->icon_atlas_prev && !m->icon_upload_n &&
++                      m->atlas_tex.storageMode == MTLStorageModeShared &&
++                      (fresh_atlases || glyph_atlas_idle(m));
++        if (direct && fresh_atlases) {
 +            zero_new_glyph_atlas(m->atlas_tex, 1);
 +            if (m->color_atlas_tex) zero_new_glyph_atlas(m->color_atlas_tex, 4);
++            m->atlas_needs_clear = m->color_atlas_needs_clear = false;
++        }
++        if (direct) {
 +            for (uint32_t i = 0; i < m->glyph_blit_n; i++) {
 +                GlyphBlit g = m->glyph_blits[i];
 +                id<MTLTexture> tex = g.color ? m->color_atlas_tex : m->atlas_tex;
 +                [tex replaceRegion:MTLRegionMake2D(g.x, g.y, g.w, g.h) mipmapLevel:0
 +                         withBytes:m->glyph_stage_dst + g.off bytesPerRow:g.w * (g.color ? 4u : 1u)];
 +            }
-+            m->atlas_needs_clear = m->color_atlas_needs_clear = false;
 +        }
          bool atlas_cleared = false;
          if (m->atlas_needs_clear && m->atlas_tex) {
              MTLRenderPassDescriptor *cpd = [MTLRenderPassDescriptor renderPassDescriptor];
-@@ -6673,7 +6694,7 @@
+@@ -6673,7 +6705,7 @@
              [cenc endEncoding];
              color_atlas_cleared = true;
          }
@@ -69,3 +84,19 @@
              id<MTLBlitCommandEncoder> blit = [cb blitCommandEncoder];
              if (!blit) {
                  if (tracing) trace_finish_drop(m, use_offscreen, sync_transaction, t_tr0, t_tr_dr, 0uLL, TRACE_PH_ENCODE, gn, &tf);
+@@ -7037,12 +7069,15 @@
+                 dispatch_semaphore_t sem = m->inflight;
+                 dispatch_semaphore_t done_sem = dispatch_semaphore_create(0);
+                 handed_permit_to_cb = true;
++                dispatch_group_t slot_done = m->slot_done[m->last_frame.ri];
++                dispatch_group_enter(slot_done);
+                 [cb addCompletedHandler:^(id<MTLCommandBuffer> _Nonnull done) {
+                     if (done.status != MTLCommandBufferStatusCompleted) {
+                         NSError *cerr = done.error;
+                         fprintf(stderr, "ui metal: offscreen replay failed (status=%lu): %s\n",
+                                 (unsigned long)done.status, cerr ? cerr.localizedDescription.UTF8String : "unknown");
+                     }
++                    dispatch_group_leave(slot_done);
+                     if (done_sem) dispatch_semaphore_signal(done_sem);
+                     dispatch_semaphore_signal(sem);
+                 }];
