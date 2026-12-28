@@ -79,5 +79,9 @@ drag routing and unmodified paste payloads are supported upstream. The
 relocations (which require glibc 2.36). Its `clang-oneg` alias enables
 release LTO. The separate `linux-renderer.patch` requests only Vulkan,
 creates optional pipelines on first use, starts growable buffers smaller and
-uploads only dirty rows from the zero-initialized glyph atlas. Retire it when
-the pinned renderer includes equivalent behavior.
+uploads only dirty rows from the zero-initialized glyph atlas. Apply
+`linux-clean-atlas.patch` after it: an empty atlas has zero shelf height.
+Reset the glyph map as usual, but don't clear or upload blank pixels.
+`linux-lazy-fallback.patch` resolves the fixed fallback list only on a missing
+glyph (including the ellipsis), in both measurement and painting. Retire each
+patch when the pinned renderer includes equivalent behavior.
