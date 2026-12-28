@@ -1,6 +1,6 @@
 # Third-party notices
 
-The files in `patches/` modify, `docs/ui.tsv` indexes declarations from,
+The Blood patches in `patches/` modify, `docs/ui.tsv` indexes declarations from,
 and the Android and Apple hosts build on Blood by Anomaly
 (https://github.com/anomalyco/blood), used under this license:
 
@@ -28,4 +28,5 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-wgpu-native, bundled in Linux packages: see `hosts/linux/wgpu-native.LICENSE`.
+wgpu-native, wgpu-core and wgpu-hal (including `patches/linux-wgpu.patch`),
+the embedded Blood shaders and bincode: see `hosts/linux/wgpu-native.LICENSE`.

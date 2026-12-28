@@ -5,6 +5,10 @@ exe=${3:-Notes}
 cd "$app"
 lib=${WGPU_PREFIX:-/usr/local}/lib
 if [[ $APP_MODE == release && -f $lib/hemo-wgpu.a ]]; then
+    archive="$lib/hemo-wgpu.a"
+    if [[ -f $lib/oneg-renderer.a ]] && (cd "$1/pkg/ui/linux" && sha256sum --check --status "$lib/oneg-renderer.sha256"); then
+        archive="$lib/oneg-renderer.a"
+    fi
     exports=$(mktemp)
     trap 'rm -f "$exports"' EXIT
     nm -D -u -P "$exe" | awk '
@@ -13,7 +17,7 @@ if [[ $APP_MODE == release && -f $lib/hemo-wgpu.a ]]; then
         END { print "local: *; };" }
     ' > "$exports"
     clang-19 -shared -fuse-ld=lld -Wl,--gc-sections,--icf=safe,--no-undefined-version,-z,defs,-z,nopack-relative-relocs \
-        -Xlinker "--version-script=$exports" -Wl,--whole-archive "$lib/hemo-wgpu.a" -Wl,--no-whole-archive \
+        -Xlinker "--version-script=$exports" -Wl,--whole-archive "$archive" -Wl,--no-whole-archive \
         -ldl -lpthread -lm -o libwgpu_native.so
 elif [[ $APP_MODE == release ]] || ! cmp -s "$lib/libwgpu_native.so" libwgpu_native.so; then
     install "$lib/libwgpu_native.so" .

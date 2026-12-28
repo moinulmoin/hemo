@@ -1,0 +1,396 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 3e218bb..c3ce776 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -51,4 +51,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
+
++[[package]]
++name = "bincode"
++version = "1.3.3"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "b1f45e9417d87227c7a56d22e471c6206462cba514c7590c09aff4cf6d1ddcad"
++dependencies = [
++ "serde",
++]
++
+ [[package]]
+ name = "bindgen"
+@@ -1048,8 +1057,7 @@ dependencies = [
+ name = "wgpu-core"
+ version = "29.0.3"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "02da3ad1b568337f25513b317870960ef87073ea0945502e44b864b67a8c77b7"
+ dependencies = [
+  "arrayvec",
++ "bincode",
+  "bit-set",
+  "bit-vec",
+@@ -1109,6 +1117,4 @@ dependencies = [
+ name = "wgpu-hal"
+ version = "29.0.3"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "31f8e1a9e7a8512f276f7c62e018c7fa8d60954303fed2e5750114332049193f"
+ dependencies = [
+  "android_system_properties",
+diff --git a/Cargo.toml b/Cargo.toml
+index dde9a8c..c6097cb 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -43,4 +43,5 @@ crate-type = ["cdylib", "staticlib"]
+
+ [features]
++oneg = ["wgc/oneg", "hal/oneg"]
+ default = ["wgsl", "spirv", "glsl", "dx12", "metal", "vulkan", "gles"]
+
+@@ -134,2 +135,6 @@ bitflags = "2"
+ [build-dependencies]
+ bindgen = "0.72"
++
++[patch.crates-io]
++wgpu-core = { path = "wgpu-core-29.0.3" }
++wgpu-hal = { path = "wgpu-hal-29.0.3" }
+diff --git a/wgpu-core-29.0.3/Cargo.toml b/wgpu-core-29.0.3/Cargo.toml
+index ece07b1..18bd8d7 100644
+--- a/wgpu-core-29.0.3/Cargo.toml
++++ b/wgpu-core-29.0.3/Cargo.toml
+@@ -46,4 +46,5 @@ ignored = ["cfg_aliases"]
+
+ [features]
++oneg = ["wgpu-hal/oneg"]
+ angle = ["wgpu-core-deps-apple/angle"]
+ api_log_info = []
+@@ -151,4 +152,8 @@ optional = true
+ [dependencies.naga]
+ version = "29.0.1"
++features = ["serialize", "deserialize"]
++
++[dependencies.bincode]
++version = "=1.3.3"
+
+ [dependencies.once_cell]
+diff --git a/wgpu-core-29.0.3/src/device/resource.rs b/wgpu-core-29.0.3/src/device/resource.rs
+index 73043f2..e1849bc 100644
+--- a/wgpu-core-29.0.3/src/device/resource.rs
++++ b/wgpu-core-29.0.3/src/device/resource.rs
+@@ -32,5 +32,5 @@ use crate::{
+     command, conv,
+     device::{
+-        bgl, create_validator, features_to_naga_capabilities, life::WaitIdleError, map_buffer,
++        bgl, life::WaitIdleError, map_buffer,
+         AttachmentData, DeviceLostInvocation, HostMap, MissingDownlevelFlags, MissingFeatures,
+         RenderPassContext,
+@@ -395,4 +395,8 @@ impl Device {
+         instance_flags: wgt::InstanceFlags,
+     ) -> Result<Self, DeviceError> {
++        if cfg!(feature = "oneg") && !instance_flags.is_empty() {
++            log::error!("ONeg's precompiled renderer requires the pinned Vulkan instance flags");
++            return Err(DeviceError::Lost);
++        }
+         #[cfg(not(feature = "trace"))]
+         match &desc.trace {
+@@ -2267,4 +2271,23 @@ impl Device {
+         self.check_is_valid()?;
+
++        #[cfg(feature = "oneg")]
++        let (interface, hal_shader) = {
++            if !matches!(source, pipeline::ShaderModuleSource::Wgsl(ref s)
++                if s.as_ref() == include_str!("../../../shaders.wgsl.inc"))
++            {
++                return Err(pipeline::CreateShaderModuleError::Oneg(
++                    "The shader source does not match this ONeg build",
++                ));
++            }
++            if !self.downlevel.flags.contains(wgt::DownlevelFlags::SHADER_F16_IN_F32) {
++                return Err(pipeline::CreateShaderModuleError::Oneg(
++                    "The device lacks SHADER_FLOAT16_IN_FLOAT32 required by f16x4",
++                ));
++            }
++            (validation::Interface::thaw(self.limits.clone())?, hal::ShaderInput::Oneg)
++        };
++        #[cfg(not(feature = "oneg"))]
++        let (interface, hal_shader) = {
++            use crate::device::{create_validator, features_to_naga_capabilities};
+         let (module, source) = match source {
+             #[cfg(feature = "wgsl")]
+@@ -2362,4 +2385,6 @@ impl Device {
+             debug_source,
+         });
++            (interface, hal_shader)
++        };
+         let hal_desc = hal::ShaderModuleDescriptor {
+             label: desc.label.to_hal(self.instance_flags),
+diff --git a/wgpu-core-29.0.3/src/pipeline.rs b/wgpu-core-29.0.3/src/pipeline.rs
+index a9d3ad0..44e053a 100644
+--- a/wgpu-core-29.0.3/src/pipeline.rs
++++ b/wgpu-core-29.0.3/src/pipeline.rs
+@@ -109,4 +109,6 @@ impl ShaderModule {
+ #[non_exhaustive]
+ pub enum CreateShaderModuleError {
++    #[error("{0}")]
++    Oneg(&'static str),
+     #[cfg(feature = "wgsl")]
+     #[error(transparent)]
+@@ -154,4 +156,5 @@ impl WebGpuError for CreateShaderModuleError {
+             Self::ParsingSpirV(..) => ErrorType::Validation,
+             Self::NotCompiledForBackend => ErrorType::Validation,
++            Self::Oneg(_) => ErrorType::Validation,
+         }
+     }
+diff --git a/wgpu-core-29.0.3/src/timestamp_normalization/mod.rs b/wgpu-core-29.0.3/src/timestamp_normalization/mod.rs
+index e6ddbad..6388cc6 100644
+--- a/wgpu-core-29.0.3/src/timestamp_normalization/mod.rs
++++ b/wgpu-core-29.0.3/src/timestamp_normalization/mod.rs
+@@ -110,4 +110,9 @@ impl TimestampNormalizer {
+             }
+
++            if cfg!(feature = "oneg") {
++                return Err(CreateShaderModuleError::Oneg(
++                    "ONeg's release renderer does not support automatic timestamp normalization",
++                ).into());
++            }
+             let temporary_bind_group_layout = device
+                 .raw()
+diff --git a/wgpu-core-29.0.3/src/validation.rs b/wgpu-core-29.0.3/src/validation.rs
+index ff467be..15023fc 100644
+--- a/wgpu-core-29.0.3/src/validation.rs
++++ b/wgpu-core-29.0.3/src/validation.rs
+@@ -23,5 +23,5 @@ use crate::{
+ pub mod shader_io_deductions;
+
+-#[derive(Debug)]
++#[derive(Debug, serde::Serialize, serde::Deserialize)]
+ enum ResourceType {
+     Buffer {
+@@ -78,5 +78,5 @@ impl From<&BindingType> for BindingTypeName {
+ }
+
+-#[derive(Debug)]
++#[derive(Debug, serde::Serialize, serde::Deserialize)]
+ struct Resource {
+     #[allow(unused)]
+@@ -87,5 +87,5 @@ struct Resource {
+ }
+
+-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
++#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+ enum NumericDimension {
+     Scalar,
+@@ -104,5 +104,5 @@ impl fmt::Display for NumericDimension {
+ }
+
+-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
++#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+ pub struct NumericType {
+     dim: NumericDimension,
+@@ -122,5 +122,5 @@ impl fmt::Display for NumericType {
+ }
+
+-#[derive(Clone, Debug, Eq, PartialEq)]
++#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+ pub struct InterfaceVar {
+     pub ty: NumericType,
+@@ -151,5 +151,5 @@ impl fmt::Display for InterfaceVar {
+ }
+
+-#[derive(Debug, Eq, PartialEq)]
++#[derive(Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+ enum Varying {
+     Local { location: u32, iv: InterfaceVar },
+@@ -158,5 +158,5 @@ enum Varying {
+
+ #[allow(unused)]
+-#[derive(Debug)]
++#[derive(Debug, serde::Serialize, serde::Deserialize)]
+ struct SpecializationConstant {
+     id: u32,
+@@ -164,5 +164,5 @@ struct SpecializationConstant {
+ }
+
+-#[derive(Debug)]
++#[derive(Debug, serde::Serialize, serde::Deserialize)]
+ struct EntryPointMeshInfo {
+     max_vertices: u32,
+@@ -170,5 +170,5 @@ struct EntryPointMeshInfo {
+ }
+
+-#[derive(Debug, Default)]
++#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
+ struct EntryPoint {
+     inputs: Vec<Varying>,
+@@ -184,6 +184,7 @@ struct EntryPoint {
+ }
+
+-#[derive(Debug)]
++#[derive(Debug, serde::Serialize, serde::Deserialize)]
+ pub struct Interface {
++    #[serde(skip)]
+     limits: wgt::Limits,
+     resources: naga::Arena<Resource>,
+@@ -939,4 +940,24 @@ pub struct StageIo {
+
+ impl Interface {
++    pub fn freeze(&self) -> Vec<u8> {
++        bincode::serialize(self).unwrap()
++    }
++
++    #[cfg(feature = "oneg")]
++    pub fn thaw(limits: wgt::Limits) -> Result<Self, crate::pipeline::CreateShaderModuleError> {
++        use crate::pipeline::CreateShaderModuleError;
++        let mut interface: Self = bincode::deserialize(include_bytes!("../../interface.bin"))
++            .map_err(|_| CreateShaderModuleError::Generation)?;
++        for (_, res) in interface.resources.iter() {
++            if res.bind.group >= limits.max_bind_groups {
++                return Err(CreateShaderModuleError::InvalidGroupIndex {
++                    bind: res.bind, group: res.bind.group, limit: limits.max_bind_groups,
++                });
++            }
++        }
++        interface.limits = limits;
++        Ok(interface)
++    }
++
+     fn populate(
+         list: &mut Vec<Varying>,
+diff --git a/wgpu-hal-29.0.3/Cargo.toml b/wgpu-hal-29.0.3/Cargo.toml
+index 24c92ef..a4c1cc7 100644
+--- a/wgpu-hal-29.0.3/Cargo.toml
++++ b/wgpu-hal-29.0.3/Cargo.toml
+@@ -51,4 +51,5 @@ ignored = ["cfg_aliases"]
+
+ [features]
++oneg = []
+ device_lost_panic = []
+ dx12 = [
+diff --git a/wgpu-hal-29.0.3/src/lib.rs b/wgpu-hal-29.0.3/src/lib.rs
+index 3f36e67..8b74eaf 100644
+--- a/wgpu-hal-29.0.3/src/lib.rs
++++ b/wgpu-hal-29.0.3/src/lib.rs
+@@ -2359,4 +2359,6 @@ impl fmt::Debug for NagaShader {
+ /// Shader input.
+ pub enum ShaderInput<'a> {
++    #[cfg(feature = "oneg")]
++    Oneg,
+     Naga(NagaShader),
+     MetalLib {
+diff --git a/wgpu-hal-29.0.3/src/vulkan/adapter.rs b/wgpu-hal-29.0.3/src/vulkan/adapter.rs
+index 7f9daa1..e3ea40c 100644
+--- a/wgpu-hal-29.0.3/src/vulkan/adapter.rs
++++ b/wgpu-hal-29.0.3/src/vulkan/adapter.rs
+@@ -1,3 +1,3 @@
+-use alloc::{borrow::ToOwned as _, boxed::Box, collections::BTreeMap, sync::Arc, vec::Vec};
++use alloc::{borrow::ToOwned as _, boxed::Box, sync::Arc, vec::Vec};
+ use core::{ffi::CStr, marker::PhantomData};
+
+@@ -2421,5 +2421,5 @@ impl super::Adapter {
+         enabled_extensions: &[&'static CStr],
+         features: wgt::Features,
+-        limits: &wgt::Limits,
++        _limits: &wgt::Limits,
+         memory_hints: &wgt::MemoryHints,
+         family_index: u32,
+@@ -2496,4 +2496,5 @@ impl super::Adapter {
+         };
+
++        #[cfg(not(feature = "oneg"))]
+         let naga_options = {
+             use naga::back::spv;
+@@ -2687,9 +2688,9 @@ impl super::Adapter {
+                 fake_missing_bindings: false,
+                 // We need to build this separately for each invocation, so just default it out here
+-                binding_map: BTreeMap::default(),
++                binding_map: alloc::collections::BTreeMap::default(),
+                 debug_info: None,
+                 task_dispatch_limits: Some(naga::back::TaskDispatchLimits {
+-                    max_mesh_workgroups_per_dim: limits.max_task_mesh_workgroups_per_dimension,
+-                    max_mesh_workgroups_total: limits.max_task_mesh_workgroup_total_count,
++                    max_mesh_workgroups_per_dim: _limits.max_task_mesh_workgroups_per_dimension,
++                    max_mesh_workgroups_total: _limits.max_task_mesh_workgroup_total_count,
+                 }),
+                 mesh_shader_primitive_indices_clamp: true,
+@@ -2793,4 +2794,5 @@ impl super::Adapter {
+             desc_allocator: Mutex::new(desc_allocator),
+             valid_ash_memory_types,
++            #[cfg(not(feature = "oneg"))]
+             naga_options,
+             #[cfg(feature = "renderdoc")]
+diff --git a/wgpu-hal-29.0.3/src/vulkan/device.rs b/wgpu-hal-29.0.3/src/vulkan/device.rs
+index c72a986..9d8a4d9 100644
+--- a/wgpu-hal-29.0.3/src/vulkan/device.rs
++++ b/wgpu-hal-29.0.3/src/vulkan/device.rs
+@@ -1,3 +1,5 @@
+-use alloc::{borrow::ToOwned as _, collections::BTreeMap, ffi::CString, sync::Arc, vec::Vec};
++#[cfg(not(feature = "oneg"))]
++use alloc::borrow::ToOwned as _;
++use alloc::{collections::BTreeMap, ffi::CString, sync::Arc, vec::Vec};
+ use core::{
+     ffi::CStr,
+@@ -641,4 +643,18 @@ impl super::Device {
+         let vk_module = match *stage.module {
+             super::ShaderModule::Raw(raw) => raw,
++            #[cfg(feature = "oneg")]
++            super::ShaderModule::Oneg => {
++                if !stage.constants.is_empty() || binding_map.iter().any(|(src, dst)| {
++                    src.group != dst.descriptor_set || src.binding != dst.binding
++                        || dst.binding_array_size.is_some()
++                }) {
++                    return Err(crate::PipelineError::Linkage(
++                        stage_flags, "Unexpected ONeg shader layout".into(),
++                    ));
++                }
++                let spv: &[u32] = include!("../../../shaders.rs");
++                self.create_shader_module_impl(spv, &None)?
++            }
++            #[cfg(not(feature = "oneg"))]
+             super::ShaderModule::Intermediate {
+                 ref naga_shader,
+@@ -739,5 +755,5 @@ impl super::Device {
+             temp_raw_module: match *stage.module {
+                 super::ShaderModule::Raw(_) => None,
+-                super::ShaderModule::Intermediate { .. } => Some(vk_module),
++                _ => Some(vk_module),
+             },
+         })
+@@ -1729,4 +1745,11 @@ impl crate::Device for super::Device {
+     ) -> Result<super::ShaderModule, crate::ShaderError> {
+         let shader_module = match shader {
++            #[cfg(feature = "oneg")]
++            crate::ShaderInput::Oneg => super::ShaderModule::Oneg,
++            #[cfg(feature = "oneg")]
++            crate::ShaderInput::Naga(_) => {
++                return Err(crate::ShaderError::Compilation("Expected ONeg shader".into()));
++            }
++            #[cfg(not(feature = "oneg"))]
+             crate::ShaderInput::Naga(naga_shader)
+                 if self
+@@ -1741,4 +1764,5 @@ impl crate::Device for super::Device {
+                 }
+             }
++            #[cfg(not(feature = "oneg"))]
+             crate::ShaderInput::Naga(naga_shader) => {
+                 let mut naga_options = self.naga_options.clone();
+@@ -1789,5 +1813,5 @@ impl crate::Device for super::Device {
+                 unsafe { self.shared.raw.destroy_shader_module(raw, None) };
+             }
+-            super::ShaderModule::Intermediate { .. } => {}
++            _ => {}
+         }
+
+diff --git a/wgpu-hal-29.0.3/src/vulkan/mod.rs b/wgpu-hal-29.0.3/src/vulkan/mod.rs
+index 2fbb629..7f3018b 100644
+--- a/wgpu-hal-29.0.3/src/vulkan/mod.rs
++++ b/wgpu-hal-29.0.3/src/vulkan/mod.rs
+@@ -523,4 +523,5 @@ pub struct Device {
+         Mutex<gpu_descriptor::DescriptorAllocator<vk::DescriptorPool, vk::DescriptorSet>>,
+     valid_ash_memory_types: u32,
++    #[cfg(not(feature = "oneg"))]
+     naga_options: naga::back::spv::Options<'static>,
+     #[cfg(feature = "renderdoc")]
+@@ -1053,4 +1054,7 @@ impl crate::DynCommandBuffer for CommandBuffer {}
+ pub enum ShaderModule {
+     Raw(vk::ShaderModule),
++    #[cfg(feature = "oneg")]
++    Oneg,
++    #[cfg(not(feature = "oneg"))]
+     Intermediate {
+         naga_shader: crate::NagaShader,
