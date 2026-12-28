@@ -4,37 +4,75 @@ on:
     branches: [throwaway/mobile-notes]
 permissions:
   contents: read
+  actions: read
 jobs:
-  release:
-    strategy:
-      fail-fast: false
-      matrix:
-        app: [tauri]
-        os: [ubuntu-24.04]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 50
+  bundles:
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52285874476
+          path: devices
+      - shell: bash
+        run: |
+          set -euo pipefail
+          mkdir output
+          for app in oneg flutter expo tauri; do
+            mkdir "$app"
+            ditto -x -k "devices/macos-26-$app/device.zip" "$app"
+            find "$app" -type d -name _CodeSignature -prune -exec rm -rf {} +
+            while IFS= read -r -d '' bin; do
+              if file "$bin" | grep -q 'Mach-O'; then
+                if codesign -d "$bin" 2>/dev/null; then codesign --remove-signature "$bin"; fi
+                [[ $(lipo -archs "$bin") == arm64 ]]
+                xcrun strip -S -x "$bin"
+              fi
+            done < <(find "$app" -type f -print0)
+            ditto -c -k --keepParent "$app"/*.app "output/$app.zip"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stripped
+          path: output
+          retention-days: 1
+  packages:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: ${{ matrix.app == 'oneg' && '062fcc62376d92b45434c342fd79ac36032446ac' || github.sha }}
-      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
         with:
-          path: staging
-          persist-credentials: false
-          sparse-checkout: .github
-      - uses: actions/setup-node@v4
-        if: matrix.app == 'expo'
+          github-token: ${{ github.token }}
+          run-id: 52285257036
+          name: ubuntu-24.04-oneg
+          path: inputs/oneg
+      - uses: actions/download-artifact@v4
         with:
-          node-version: 24
-      - uses: subosito/flutter-action@835556bdbcaad4a6dc140fd68af2662b10a53df4
-        if: matrix.app == 'flutter'
+          github-token: ${{ github.token }}
+          run-id: 52285991752
+          name: ubuntu-24.04-flutter
+          path: inputs/flutter
+      - uses: actions/download-artifact@v4
         with:
-          flutter-version: '3.50.4'
-      - run: bash staging/.github/phone.sh ${{ matrix.app }}
+          github-token: ${{ github.token }}
+          run-id: 52286176952
+          name: ubuntu-24.04-expo
+          path: inputs/expo
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52286414459
+          name: ubuntu-24.04-tauri
+          path: inputs/tauri
+      - run: bash .github/install-size.sh
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
-          name: ${{ matrix.os }}-${{ matrix.app }}
+          name: packages
           path: output
           retention-days: 1
           if-no-files-found: error
