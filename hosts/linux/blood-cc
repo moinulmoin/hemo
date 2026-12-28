@@ -2,7 +2,11 @@
 prefix=${WGPU_PREFIX:-/usr/local}
 for arg in "$@"; do
     case "$arg" in
-        -c|-E|-S) exec clang-19 "-I$prefix/include" "$@" ;;
+        -c|-E|-S)
+            if [ "${APP_TARGET:-}:${APP_MODE:-}" = linux:release ]; then
+                set -- -ffunction-sections -fdata-sections -Xclang -Oz "$@"
+            fi
+            exec clang-19 "-I$prefix/include" "$@" ;;
         --version|-dumpmachine|-v) exec clang-19 "$@" ;;
     esac
 done

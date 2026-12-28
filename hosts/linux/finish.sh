@@ -23,3 +23,7 @@ if [[ $APP_MODE == release ]]; then
 fi
 if [[ $(patchelf --print-rpath "$exe") != '$ORIGIN' ]]; then patchelf --set-rpath '$ORIGIN' "$exe"; fi
 patchelf --print-needed "$exe" | grep -qx libwgpu_native.so
+if [[ $APP_MODE == release && $APP_TARGET == linux ]]; then
+    mapfile -t generated < .generated
+    rm -f -- "${generated[@]}" .generated .lock-stamp
+fi

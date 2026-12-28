@@ -29,6 +29,11 @@ the complete shared library. Rebuild after updating the prefix and keep the
 matching library beside each executable; `patchelf --print-rpath` should
 print `$ORIGIN`.
 
+Linux release builds optimize native C for size and let the linker discard
+unused functions and data. Blood's runtime checks and trap locations remain. After
+linking, the release app directory contains only the executable and its wgpu
+library, not generated copies of the app and host sources.
+
 `tools/cli build --target linux --package` creates a type-2 AppImage using
 the descriptor's PNG icon or a default SVG. The runtime download is verified;
 set `APPIMAGE_RUNTIME` to a local copy with the same checksum for offline
@@ -79,9 +84,5 @@ drag routing and unmodified paste payloads are supported upstream. The
 relocations (which require glibc 2.36). Its `clang-oneg` alias enables
 release LTO. The separate `linux-renderer.patch` requests only Vulkan,
 creates optional pipelines on first use, starts growable buffers smaller and
-uploads only dirty rows from the zero-initialized glyph atlas. Apply
-`linux-clean-atlas.patch` after it: an empty atlas has zero shelf height.
-Reset the glyph map as usual, but don't clear or upload blank pixels.
-`linux-lazy-fallback.patch` resolves the fixed fallback list only on a missing
-glyph (including the ellipsis), in both measurement and painting. Retire each
-patch when the pinned renderer includes equivalent behavior.
+uploads only dirty rows from the zero-initialized glyph atlas. Retire it when
+the pinned renderer includes equivalent behavior.
