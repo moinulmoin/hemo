@@ -246,6 +246,7 @@ def check_app_switch(scale):
         content = "abcdefghij 日本語 🫠 hello world " * 8
         set_notes_content(content)
         click_notes_editor(scale)
+        pos = notes_editor().queryText().caretOffset
         engine("hangul")
         type_text("gksrmf", 150)
         time.sleep(0.2)
@@ -259,6 +260,7 @@ def check_app_switch(scale):
         text = notes_text()
         assert "한글 " in text and "한ㄱㅡㄹ" not in text, ("app-switch commit", scale, repr(text))
         assert len(text) == len(content) + len("한글 "), ("app-switch length", scale, len(text), len(content))
+        assert text == content[:pos] + "한글 " + content[pos:], ("app-switch position", scale, pos, text)
         print("passed app-switch scale", int(scale), flush=True)
     finally:
         if extra_run:
@@ -275,6 +277,7 @@ def check_cross_field(scale):
         content = "abcdefghij 日本語 🫠 hello world " * 8
         set_notes_content(content)
         click_notes_editor(scale)
+        pos = notes_editor().queryText().caretOffset
         engine("hangul")
         type_text("gks", 150)
         search = await_value(lambda: find_accessible("Notes", "Search notes"))
@@ -289,7 +292,33 @@ def check_cross_field(scale):
         assert text.count("한") == 1 and len(text) == len(content) + 1, (
             "cross-field original owner commit", scale, text.count("한"), len(text), len(content))
         assert search_value == "ㅏ ", ("cross-field new field text", scale, repr(search_value))
+        assert text == content[:pos] + "한" + content[pos:], ("cross-field position", scale, pos, text)
         print("passed cross-field scale", int(scale), flush=True)
+    finally:
+        close_app(run)
+        engine("xkb:us::eng")
+
+
+def check_cross_row(scale):
+    run = open_app(notes_exe, "Notes", scale, 600 * scale, 400 * scale)
+    try:
+        engine("xkb:us::eng")
+        content = "abcdefghij 日本語 🫠 hello world " * 8
+        set_notes_content(content)
+        text = notes_editor().queryText()
+        click(scale, 330, 154)
+        target = text.caretOffset
+        click(scale, 470, 190)
+        origin = text.caretOffset
+        assert 0 < target < origin < len(content), (target, origin)
+        engine("hangul")
+        type_text("gks")
+        click(scale, 330, 154)
+        type_text("k")
+        keys("space")
+        expected = content[:target] + "ㅏ " + content[target:origin] + "한" + content[origin:]
+        assert notes_text() == expected, ("cross-row commit", scale, target, origin, notes_text())
+        print("passed cross-row scale", scale, flush=True)
     finally:
         close_app(run)
         engine("xkb:us::eng")
@@ -498,6 +527,7 @@ def main():
             check_field_double_click(scale)
             check_app_switch(scale)
             check_cross_field(scale)
+            check_cross_row(scale)
             check_replace(scale)
             check_undo(scale)
             check_delete(scale)
