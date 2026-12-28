@@ -74,8 +74,8 @@ expo)
         apk=app/build/outputs/apk/release/app-release.apk
     else
         pod install
-        xcodebuild -quiet -workspace Notes.xcworkspace -scheme Notes -sdk iphoneos -configuration Release -derivedDataPath build CODE_SIGNING_ALLOWED=NO ARCHS=arm64 STRIP_INSTALLED_PRODUCT=YES DEPLOYMENT_POSTPROCESSING=YES build
-        app=build/Build/Products/Release-iphoneos/Notes.app
+        xcodebuild -quiet -workspace Notes.xcworkspace -scheme Notes -destination 'generic/platform=iOS' -configuration Release -archivePath "$PWD/build/Notes.xcarchive" CODE_SIGNING_ALLOWED=NO ARCHS=arm64 archive
+        app=build/Notes.xcarchive/Products/Applications/Notes.app
     fi
     ;;
 esac
