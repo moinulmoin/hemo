@@ -7,6 +7,20 @@ if [[ $RUNNER_OS == Linux ]]; then
     find "$ANDROID_HOME/system-images" -name system.img || true
     mkdir -p ~/.gradle
     echo android.builder.sdkDownload=false >> ~/.gradle/gradle.properties
+    cat > ~/.gradle/init.gradle <<'EOF'
+beforeProject { p ->
+  ["com.android.application", "com.android.library"].each { id ->
+    p.pluginManager.withPlugin(id) {
+      p.androidComponents.finalizeDsl { dsl ->
+        dsl.ndkVersion = "29.0.14206865"
+        if (id == "com.android.application") {
+          dsl.packaging.jniLibs.useLegacyPackaging = false
+        }
+      }
+    }
+  }
+}
+EOF
     export ANDROID_KEY_ALIAS=notes ANDROID_KEYSTORE=$RUNNER_TEMP/key ANDROID_STORE_PASSWORD=$(openssl rand -hex 20)
     keytool -genkeypair -alias notes -keystore "$ANDROID_KEYSTORE" -storepass:env ANDROID_STORE_PASSWORD -keyalg RSA -dname CN=Notes
 else

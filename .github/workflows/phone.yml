@@ -9,8 +9,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        app: [tauri]
-        os: [ubuntu-24.04, macos-15]
+        app: [expo]
+        os: [ubuntu-24.04]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 50
     steps:
