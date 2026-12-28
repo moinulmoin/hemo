@@ -1,6 +1,6 @@
 --- a/pkg/ui/linux/text_linux.c
 +++ b/pkg/ui/linux/text_linux.c
-@@ -246,6 +246,26 @@
+@@ -248,6 +248,26 @@
      memset(f, 0, sizeof(*f));
  }
 
@@ -27,7 +27,7 @@
  UiText *ui_text_create(float scale) {
      UiText *t = calloc(1, sizeof(UiText));
      if (!t) return NULL;
-@@ -262,27 +282,10 @@
+@@ -264,27 +284,10 @@
      fc_find(FC_FAMILY, "monospace", FC_WEIGHT_REGULAR, false, &t->faces[UI_FACE_MONO]);
      fc_find(FC_FAMILY, "sans-serif", FC_WEIGHT_LIGHT, false, &t->faces[UI_FACE_LIGHT]);
      fc_find(FC_FAMILY, "monospace", FC_WEIGHT_REGULAR, false, &t->faces[UI_FACE_TABULAR_MONO]);
