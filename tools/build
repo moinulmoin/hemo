@@ -30,6 +30,8 @@ if [[ $mode == release || ! -f $dest/pkg/ui/package.blood || ! -f $dest/.pkg-sta
     rm -rf "$dest/pkg"
     tar xzf "$archive" -C "$dest" --strip-components=1 "blood-$rev/pkg"
     case $target in
+        android)
+            patch -d "$dest" -p1 < patches/android/lazy-editor.patch ;;
         windows)
             patch -d "$dest" -p1 < patches/composition.patch
             patch -d "$dest" -p1 < patches/windows-atlas.patch

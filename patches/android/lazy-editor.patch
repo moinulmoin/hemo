@@ -1,0 +1,109 @@
+diff --git a/pkg/ui/android/java/org/bloodlang/ui/BloodAccessibility.java b/pkg/ui/android/java/org/bloodlang/ui/BloodAccessibility.java
+index 5458a39..0df8202 100644
+--- a/pkg/ui/android/java/org/bloodlang/ui/BloodAccessibility.java
++++ b/pkg/ui/android/java/org/bloodlang/ui/BloodAccessibility.java
+@@ -301,3 +301,3 @@ final class BloodAccessibility extends AccessibilityNodeProvider {
+             BloodEditor editor = host.editor;
+-            if (editor.fieldId() == n.key) {
++            if (editor != null && editor.fieldId() == n.key) {
+                 info.setPassword(editor.password());
+diff --git a/pkg/ui/android/java/org/bloodlang/ui/BloodView.java b/pkg/ui/android/java/org/bloodlang/ui/BloodView.java
+index 332b713..f307896 100644
+--- a/pkg/ui/android/java/org/bloodlang/ui/BloodView.java
++++ b/pkg/ui/android/java/org/bloodlang/ui/BloodView.java
+@@ -43,3 +43,3 @@ public final class BloodView extends FrameLayout implements SurfaceHolder.Callba
+     private static native int event(long token, int kind, int mods, int a, int b, long ns, byte[] text, boolean[] surface, boolean reduced);
+-    final BloodEditor editor;
++    BloodEditor editor;
+     private static native byte[] readerState(long token);
+@@ -143,5 +143,2 @@ public final class BloodView extends FrameLayout implements SurfaceHolder.Callba
+         canvas.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+-        editor = new BloodEditor(this);
+-        editor.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+-        addView(editor, 1, 1);
+         setFocusableInTouchMode(true);
+@@ -175,3 +172,3 @@ public final class BloodView extends FrameLayout implements SurfaceHolder.Callba
+                     // a second buffer into the FIFO swapchain after doFrame.
+-                    if (editor.beginImeMove()) requestFrame();
++                    if (editor != null && editor.beginImeMove()) requestFrame();
+                 }
+@@ -388,3 +385,3 @@ public final class BloodView extends FrameLayout implements SurfaceHolder.Callba
+         cancelImeStep();
+-        editor.commitImeMove(false);
++        if (editor != null) editor.commitImeMove(false);
+         animations = 0;
+@@ -413,3 +410,3 @@ public final class BloodView extends FrameLayout implements SurfaceHolder.Callba
+     public boolean isComposingText() {
+-        return editor.hasFocus() &&
++        return editor != null && editor.hasFocus() &&
+                 android.view.inputmethod.BaseInputConnection.getComposingSpanStart(editor.getText()) >= 0;
+@@ -535,3 +532,3 @@ public final class BloodView extends FrameLayout implements SurfaceHolder.Callba
+                 float absStep = Math.abs(stepDp);
+-                if (!reduced && Float.isFinite(scale) && scale > 0f && editor.smoothsImeStep()
++                if (!reduced && Float.isFinite(scale) && scale > 0f && editor != null && editor.smoothsImeStep()
+                         && prevIme > 0 && nextIme > 0
+@@ -843,3 +840,3 @@ public final class BloodView extends FrameLayout implements SurfaceHolder.Callba
+         // keys and the following keystroke together in the new EditText.
+-        boolean burst = editor.hasFocus() && e.getEventTime() - lastNavigationKey < ViewConfiguration.getDoubleTapTimeout();
++        boolean burst = editor != null && editor.hasFocus() && e.getEventTime() - lastNavigationKey < ViewConfiguration.getDoubleTapTimeout();
+         if (burst && !e.isPrintingKey()) lastNavigationKey = e.getEventTime();
+@@ -886,4 +883,5 @@ public final class BloodView extends FrameLayout implements SurfaceHolder.Callba
+         boolean menuEnter = code == KeyEvent.KEYCODE_ENTER || code == KeyEvent.KEYCODE_NUMPAD_ENTER;
+-        boolean menuKey = (key == 63232 || key == 63233 || menuEnter) && editor.forwardsArrows() && unmodified;
+-        if (editor.hasFocus() && key != 9 && key != 27 && !menuKey) return super.dispatchKeyEvent(e);
++        boolean editing = editor != null && editor.hasFocus();
++        boolean menuKey = (key == 63232 || key == 63233 || menuEnter) && editing && editor.forwardsArrows() && unmodified;
++        if (editing && key != 9 && key != 27 && !menuKey) return super.dispatchKeyEvent(e);
+         int mods = (e.isMetaPressed() ? 1 : 0) | (e.isShiftPressed() ? 2 : 0)
+@@ -892,3 +890,3 @@ public final class BloodView extends FrameLayout implements SurfaceHolder.Callba
+         if (key == 9 && e.getAction() == KeyEvent.ACTION_DOWN) {
+-            if (editor.hasFocus() && editor.forwardsArrows() && unmodified) {
++            if (editing && editor.forwardsArrows() && unmodified) {
+                 send(7, mods, key, code, e.getEventTime() * 1000000L, null);
+@@ -1135,4 +1133,5 @@ public final class BloodView extends FrameLayout implements SurfaceHolder.Callba
+             if (inFlightInsetsSeq != null && inFlightInsetsSeq[0] >= targetSeq) {
+-                if (inFlightImeMoving) editor.commitImeMove(true);
+-                else if (imeAnimations > 0) pending = true;
++                if (inFlightImeMoving) {
++                    if (editor != null) editor.commitImeMove(true);
++                } else if (imeAnimations > 0) pending = true;
+                 deferredNs = 0;
+@@ -1167,3 +1166,3 @@ public final class BloodView extends FrameLayout implements SurfaceHolder.Callba
+         drawFrame(ns);
+-        if (sync && awaitUntil(inFlightDone, deadlineNs) && inFlightImeMoving) {
++        if (sync && awaitUntil(inFlightDone, deadlineNs) && inFlightImeMoving && editor != null) {
+             editor.commitImeMove(true);
+@@ -1260,5 +1259,13 @@ public final class BloodView extends FrameLayout implements SurfaceHolder.Callba
+                     updateRate();
+-                    editor.sync(state, density, font, mediumFont);
+-                    if (frameImeMoving) editor.commitImeMove(true);
+-                    else if (imeAnimations == 0 && !imeStepActive) editor.commitImeMove(false);
++                    if (editor == null && state != null) {
++                        editor = new BloodEditor(this);
++                        editor.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
++                        addView(editor, 1, 1);
++                        if (imeAnimations > 0) editor.beginImeMove();
++                    }
++                    if (editor != null) {
++                        editor.sync(state, density, font, mediumFont);
++                        if (frameImeMoving) editor.commitImeMove(true);
++                        else if (imeAnimations == 0 && !imeStepActive) editor.commitImeMove(false);
++                    }
+                     if (afterTab) resumeKeys();
+@@ -1513,3 +1520,3 @@ public final class BloodView extends FrameLayout implements SurfaceHolder.Callba
+             clearIntercept();
+-            if (!ready || editor.getVisibility() != VISIBLE || !editor.hasFocus()) return false;
++            if (!ready || editor == null || editor.getVisibility() != VISIBLE || !editor.hasFocus()) return false;
+             if (e.getToolType(0) == MotionEvent.TOOL_TYPE_MOUSE) return false;
+@@ -1593,3 +1600,3 @@ public final class BloodView extends FrameLayout implements SurfaceHolder.Callba
+         Handler owner = worker;
+-        editor.afterTyping(() -> {
++        Runnable dispatch = () -> {
+             if (worker != owner || !ready) {
+@@ -1602,3 +1609,5 @@ public final class BloodView extends FrameLayout implements SurfaceHolder.Callba
+             });
+-        });
++        };
++        if (editor == null) dispatch.run();
++        else editor.afterTyping(dispatch);
+     }
