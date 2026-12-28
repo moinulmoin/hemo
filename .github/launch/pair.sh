@@ -34,9 +34,6 @@ for run in base editor; do
     RUN=$run "$repo/tools/build" android release examples/notes
     cp "$repo/.oneg/android/release/notes/view.apk" "apks/$run.apk"
     sha256sum "$repo"/.oneg/android/release/notes/{libnotes.so,stage/classes.dex}
-    RUN=${run}blank "$repo/tools/build" android release tools/blank
-    cp "$repo/.oneg/android/release/hello/view.apk" "apks/${run}blank.apk"
-    sha256sum "$repo"/.oneg/android/release/hello/{libnotes.so,stage/classes.dex}
 done
 for _ in {1..180}; do
     kill -0 "$pid"
@@ -51,7 +48,7 @@ for _ in {1..180}; do
         for apk in apks/*.apk; do adb install --no-streaming "$apk"; done
         adb push "$RUNNER_TEMP/clock" /data/local/tmp/launch-clock
         adb shell chmod 755 /data/local/tmp/launch-clock
-        python3 -u "$DIAG/pixels.py"
+        python3 -u "$DIAG/focus.py"
         exit 0
     fi
     sleep 2
