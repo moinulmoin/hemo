@@ -36,7 +36,8 @@ if [[ $mode == release || ! -f $dest/pkg/ui/package.blood || ! -f $dest/.pkg-sta
             patch -d "$dest" -p1 < patches/windows-cleartype.patch ;;
         macos)
             patch -d "$dest" -p1 < patches/apple/native-ax.patch
-            patch -d "$dest" -p1 < patches/apple/first-atlas.patch ;;
+            patch -d "$dest" -p1 < patches/apple/first-atlas.patch
+            patch -d "$dest" -p1 < patches/apple/atlas-upload.patch ;;
         linux|headless)
             if [[ $(uname -s) != Darwin ]]; then
                 patch -d "$dest" -p1 < patches/linux-host.patch
