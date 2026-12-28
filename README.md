@@ -2,7 +2,7 @@
 
 The universal donor for apps. One Blood codebase. Every OS.
 
-0.1.3 preview
+0.1.4 preview
 
 Start with `app.blood` and `app.json`. Put supporting code in sibling `.blood`
 files in the same namespace; reserve `test.blood` for headless tests. The framework
@@ -10,7 +10,7 @@ generates sibling sources and a private Blood workspace per target; it does not
 rewrite your app, embed a browser, or fork the renderer. Start with the counter
 or [Notes](examples/notes/app.blood). [Architecture](ARCHITECTURE.md) describes
 the generator and host contract. Platform coverage is **not** uniform.
-See the [0.1.3 release notes](docs/release-0.1.3.md) for what changed, tested targets and limits.
+See the [0.1.4 release notes](docs/release-0.1.4.md) for what changed, tested targets and limits.
 
 ## Start on an Apple Silicon Mac
 
