@@ -114,7 +114,7 @@ def search(query):
     if key in ("api all", "api full"):
         return [describe(item) for item in reference()]
     if key == "api":
-        overview = dict(title="ONeg API", path="README.md", line=1, text=(
+        overview = dict(title="ONeg API", path="docs/setup.md", line=1, text=(
             f"Search with {SLUG} docs WORDS or {SLUG} docs SYMBOL. Add --json for structured results.\n"
             "Layout: screen size, row height, full width, v.col\n"
             "Input: shortcut, touch, text field, dropdown, back button\n"

@@ -30,7 +30,7 @@ workspace under `.<slug>/TARGET/MODE`. The slug comes from `tools/name`.
   in memory. Omit it for ordinary apps. See the runtime's `services.md`.
 - Headless uses the Linux editor. Windows replaces the file service.
   Apple and Android builds skip the shared desktop runner. Each native
-  platform has its own build hook and agent adapter; see [README](README.md).
+  platform has its own build hook and agent adapter; see [targets and limits](docs/setup.md#targets-and-limits).
 - Verify `patches/SHA256SUMS` before use. The Linux host patch adds editor,
   IBus and AT-SPI support; retire when upstream supports those flows on X11
   (anomalyco/blood#173, #174 for bindings; no dedicated X11 issue known).
