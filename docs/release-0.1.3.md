@@ -2,8 +2,9 @@
 
 Changes since [0.1.2](release-0.1.2.md).
 
-- On Macs with unified memory, the renderer fills new text textures directly
-  instead of asking the GPU to copy the first batch of glyphs.
+- On an M4 Pro Mac, the blank app and Messages used about 70 MiB less memory
+  at the highest point during launch. Later work, such as opening a long
+  chat, can still reach the old peak.
 - Windows allocates the ClearType texture in smaller steps as text appears.
   Both desktop hosts skip editor work when there are no native editors.
 - Linux loads fallback fonts on demand, avoids clearing an unused glyph cache
