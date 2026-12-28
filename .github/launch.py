@@ -1,0 +1,102 @@
+import io, json, os, re, subprocess, time
+from pathlib import Path
+from PIL import Image, ImageChops, ImageStat
+
+ios = 'SIM' in os.environ
+host = ['xcrun','simctl'] if ios else ['adb','shell']
+out = Path('output')
+apps = json.loads(Path('apps.json').read_text())
+
+def run(*args):
+    return subprocess.check_output(args, stderr=subprocess.DEVNULL, timeout=20).decode().strip()
+
+def screen():
+    cmd = host+['io','booted','screenshot','--type=png','-'] if ios else ['adb','exec-out','screencap','-p']
+    return Image.open(io.BytesIO(subprocess.check_output(cmd, stderr=subprocess.DEVNULL))).convert('RGB')
+
+def tap(x,y):
+    if ios:
+        run('./axe','tap','-x',str(x),'-y',str(y),'--udid',os.environ['SIM'])
+    else:
+        run(*host,'input','tap',str(x),str(y))
+
+def start():
+    if ios:
+        return run(*host,'launch','booted',pkg).split()[-1]
+    run(*host,'am','start','-n',component)
+
+def stop():
+    if ios:
+        run(*host,'terminate','booted',pkg)
+    else:
+        run(*host,'am','force-stop',pkg)
+    time.sleep(1)
+
+def crop(image):
+    return image.resize((240,480)).crop((0,33,240,200))
+
+def diff(a,b):
+    return sum(ImageStat.Stat(ImageChops.difference(a,b)).mean)/3
+
+def memory(pid):
+    if ios:
+        return int(run('ps','-o','rss=','-p',pid))
+    pid=run(*host,'pidof',pkg)
+    info=run(*host,'dumpsys','meminfo',pid)
+    return int(re.search(r'TOTAL PSS:\s*(\d+)',info)[1])
+
+refs={}
+for trial in range(-1,0 if os.getenv("PROBE") else 8):
+    names=list(apps)
+    for name in names[trial%len(names):]+names[:trial%len(names)]:
+        pkg,x,y=apps[name][:3]
+        try:
+            if not ios:
+                component=run(*host,'cmd','package','resolve-activity','--brief',pkg).splitlines()[-1]
+            if trial < 0:
+                start()
+                time.sleep(6)
+                editor=screen()
+                editor.save(out/f'{name}-editor.png')
+                tap(x,y)
+                time.sleep(2)
+                listing=screen()
+                listing.save(out/f'{name}-list.png')
+                stop()
+                refs[name]=crop(editor),crop(listing)
+                continue
+            editor,listing=refs[name]
+            threshold=diff(editor,listing)*0.15
+            if threshold < 0.15:
+                continue
+            begin=time.monotonic()
+            start()
+            while time.monotonic()-begin<14:
+                image=screen()
+                if diff(crop(image),editor) < threshold:
+                    visible=time.monotonic()-begin
+                    tap(x,y)
+                    for _ in range(4):
+                        image=screen()
+                        if diff(crop(image),listing)<threshold:
+                            break
+                    else:
+                        continue
+                    elapsed=time.monotonic()-begin
+                    break
+            else:
+                image.save(out/f'{name}-timeout.png')
+                raise ValueError('no confirmed list')
+            stop()
+            pid=start()
+            time.sleep(5)
+            mem=memory(pid)
+            if trial==0:
+                screen().save(out/f'{name}-idle.png')
+            stop()
+            with (out/'measure.jsonl').open('a') as f:
+                print(json.dumps([name,trial,visible,elapsed,mem]),file=f)
+        except Exception as e:
+            print(name,trial,type(e).__name__,flush=True)
+            try: stop()
+            except Exception: pass

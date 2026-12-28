@@ -28,13 +28,12 @@ adb shell wm dismiss-keyguard
 for apk in inputs/*.apk; do
     adb install --no-streaming "$apk"
 done
-for name in app.notes org.notesbench.notes org.notesbench.expo org.notesbench.tauri; do
-    component=$(adb shell cmd package resolve-activity --brief "$name" | tr -d '\r' | tail -1)
-    adb shell am start -W -n "$component"
-    sleep 6
-    adb exec-out screencap -p > "output/$name.png"
-    adb shell pidof "$name" || true
-    adb shell dumpsys meminfo "$name" > "output/$name.txt"
-    adb shell am force-stop "$name"
-done
-adb logcat -b crash -d | grep -E 'FATAL|Exception|UnsatisfiedLink|signal |Error' | cut -c1-180 | head -40 || true
+adb shell am start -W -n org.notesbench.expo/.MainActivity >/dev/null
+sleep 5
+adb logcat -b crash -d > output/crash.txt
+adb shell am force-stop org.notesbench.expo
+cat >apps.json <<'JSON'
+{"oneg":["app.notes",86,106],"flutter":["org.notesbench.notes",78,105],"tauri":["org.notesbench.tauri",84,66]}
+JSON
+python3 -m pip install pillow
+PROBE=1 python3 .github/launch.py

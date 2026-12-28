@@ -6,59 +6,21 @@ permissions:
   contents: read
   actions: read
 jobs:
-  ios:
-    strategy:
-      fail-fast: false
-      matrix:
-        app: [oneg, expo, tauri]
-    runs-on: macos-26
-    timeout-minutes: 35
+  expo:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: ${{ matrix.app == 'oneg' && '79faf4ebc14332dfc5bd15fe02f4be71e1447f93' || github.sha }}
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - shell: bash
-        run: |
-          set -euo pipefail
-          out="$PWD/${{ matrix.app }}.zip"
-          case ${{ matrix.app }} in
-            oneg)
-              bash install
-              tools/build ios release > "$RUNNER_TEMP/log"
-              app=.oneg/ios/release/notes/Notes.app
-              ;;
-            expo)
-              cd bench/expo
-              npm ci
-              export NODE_ENV=production
-              npx expo prebuild --platform ios --no-install
-              cd ios
-              pod install
-              xcodebuild -quiet -workspace Notes.xcworkspace -scheme Notes -destination 'generic/platform=iOS Simulator' -configuration Release -derivedDataPath build ARCHS=arm64 ONLY_ACTIVE_ARCH=YES build
-              app=build/Build/Products/Release-iphonesimulator/Notes.app
-              test -s "$app/main.jsbundle"
-              ;;
-            tauri)
-              cd bench/tauri
-              npm install --prefix "$RUNNER_TEMP/cli" @tauri-apps/cli@2.13.1
-              cli="$RUNNER_TEMP/cli/node_modules/.bin/tauri"
-              rustup target add aarch64-apple-ios-sim
-              "$cli" ios init --ci --skip-targets-install
-              "$cli" ios build --ci --no-sign --archive-only --target aarch64-sim
-              app=$(find gen/apple -path '*/Products/Applications/*.app' | head -1)
-              ;;
-          esac
-          xcrun vtool -show-build "$app/Notes" | grep IOSSIMULATOR
-          codesign --force --deep --sign - "$app"
-          ditto -c -k --keepParent "$app" "$out"
+      - run: bash .github/phone.sh expo
       - uses: actions/upload-artifact@v4
         with:
-          name: sim-${{ matrix.app }}
-          path: ${{ matrix.app }}.zip
+          name: native-expo
+          path: output
           retention-days: 1
   android:
     runs-on: ubuntu-24.04

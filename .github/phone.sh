@@ -74,7 +74,7 @@ expo)
     cd "$os"
     if [[ $os == android ]]; then
         sed -i '/apply plugin: "expo-root-project"/i ext.ndkVersion = "29.0.14206865"' build.gradle
-        ./gradlew :app:assembleRelease -PreactNativeArchitectures=arm64-v8a -Pandroid.enableMinifyInReleaseBuilds=true -Pandroid.enableShrinkResourcesInReleaseBuilds=true --max-workers=3
+        ./gradlew :app:assembleRelease -PreactNativeArchitectures=x86_64 -Pandroid.enableMinifyInReleaseBuilds=true -Pandroid.enableShrinkResourcesInReleaseBuilds=true --max-workers=3
         apk=app/build/outputs/apk/release/app-release.apk
     else
         pod install
