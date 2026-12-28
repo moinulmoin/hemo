@@ -1,0 +1,26 @@
+name: Android launch breakdown
+on:
+  push:
+    branches: [throwaway/android-startup-53]
+permissions:
+  contents: read
+jobs:
+  stages:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-19 lld-19
+          bash install
+          python3 -m pip install pillow
+          bash .github/launch/run.sh
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always()
+        with:
+          name: startup
+          path: results
+          retention-days: 3
