@@ -16,7 +16,18 @@ def inject():
             s=s[:j]+'    PROBE("'+name.strip('+')+'");\n'+s[j:]
         i=s.index('\n',s.index('#include "ui_win.h"'))+1
         p.write_text(s[:i]+'#include "'+hdr.as_posix()+'"\n'+s[i:])
-    tags('shell_win.c',[('WinShell *s = calloc','shell'),('HWND hwnd = CreateWindowExW(', 'window'),('uint64_t us = ui_gpu_render','layout')])
+    tags('shell_win.c',[('WinShell *s = calloc','shell'),('HWND hwnd = CreateWindowExW(', 'window'),
+        ('if (sync_dcomp_swapchain(s)) {','+sync_dcomp'), ('ok = init_windowed_surface(s);','+surface'),
+        ('uint64_t handle = ui_host_table_alloc','uia'), ('ShowWindow(show_hwnd,','+show'),('UpdateWindow(pub_s->hwnd);','+update'),
+        ('    return handle;\n}\n\nstatic void close_shell_deferred','opened'),
+        ('uint64_t us = ui_gpu_render','layout')])
+    p=win/'shell_win.c'
+    s=p.read_text()
+    for f in ('blood_ui_poll_live','blood_ui_poll','blood_ui_measure_text','blood_ui_present_frame','blood_ui_register_face'):
+        if f+'(' not in s:continue
+        i=s.index('{',s.index(f+'('))+1
+        s=s[:i]+'\n    PROBE("'+f+'");'+s[i:]
+    p.write_text(s)
     tags('text_win.c',[('HRESULT hr = DWriteCreateFactory','scratch')])
     tags('d3d12_win.c',[
         ('UiGpu *g = calloc','gpu'), ('g->text     = ui_text_create','cpu_arrays'),('g->shared   = shared_acquire','directwrite'),
@@ -30,6 +41,17 @@ def inject():
         ('uint32_t upload_cn = cn','shaping'), ('// Upload dirty glyph atlas','pre_uploads'), ('if (g->atlas_ct_prev &&','staging'),
         ('if (need_r8) {','ct_texture'), ('encode_scene_pass(g, g->cmd, scene_rtv','+encoded'),
         ('HRESULT phr = IDXGISwapChain3_Present','submitted'),('HRESULT phr = IDXGISwapChain3_Present','+presented')])
+    p=win/'d3d12_win.c'
+    s=p.read_text()
+    i=s.index('    // 8. Record D3D12')
+    p.write_text(s[:i]+r'''
+    if(g->frame_ix==1) {
+        uint32_t nv=0;for(uint32_t i=0;i<qn;i++) nv+=g->quads[i].kind==1;
+        FILE *out=fopen(getenv("TRACE"),"a");
+        fprintf(out,"COUNTS %u %u %u %u %u %u %u %u %u\n",qn,nv,tn,in_n,sn,cn,base_g+ov_g+base_ig+ov_ig,g->surf.kind,g->shared->is_warp);
+        fclose(out);
+    }
+''' +s[i:])
 
 def build(app):
     pkg=P('hosts/windows/package.sh')
@@ -61,6 +83,9 @@ def trial(app):
         events=trace.read_text().splitlines()
         last,prev=0,start
         for row in events:
+            if row.startswith('COUNTS '):
+                print('FRAME',app,row)
+                continue
             name,t,mem,peak,*rest=row.split()
             t,mem=float(t),int(mem)
             print('DELTA',app,name,round(t-prev,2),round((mem-last)/2**20,3),round(mem/2**20,3),round(int(peak)/2**20,3),*rest)
@@ -74,7 +99,7 @@ if __name__=='__main__':
     if len(sys.argv)>1:
         inject()
     else:
-        for a in ('Messages','Hello'):
+        for a in ('Messages',):
             build(a)
             for i in range(3):
                 trial(a)
