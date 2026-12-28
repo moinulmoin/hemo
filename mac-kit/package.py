@@ -57,8 +57,16 @@ def sign(app, original=None):
     ent.write_bytes(entitlements(app) if original is None else original)
     opts = ["--entitlements", ent] if ent.stat().st_size else []
     if opts:
-        assert not plistlib.loads(ent.read_bytes()).get("com.apple.security.get-task-allow")
+        keys = plistlib.loads(ent.read_bytes())
+        if "com.apple.security.get-task-allow" in keys:
+            keys.pop("com.apple.security.get-task-allow")
+            print("Removing local-build debugger entitlement", app)
+            ent.write_bytes(plistlib.dumps(keys))
     run("codesign", "--force", "--sign", "-", *opts, app)
+    final = entitlements(app)
+    assert not final or not plistlib.loads(final).get("com.apple.security.get-task-allow")
+    if opts:
+        assert plistlib.loads(final) == keys
 
 
 def prepare(app, name):
@@ -114,7 +122,7 @@ def prepare(app, name):
             run("strip", "-S", "-x", p)
         sign(p, original)
         after = symbols(p)
-        assert not after["debug"] and run("lipo", "-archs", p) == "arm64", (p, after)
+        assert not after["local"] and not after["debug"] and run("lipo", "-archs", p) == "arm64", (p, after)
         entries.append(dict(path=str(p.relative_to(app)), original_archs=archs,
                             before=before, after=after, arch="arm64"))
     assert entries
@@ -126,11 +134,11 @@ def prepare(app, name):
 kit = Path("release-kit")
 kit.mkdir()
 apps = {p.parent.name: p for p in Path("raw").glob("*/*.app")}
-sizes = {k: pack(a, Path(k + ".zip")) for k, a in sorted(apps.items())}
+sizes = {k: pack(a, Path(k + ".zip")) for k, a in sorted(apps.items()) if k not in ("asar", "production")}
 print("Release packages before normalization", sizes)
 tauri = min(("tauri", "tauri-s"), key=lambda k: sizes[k]["zip_bytes"])
 report = dict(source="9d3b32e149e65d80155e16d595387595476f2612", release_variants=sizes, apps={})
-for name, key in dict(oneg="oneg", tauri=tauri, electron="asar", flutter="split").items():
+for name, key in dict(oneg="oneg", tauri=tauri, flutter="split", electron="production").items():
     app = apps[key]
     files = prepare(app, name)
     result = pack(app, kit / (name + ".zip"))

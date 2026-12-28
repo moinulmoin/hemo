@@ -17,6 +17,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
       - name: Verified direct MCP host for the disposable runner
         run: |
           curl -fsSL --retry 3 https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.86.0/cua-driver-rs-0.86.0-darwin-arm64-cli.tar.gz -o driver.tgz
@@ -39,6 +42,18 @@ jobs:
           tar xf apps.tar
           mkdir raw/tauri-s
           tar xf size.tar -C raw/tauri-s
+          test "$(git rev-parse HEAD:bench/messages)" = dc88fbf19c7cfab475346f21dfeb2d24586b5122
+          python3 bench/messages/gen_dataset.py
+          python3 bench/messages/gen_assets.py
+          (
+            cd bench/messages/electron
+            npm ci
+            npm pkg set productName=MessagesComparison014
+            npm run build -- --arch=arm64 --platform=darwin --app-bundle-id=org.messagescomparison.v014.electron --ignore='^/node_modules(/|$)'
+            node_modules/.bin/asar list dist/Messages-darwin-arm64/Messages.app/Contents/Resources/app.asar | tee files.txt
+            if grep -E 'node_modules|package-lock' files.txt; then exit 1; fi
+            mv dist/Messages-darwin-arm64 ../../../raw/production
+          )
           du -ah raw/asar/Messages.app/Contents/Resources raw/split/messages.app/Contents/Resources | sort -rh | head -25
           ls -la raw/asar
           xcrun assetutil --info raw/split/messages.app/Contents/Resources/Assets.car | grep -E 'Name|RenditionName|AssetType'
