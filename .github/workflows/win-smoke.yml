@@ -6,6 +6,8 @@ on:
       - patches/composition.patch
       - patches/windows-atlas.patch
       - patches/windows-cleartype.patch
+      - patches/windows-demand.patch
+      - patches/windows-gray.patch
       - patches/SHA256SUMS
       - hosts/windows/stock.py
       - tools/downloads
