@@ -20,6 +20,38 @@ def tap(x,y):
     else:
         run(*host,'input','tap',str(x),str(y))
 
+def type_text(text):
+    if ios:
+        run('./axe','type',text,'--udid',os.environ['SIM'])
+    else:
+        run(*host,'input','text',text)
+    time.sleep(1)
+
+def verify():
+    search_y,row_y,save_x=apps[name][3:]
+    start()
+    time.sleep(5)
+    for phase,term in [('search','1000'),('reopened','zebra')]:
+        tap(x,y)
+        time.sleep(1)
+        tap(100,search_y)
+        time.sleep(1)
+        type_text(term)
+        screen().save(out/f'{name}-{phase}.png')
+        if phase=='search':
+            tap(100,row_y)
+            time.sleep(1)
+            tap(135,260 if ios else 465)
+            time.sleep(1)
+            type_text('zebra')
+            tap(save_x,y)
+            time.sleep(2)
+            screen().save(out/f'{name}-saved.png')
+            stop()
+            start()
+            time.sleep(5)
+    stop()
+
 def start():
     if ios:
         return run(*host,'launch','booted',pkg).split()[-1]
@@ -46,13 +78,16 @@ def memory(pid):
     return int(re.search(r'TOTAL PSS:\s*(\d+)',info)[1])
 
 refs={}
-for trial in range(-1,0 if os.getenv("PROBE") else 8):
+for trial in range(-1,0 if os.getenv("PROBE") else 9):
     names=list(apps)
     for name in names[trial%len(names):]+names[:trial%len(names)]:
         pkg,x,y=apps[name][:3]
         try:
             if not ios:
                 component=run(*host,'cmd','package','resolve-activity','--brief',pkg).splitlines()[-1]
+            if trial==8:
+                verify()
+                continue
             if trial < 0:
                 start()
                 time.sleep(6)

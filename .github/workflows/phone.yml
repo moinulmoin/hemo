@@ -7,6 +7,7 @@ permissions:
   actions: read
 jobs:
   apple:
+    if: false
     runs-on: macos-26
     timeout-minutes: 17
     steps:
@@ -24,5 +25,33 @@ jobs:
         if: always()
         with:
           name: apple
+          path: output
+          retention-days: 1
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52287915940
+          name: packages
+          path: inputs
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52289125058
+          name: native-expo
+          path: native
+      - run: |
+          mv native/app.apk inputs/expo.apk
+          bash .github/emulate.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android
           path: output
           retention-days: 1
