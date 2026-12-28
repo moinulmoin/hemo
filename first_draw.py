@@ -22,8 +22,8 @@ def compile_test(kind):
         gpu=ui/'win/d3d12_win.c'
         src=gpu.read_text()
         if 'ensure_draw_pipelines(' in src:
-            src=src.replace('    if (!ensure_draw_pipelines(g->shared, g->quads, qn, tn, in_n) ||', '''    uint64_t lazy_t = now_us();
-    bool ok_lazy=ensure_draw_pipelines(g->shared, g->quads, qn, tn, in_n);
+            src=src.replace('    if (!ensure_draw_pipelines(g->shared, tn, in_n) ||', '''    uint64_t lazy_t = now_us();
+    bool ok_lazy=ensure_draw_pipelines(g->shared, tn, in_n);
     uint64_t lazy_us=now_us()-lazy_t;
     if (!ok_lazy ||''')
             src=src.replace('    uint64_t t1 = now_us();\\n    if (g->headless'.replace('\\n','\n'),r'''    if(g->frame_ix==6u)printf("LAZY %llu us\n",(unsigned long long)lazy_us);

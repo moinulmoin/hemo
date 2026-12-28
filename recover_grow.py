@@ -17,10 +17,10 @@ s.compile_judge(ui)
 expected=ui/'expected.bgra'
 s.run(ui/'judge.exe',expected,cwd=ui,timeout=90)
 text=src.read_text()
-text=text.replace('static bool replace_upload(', 'int fault;\nstatic bool replace_upload(')
+text=text.replace('static bool ensure_draw_pipelines(', 'int fault;\nstatic bool ensure_draw_pipelines(')
 text=text.replace('ID3D12Resource *up = create_buffer(dev, D3D12_HEAP_TYPE_UPLOAD, bytes,','if (fault==1) { fault=0; return false; }\n    ID3D12Resource *up = create_buffer(dev, D3D12_HEAP_TYPE_UPLOAD, bytes,')
 text=text.replace('DXGI_FORMAT format = ct ?', 'if (!ct && fault==2) { fault=0; return false; }\n    DXGI_FORMAT format = ct ?')
-text=text.replace('    if (!vibrancy && !tn && !images) return true;','    if (!vibrancy && !tn && !images) return true;\n    if (fault==3) { fault=0; return false; }')
+text=text.replace('    if (!triangles && !images) return true;','    if (!triangles && !images) return true;\n    if (fault==3) { fault=0; return false; }')
 text=text.replace('    if ((g->atlas_prev || g->atlas_ct_prev)',r'''    uint64_t growth_start=now_us();
     if ((g->atlas_prev || g->atlas_ct_prev)''')
 text=text.replace('    lf->ct_ready = ct_rgba', r'''    if(grow_r8)printf("GROW %u gray %u CT %llu us prepare and wait\n",g->atlas_rows,g->atlas_ct_rows,(unsigned long long)(now_us()-growth_start));
@@ -32,8 +32,9 @@ anchor='if (!ui_gpu_render(g,&q,1,NULL,0,runs,3,text,sizeof(text)-1,NULL,0,NULL,
 assert anchor in probe
 probe=probe.replace(anchor,r'''if (frame==0 && j==0) fault=1;
             if (frame==1 && j==0) fault=2;
-            if (frame==75 && j==0) { fault=3; q.kind=1u; }
-            uint64_t us=ui_gpu_render(g,&q,1,NULL,0,runs,3,text,sizeof(text)-1,NULL,0,NULL,0,NULL,0,0,0);
+            if (frame==75 && j==0) fault=3;
+            TriInst tri={0};tri.meta[0]=UI_NO_CLIP;
+            uint64_t us=ui_gpu_render(g,&q,1,&tri,fault==3,runs,3,text,sizeof(text)-1,NULL,0,NULL,0,NULL,0,0,0);
             if(!us) {
                 printf("Injected failure frame=%d, fault=%d, backoff=%llu\n",frame,fault,ui_gpu_recover_backoff_us(g));
                 if (fault!=0 || !ui_gpu_recover_backoff_us(g))return 10;
