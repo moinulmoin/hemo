@@ -24,10 +24,42 @@ jobs:
           tar xzf driver.tgz --strip-components=1
           codesign --verify --deep --strict CuaDriver.app
           echo "$PWD/CuaDriver.app/Contents/MacOS" >> "$GITHUB_PATH"
-      - name: Check background driver protocol
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-apps
+          run-id: 52358386526
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: tauri-size
+          run-id: 52358683186
+          github-token: ${{ github.token }}
+      - name: Normalize, sign, inspect and package each release
+        run: |
+          tar xf apps.tar
+          mkdir raw/tauri-s
+          tar xf size.tar -C raw/tauri-s
+          du -ah raw/asar/Messages.app/Contents/Resources raw/split/messages.app/Contents/Resources | sort -rh | head -25
+          ls -la raw/asar
+          python3 -u mac-kit/package.py
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: kit
+          path: kit/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2
+      - name: Check the packaged apps on the disposable host
         env:
           CUA_DRIVER_ALLOW_CAPTURE_CONSENT_ALERT: "1"
         run: |
-          bash install
-          bash tools/build macos release examples/messages
-          python3 -u mac-kit/probe.py
+          cd kit
+          shasum -a 256 -c SHA256SUMS
+          python3 -u compare.py --smoke
+          shasum -a 256 -c SHA256SUMS
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: smoke
+          path: kit/results.json
+          if-no-files-found: error
+          retention-days: 2
