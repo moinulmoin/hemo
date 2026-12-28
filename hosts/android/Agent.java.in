@@ -135,6 +135,19 @@ public final class Agent extends Instrumentation {
                 if (!(main.getCurrentFocus() instanceof EditText)) return;
                 EditText editor = (EditText) main.getCurrentFocus();
                 switch (op) {
+                    case "burst": {
+                        InputConnection ime = editor.onCreateInputConnection(new EditorInfo());
+                        editor.selectAll();
+                        done[0] = ime != null && ime.setComposingText("z", 1)
+                                && ime.setComposingText("zeb", 1)
+                                && ime.commitText("zebra", 1)
+                                && ime.commitText("!", 1)
+                                && ime.deleteSurroundingText(1, 0);
+                        break;
+                    }
+                    case "readback":
+                        done[0] = editor.getText().toString().equals(req.optString("text"));
+                        break;
                     case "end":
                         editor.setSelection(editor.length());
                         done[0] = true;

@@ -28,6 +28,13 @@ try:
     shell("wm", "user-rotation", "lock", "0")
     shell("cmd", "uimode", "night", "no")
     with session("android") as host:
+        host.step({"op": "back"})
+        host.step({"op": "tap", "target": "search"})
+        host.action("burst", {})
+        frame = host.step({"op": "wait", "until": {"control": "search", "name": "Search notes"}, "timeout_ms": 5000})
+        assert any(n["id"] == "search" and n["value"] == "zebra" for n in frame["nodes"]), frame
+        host.action("readback", {}, "zebra")
+    with session("android") as host:
         host.step({"op": "tap", "target": "text"})
         host.step({"op": "type", "target": "text", "text": "한글"})
         for direction, night in [("1", "yes"), ("0", "no")]:
