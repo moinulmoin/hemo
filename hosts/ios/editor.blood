@@ -77,7 +77,7 @@ fn full_bounds(w: ui.Scene<Msg>, bits: u64) -> ui.Rect {
     ui.Rect { x, y, w: fw, h: fh }
 }
 fn project(w: ui.Scene<Msg>, r: Runtime) -> u32 needs { Apple } {
-    if Apple.capturing() && pending_count(r) == 0 { Apple.save(draft_bytes(r.state)) }
+    if apple_dev() && Apple.capturing() && pending_count(r) == 0 { Apple.save(draft_bytes(r.state)) }
     let dark = r.env.dark
     if w.slab.v.decl.len() > 0 && w.slab.v.decl.style_of(0).bg is .Some(c) { dark = c.r < 0.5 }
     Apple.begin(r.session, dark)
@@ -86,11 +86,12 @@ fn project(w: ui.Scene<Msg>, r: Runtime) -> u32 needs { Apple } {
     ui.ios.visible(w, mut nodes)
     let raw = w.a11y.curr.name_bytes()
     for n in nodes {
+        if !apple_dev() && n.role != 8u8 { continue }
         let at = n.label_at.to_u64()
         let vat = n.value_at.to_u64()
         let vlen = n.value_len.to_u64()
         let id = agent_resolve(r.state, ui.Id { bits: n.id })
-        let full = full_bounds(w, n.id)
+        let full = if apple_dev() { full_bounds(w, n.id) } else { ui.Rect { x: n.x, y: n.y, w: n.w, h: n.h } }
         let value = if vlen > 0u64 && vat <= raw.len() && vlen <= raw.len() - vat { raw[vat..vat + vlen] } else { raw[0..0] }
         Apple.node(n.id, std.bytes.of_str(id), raw[at..at + n.label_len.to_u64()], value, n.role,
             n.x, n.y, n.w, n.h, full.x, full.y, full.w, full.h, w.focused().bits == n.id)
@@ -104,6 +105,8 @@ fn project(w: ui.Scene<Msg>, r: Runtime) -> u32 needs { Apple } {
                 i == 0 && app_focus(r.state))
         }
     }
-    Apple.finish(std.bytes.of_str(app_text(r.state)), std.bytes.of_str(app_status(r.state)), pending_count(r))
+    if apple_dev() {
+        Apple.finish(std.bytes.of_str(app_text(r.state)), std.bytes.of_str(app_status(r.state)), pending_count(r))
+    } else { Apple.finish([], [], 0) }
     keyboard
 }

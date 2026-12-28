@@ -63,7 +63,6 @@ pub fn main() -> u8 {
         defer rt.close()
         defer Native.close()
         let buf: Vec<u8> = []
-        buf.resize_u8(393216, 0u8)
         while rt.next(mut r, shell, desktop_draw, update) {
             let dark = Native.dark()
             if dark != r.env.dark {
@@ -80,6 +79,7 @@ pub fn main() -> u8 {
             if needs_step { rt.wake_now() }
             if !ok { return 4u8 }
             for i in 0..editor_count() {
+                if buf.len() == 0 { buf.resize_u8(393216, 0u8) }
                 let sel: [u64; 2] = [0, 0]
                 let rev = editor_revision(field_editor(r.state, i))
                 let n = Native.read(i, rev, mut buf, mut sel)
