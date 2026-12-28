@@ -1,4 +1,4 @@
-name: Disposable Notes releases
+name: Notes simulator release checks
 on:
   push:
     branches: [throwaway/mobile-notes]
@@ -6,87 +6,77 @@ permissions:
   contents: read
   actions: read
 jobs:
-  bundles:
-    if: false
+  ios:
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [oneg, expo, tauri]
     runs-on: macos-26
-    timeout-minutes: 10
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 79faf4ebc14332dfc5bd15fe02f4be71e1447f93
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+          ref: ${{ matrix.app == 'oneg' && '79faf4ebc14332dfc5bd15fe02f4be71e1447f93' || github.sha }}
+      - uses: actions/setup-node@v4
         with:
-          github-token: ${{ github.token }}
-          run-id: 52285874476
-          path: devices
+          node-version: 24
       - shell: bash
         run: |
           set -euo pipefail
-          mkdir output
-          bash install
-          tools/build ios release > "$RUNNER_TEMP/build.log"
-          rm devices/macos-26-oneg/device.zip
-          ditto -c -k --keepParent .oneg/ios/release/notes/Notes.xcarchive/Products/Applications/Notes.app devices/macos-26-oneg/device.zip
-          for app in oneg flutter expo tauri; do
-            mkdir "$app"
-            ditto -x -k "devices/macos-26-$app/device.zip" "$app"
-            find "$app" -type d -name _CodeSignature -prune -exec rm -rf {} +
-            while IFS= read -r -d '' bin; do
-              if file "$bin" | grep -q 'Mach-O'; then
-                if codesign -d "$bin" 2>/dev/null; then codesign --remove-signature "$bin"; fi
-                [[ $(lipo -archs "$bin") == arm64 ]]
-                xcrun strip -S -x "$bin"
-              fi
-            done < <(find "$app" -type f -print0)
-            ditto -c -k --keepParent "$app"/*.app "output/$app.zip"
-          done
+          out="$PWD/${{ matrix.app }}.zip"
+          case ${{ matrix.app }} in
+            oneg)
+              bash install
+              tools/build ios release > "$RUNNER_TEMP/log"
+              app=.oneg/ios/release/notes/Notes.app
+              ;;
+            expo)
+              cd bench/expo
+              npm ci
+              export NODE_ENV=production
+              npx expo prebuild --platform ios --no-install
+              cd ios
+              pod install
+              xcodebuild -quiet -workspace Notes.xcworkspace -scheme Notes -destination 'generic/platform=iOS Simulator' -configuration Release -derivedDataPath build ARCHS=arm64 ONLY_ACTIVE_ARCH=YES build
+              app=build/Build/Products/Release-iphonesimulator/Notes.app
+              test -s "$app/main.jsbundle"
+              ;;
+            tauri)
+              cd bench/tauri
+              npm install --prefix "$RUNNER_TEMP/cli" @tauri-apps/cli@2.13.1
+              cli="$RUNNER_TEMP/cli/node_modules/.bin/tauri"
+              rustup target add aarch64-apple-ios-sim
+              "$cli" ios init --ci --skip-targets-install
+              "$cli" ios build --ci --no-sign --archive-only --target aarch64-sim
+              app=$(find gen/apple -path '*/Products/Applications/*.app' | head -1)
+              ;;
+          esac
+          xcrun vtool -show-build "$app/Notes" | grep IOSSIMULATOR
+          codesign --force --deep --sign - "$app"
+          ditto -c -k --keepParent "$app" "$out"
       - uses: actions/upload-artifact@v4
         with:
-          name: stripped
-          path: output
+          name: sim-${{ matrix.app }}
+          path: ${{ matrix.app }}.zip
           retention-days: 1
-  packages:
+  android:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          ref: 79faf4ebc14332dfc5bd15fe02f4be71e1447f93
-          path: release
-          persist-credentials: false
-      - run: |
-          mkdir -p inputs/oneg staging/.github
-          cp .github/phone.sh staging/.github/
-          cd release
-          bash ../staging/.github/phone.sh oneg
-          cp output/app.apk ../inputs/oneg/
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 52285991752
-          name: ubuntu-24.04-flutter
-          path: inputs/flutter
-      - uses: actions/download-artifact@v4
-        with:
-          github-token: ${{ github.token }}
-          run-id: 52286176952
-          name: ubuntu-24.04-expo
-          path: inputs/expo
-      - uses: actions/download-artifact@v4
-        with:
-          github-token: ${{ github.token }}
-          run-id: 52286414459
-          name: ubuntu-24.04-tauri
-          path: inputs/tauri
-      - run: bash .github/install-size.sh
+          run-id: 52287915940
+          name: packages
+          path: inputs
+      - run: bash .github/emulate.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: packages
+          name: android
           path: output
           retention-days: 1
-          if-no-files-found: error
