@@ -147,7 +147,8 @@ these patches when Blood grows the atlases.
 
 `patches/windows-demand.patch` allocates each frame's D3D12 upload slot on
 first use and grows its sections only after that slot's fence completes.
-The device shares triangle, stroke, vibrancy and image pipelines on demand.
+Triangle scratch and shared triangle, vibrancy and image pipelines are created
+on first use. Stroke stays eager to avoid a first-draw stall on WARP.
 Retire this patch when Blood handles these resources lazily.
 
 `patches/windows-frame.patch` starts Blood's frame vectors empty; its existing

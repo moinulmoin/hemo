@@ -1,43 +1,41 @@
 --- a/pkg/ui/win/d3d12_win.c
 +++ b/pkg/ui/win/d3d12_win.c
-@@ -479,10 +479,6 @@
+@@ -479,10 +479,7 @@
 
      s->quad_pso     = make_pso(s->device, s->root_sig, ui_dxil_quad_vs, sizeof(ui_dxil_quad_vs), ui_dxil_quad_fs, sizeof(ui_dxil_quad_fs), UI_BLEND_PREMUL);
 -    s->vibrancy_pso = make_pso(s->device, s->root_sig, ui_dxil_quad_vs, sizeof(ui_dxil_quad_vs), ui_dxil_vibrancy_fs, sizeof(ui_dxil_vibrancy_fs), UI_BLEND_VIBRANCY);
 -    s->tri_pso      = make_pso(s->device, s->root_sig, ui_dxil_tri_vs, sizeof(ui_dxil_tri_vs), ui_dxil_tri_fs, sizeof(ui_dxil_tri_fs), UI_BLEND_PREMUL);
      s->glyph_pso    = make_pso(s->device, s->root_sig, ui_dxil_glyph_vs, sizeof(ui_dxil_glyph_vs), ui_dxil_glyph_fs, sizeof(ui_dxil_glyph_fs), UI_BLEND_PREMUL);
      s->glyph_ct_pso = make_pso(s->device, s->root_sig, ui_dxil_glyph_ct_vs, sizeof(ui_dxil_glyph_ct_vs), ui_dxil_glyph_ct_fs, sizeof(ui_dxil_glyph_ct_fs), UI_BLEND_CLEARTYPE);
--    s->stroke_pso   = make_pso(s->device, s->root_sig, ui_dxil_stroke_vs, sizeof(ui_dxil_stroke_vs), ui_dxil_stroke_fs, sizeof(ui_dxil_stroke_fs), UI_BLEND_PREMUL);
+     s->stroke_pso   = make_pso(s->device, s->root_sig, ui_dxil_stroke_vs, sizeof(ui_dxil_stroke_vs), ui_dxil_stroke_fs, sizeof(ui_dxil_stroke_fs), UI_BLEND_PREMUL);
 -    s->image_pso    = make_pso(s->device, s->root_sig, ui_dxil_image_vs, sizeof(ui_dxil_image_vs), ui_dxil_image_fs, sizeof(ui_dxil_image_fs), UI_BLEND_PREMUL);
      s->dcomp_pso    = make_pso_ex(
          s->device, s->root_sig,
-@@ -491,6 +487,23 @@
+@@ -491,6 +488,21 @@
          DXGI_FORMAT_B8G8R8A8_UNORM, UI_BLEND_NONE, true, NULL
      );
 -    return s->quad_pso && s->vibrancy_pso && s->tri_pso && s->glyph_pso && s->glyph_ct_pso &&
 -           s->stroke_pso && s->image_pso && s->dcomp_pso;
-+    return s->quad_pso && s->glyph_pso && s->glyph_ct_pso && s->dcomp_pso;
++    return s->quad_pso && s->glyph_pso && s->glyph_ct_pso && s->stroke_pso && s->dcomp_pso;
 +}
 +
-+static bool ensure_draw_pipelines(UiWinShared *s, const QuadInst *quads, uint32_t qn, uint32_t tn, uint32_t sn, uint32_t in) {
++static bool ensure_draw_pipelines(UiWinShared *s, const QuadInst *quads, uint32_t qn, uint32_t tn, uint32_t images) {
 +    bool vibrancy = false;
 +    for (uint32_t i = 0; i < qn && !vibrancy; i++) vibrancy = quads[i].kind == 1u;
-+    if (!vibrancy && !tn && !sn && !in) return true;
++    if (!vibrancy && !tn && !images) return true;
 +    AcquireSRWLockExclusive(&g_dev_lock);
 +    if (vibrancy && !s->vibrancy_pso)
 +        s->vibrancy_pso = make_pso(s->device, s->root_sig, ui_dxil_quad_vs, sizeof(ui_dxil_quad_vs), ui_dxil_vibrancy_fs, sizeof(ui_dxil_vibrancy_fs), UI_BLEND_VIBRANCY);
 +    if (tn && !s->tri_pso)
 +        s->tri_pso = make_pso(s->device, s->root_sig, ui_dxil_tri_vs, sizeof(ui_dxil_tri_vs), ui_dxil_tri_fs, sizeof(ui_dxil_tri_fs), UI_BLEND_PREMUL);
-+    if (sn && !s->stroke_pso)
-+        s->stroke_pso = make_pso(s->device, s->root_sig, ui_dxil_stroke_vs, sizeof(ui_dxil_stroke_vs), ui_dxil_stroke_fs, sizeof(ui_dxil_stroke_fs), UI_BLEND_PREMUL);
-+    if (in && !s->image_pso)
++    if (images && !s->image_pso)
 +        s->image_pso = make_pso(s->device, s->root_sig, ui_dxil_image_vs, sizeof(ui_dxil_image_vs), ui_dxil_image_fs, sizeof(ui_dxil_image_fs), UI_BLEND_PREMUL);
-+    bool ok = (!vibrancy || s->vibrancy_pso) && (!tn || s->tri_pso) && (!sn || s->stroke_pso) && (!in || s->image_pso);
++    bool ok = (!vibrancy || s->vibrancy_pso) && (!tn || s->tri_pso) && (!images || s->image_pso);
 +    ReleaseSRWLockExclusive(&g_dev_lock);
 +    return ok;
  }
 
-@@ -725,4 +738,13 @@
+@@ -725,4 +737,13 @@
  } UiLastFrame;
 
 +enum { SLOT_QUAD, SLOT_TRI, SLOT_GLYPH, SLOT_CLIP, SLOT_STROKE, SLOT_COUNT };
@@ -51,7 +49,7 @@
 +
  struct UiGpu {
      UiWinShared                *shared;
-@@ -760,14 +782,5 @@
+@@ -760,14 +781,5 @@
 
      // Persistent triple-buffered UPLOAD ring + atlas upload buffer.
 -    ID3D12Resource             *ring_buf;
@@ -67,19 +65,19 @@
 +    UiRingSlot                  ring[RING_COUNT];
 
      ID3D12Resource             *atlas_tex;
-@@ -985,4 +998,5 @@
+@@ -985,4 +997,5 @@
 
  static void acquire_frame_psos(UiGpu *g, UiPsoSet *out, uint64_t *out_gen) {
 +    AcquireSRWLockShared(&g_dev_lock);
      ID3D12PipelineState *base[UI_PSO_COUNT] = {
          g->shared->quad_pso,
-@@ -994,4 +1008,5 @@
+@@ -994,4 +1007,5 @@
          g->shared->glyph_ct_pso,
      };
 +    ReleaseSRWLockShared(&g_dev_lock);
      AcquireSRWLockShared(&g->pso_mu);
      for (uint32_t i = 0u; i < UI_PSO_COUNT; i++) {
-@@ -1471,10 +1486,8 @@
+@@ -1471,10 +1485,8 @@
      COM_RELEASE(g->atlas_upload);
      COM_RELEASE(g->atlas_tex);
 -    if (g->ring_buf && g->ring_ptr) {
@@ -93,7 +91,7 @@
 +        g->ring[i] = (UiRingSlot){ 0 };
          if (g->img_buf[i] && g->img_ptr[i]) {
              ID3D12Resource_Unmap(g->img_buf[i], 0u, NULL);
-@@ -1596,29 +1609,6 @@
+@@ -1596,28 +1608,5 @@
      (void)ID3D12GraphicsCommandList_Close(g->cmd);
 
 -    // 3. Persistent triple-buffered UPLOAD ring (every section aligned to 1280 bytes).
@@ -120,18 +118,16 @@
 -        write_buf_srv(dev, g->ring_buf, base + g->off_glyphs,  MAX_GLYPHS,      sizeof(GlyphInst),   srv_cpu(g, s + 2u));
 -        write_buf_srv(dev, g->ring_buf, base + g->off_clips,   MAX_CLIPS,       sizeof(ClipRect),    srv_cpu(g, s + 3u));
 -        write_buf_srv(dev, g->ring_buf, base + g->off_strokes, MAX_STROKES,     sizeof(StrokeInst),  srv_cpu(g, s + 4u));
--        if (!grow_image_ring_buf(g, ri, INITIAL_IMAGE_INSTS)) return false;
-+        write_buf_srv(dev, NULL, 0uLL, 1u, sizeof(ImageInst), srv_cpu(g, ri * SRV_RING_STRIDE + 5u));
+         if (!grow_image_ring_buf(g, ri, INITIAL_IMAGE_INSTS)) return false;
      }
-     g->image_short_reported = false;
-@@ -1641,5 +1631,5 @@
+@@ -1641,5 +1630,5 @@
  }
 
 -static uint32_t atlas_capacity(uint32_t need) {
 +static uint32_t upload_capacity(uint32_t need) {
      uint32_t rows = 128u;
      while (rows < need) rows *= 2u;
-@@ -1647,9 +1637,6 @@
+@@ -1647,9 +1636,6 @@
  }
 
 -static bool ensure_upload(ID3D12Device *dev, ID3D12Resource **buf, uint8_t **mapped,
@@ -143,7 +139,7 @@
 +    ID3D12Resource *up = create_buffer(dev, D3D12_HEAP_TYPE_UPLOAD, bytes, D3D12_RESOURCE_STATE_GENERIC_READ);
      if (!up) return false;
      uint8_t *ptr = NULL;
-@@ -1665,4 +1652,37 @@
+@@ -1665,4 +1651,37 @@
      *buf = up;
      *mapped = ptr;
 +    return true;
@@ -181,24 +177,24 @@
 +    if (!replace_upload(dev, buf, mapped, (uint64_t)rows * pitch)) return false;
      *capacity = rows;
      return true;
-@@ -1671,5 +1691,5 @@
+@@ -1671,5 +1690,5 @@
  static bool replace_ct_atlas_gpu(UiGpu *g, uint32_t need) {
      ID3D12Device *dev = g->shared->device;
 -    uint32_t rows = atlas_capacity(need);
 +    uint32_t rows = upload_capacity(need);
      ID3D12Resource *tex = create_tex2d(
          dev, UI_ATLAS_DIM, rows, DXGI_FORMAT_R8G8B8A8_UNORM,
-@@ -1702,11 +1722,9 @@
+@@ -1699,5 +1718,4 @@
+     g->fence_ev = CreateEventW(NULL, FALSE, FALSE, NULL);
+     g->quads    = calloc(MAX_QUADS, sizeof(QuadInst));
+-    g->tris     = calloc(MAX_TRIS, sizeof(TriInst));
      g->glyphs   = calloc(MAX_GLYPHS, sizeof(GlyphInst));
      g->clips    = calloc(MAX_CLIPS, sizeof(ClipRect));
--    g->imgs     = calloc(INITIAL_IMAGE_INSTS, sizeof(ImageInst));
--    if (g->imgs) g->imgs_cap = INITIAL_IMAGE_INSTS;
-     g->image_max_bytes = MAX_IMAGE_INST_BYTES;
-     g->text     = ui_text_create(g->scale);
+@@ -1708,5 +1726,5 @@
      g->shared   = shared_acquire(g->surf.prefer_warp);
 
 -    if (!g->fence_ev || !g->quads || !g->tris || !g->glyphs || !g->clips || !g->imgs || !g->text || !g->shared) {
-+    if (!g->fence_ev || !g->quads || !g->tris || !g->glyphs || !g->clips || !g->text || !g->shared) {
++    if (!g->fence_ev || !g->quads || !g->glyphs || !g->clips || !g->imgs || !g->text || !g->shared) {
          ui_gpu_destroy(g);
          return NULL;
 @@ -2693,9 +2711,10 @@
@@ -221,23 +217,32 @@
 +    GlyphInst *dst = (GlyphInst *)(slot->ptr + slot->off[SLOT_GLYPH]);
      uint32_t i = 0u;
      if (use_ct && g->atlas_ct_rows < UI_ATLAS_DIM) {
-@@ -3417,5 +3436,7 @@
+@@ -3291,4 +3310,8 @@
+
+     // 3. Partition triangles (base then overlay, band-sorted, dropping out-of-range clip slots).
++    if (tris && tri_count && !g->tris) {
++        g->tris = calloc(MAX_TRIS, sizeof(TriInst));
++        if (!g->tris) return 0uLL;
++    }
+     uint32_t base_t = 0u, base_t_max = 0u, ov_t = 0u, ov_t_max = 0u;
+     ui_partition_tris_banded(tris, tri_count, fb_cn, g->tris, MAX_TRIS,
+@@ -3417,5 +3440,7 @@
      uint64_t t0 = now_us();
      uint32_t ri = g->ring_ix;
 -    if (!wait_fence_value(g, g->ring_fence[ri])) {
 +    uint32_t need[SLOT_COUNT] = { qn, tn, base_g + ov_g + base_ig + ov_ig, upload_cn, sn };
-+    if (!ensure_draw_pipelines(g->shared, g->quads, qn, tn, sn, in_n) ||
++    if (!ensure_draw_pipelines(g->shared, g->quads, qn, tn, in_n) ||
 +        !wait_fence_value(g, g->ring_fence[ri]) || !grow_ring_slot(g, ri, need)) {
          g->device_lost = true;
          note_recover_failed(g);
-@@ -3427,5 +3448,5 @@
+@@ -3427,5 +3452,5 @@
 
      // Copy frame data directly into the persistently mapped UPLOAD ring slot.
 -    uint8_t *slot_cpu = g->ring_ptr + (size_t)ri * (size_t)g->ring_slot_bytes;
 +    UiRingSlot *slot = &g->ring[ri];
      FrameUniforms u = {
          .viewport_pt = { (float)g->width_pt, (float)g->height_pt },
-@@ -3437,8 +3458,8 @@
+@@ -3437,8 +3462,8 @@
      float kx = (g->width_pt > 0u) ? ((float)g->px_w / (float)g->width_pt) : 0.0f;
      float ky = (g->height_pt > 0u) ? ((float)g->px_h / (float)g->height_pt) : 0.0f;
 -    memcpy(slot_cpu + g->off_uni, &u, sizeof(u));
@@ -248,7 +253,7 @@
 +        memcpy(slot->ptr + slot->off[SLOT_QUAD], g->quads, (size_t)qn * sizeof(QuadInst));
      }
      bool any_ct_glyph = false;
-@@ -3462,8 +3483,8 @@
+@@ -3462,8 +3487,8 @@
          }
      }
 -    if (tn > 0u) memcpy(slot_cpu + g->off_tris, g->tris, (size_t)tn * sizeof(TriInst));
