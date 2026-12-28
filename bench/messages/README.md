@@ -102,7 +102,7 @@ python3 -m pip install psutil mss
 - Mesa lavapipe/llvmpipe (`mesa-vulkan-drivers`) is enough for ONeg/Tauri;
   Electron/Flutter may use GL/EGL via Mesa too. The runner detects software
   renderers and marks `software_gpu: true` with a warning in the Markdown.
-- Building ONeg additionally needs the packages from the root README
+- Building ONeg additionally needs the packages from the [Linux setup guide](../../docs/setup.md#start-on-linux-x86-64)
   (`clang-19`, `lld-19`, `patchelf`, `libcurl4-openssl-dev`, `libwayland-dev`,
   `wayland-protocols`, `libxkbcommon-dev`, `libfreetype-dev`, `libharfbuzz-dev`,
   `libfontconfig-dev`, `libibus-1.0-dev`, `libatk-bridge2.0-dev`, etc.) and

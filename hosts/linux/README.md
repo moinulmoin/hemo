@@ -1,6 +1,6 @@
 # Linux x86-64
 
-Use the Ubuntu 24.04 dependencies in the root README. `bash install` downloads
+Use the Ubuntu 24.04 dependencies in the [Linux setup guide](../../docs/setup.md#start-on-linux-x86-64). `bash install` downloads
 the small Vulkan build and its headers and licenses into your user toolchain.
 Its archive checksum is pinned in `tools/downloads`. No Rust installation
 is needed. An explicit `WGPU_PREFIX` overrides the bundled version.
@@ -71,7 +71,7 @@ downloads fonts. Clipboard services need `xclip` or `wl-clipboard`; opening
 links needs `xdg-utils` and a registered browser. Theme changes follow
 `org.gnome.desktop.interface color-scheme` where installed.
 
-Run `tests/check` using the isolated X11 session described in the root README.
+Run `tests/check` using the isolated X11 session described in the [integration gate](../../docs/setup.md#integration-gate).
 The Linux trace uses XTEST, IBus Hangul, AT-SPI and screenshots. To exercise
 Wayland separately, use a compositor supporting `zwp_text_input_v3` (tested
 with Sway, Fcitx5 Hangul, no `DISPLAY`). Focus Note, switch to Hangul, type
