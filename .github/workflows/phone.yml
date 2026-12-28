@@ -10,6 +10,10 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 10
     steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 79faf4ebc14332dfc5bd15fe02f4be71e1447f93
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
@@ -19,6 +23,10 @@ jobs:
         run: |
           set -euo pipefail
           mkdir output
+          bash install
+          tools/build ios release > "$RUNNER_TEMP/build.log"
+          rm devices/macos-26-oneg/device.zip
+          ditto -c -k --keepParent .oneg/ios/release/notes/Notes.xcarchive/Products/Applications/Notes.app devices/macos-26-oneg/device.zip
           for app in oneg flutter expo tauri; do
             mkdir "$app"
             ditto -x -k "devices/macos-26-$app/device.zip" "$app"
@@ -44,12 +52,17 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v4
         with:
-          github-token: ${{ github.token }}
-          run-id: 52285257036
-          name: ubuntu-24.04-oneg
-          path: inputs/oneg
+          ref: 79faf4ebc14332dfc5bd15fe02f4be71e1447f93
+          path: release
+          persist-credentials: false
+      - run: |
+          mkdir -p inputs/oneg staging/.github
+          cp .github/phone.sh staging/.github/
+          cd release
+          bash ../staging/.github/phone.sh oneg
+          cp output/app.apk ../inputs/oneg/
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
