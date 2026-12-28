@@ -4,6 +4,8 @@
 
 Write your app once in [Blood](https://github.com/anomalyco/blood). ONeg builds it for Mac, Windows, Linux, iPhone and Android, with no browser inside.
 
+[Website](https://moinulmoin.github.io/oneg/) · [Latest release](https://github.com/moinulmoin/oneg/releases)
+
 ![The same Messages app on Mac, Windows, Linux, iPhone and Android](docs/images/oneg.png)
 
 ## How small?
