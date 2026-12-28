@@ -64,6 +64,11 @@ def trial(app,kind,i):
         time.sleep(2)
         m=p.memory_info()
         assert proc.poll() is None
+        if i==0:
+            for _ in range(100):
+                if trace.stat().st_size and cap.is_file() and cap.stat().st_size: break
+                print('WARMUP_WAIT',app,kind,proc.poll(),trace.stat().st_size)
+                time.sleep(.1)
         t,warp,w,h,*counts=trace.read_text().split()
         assert warp=='1'
         values=[round(x,3) for x in (float(t)-start,m.private/2**20,m.peak_pagefile/2**20)]
