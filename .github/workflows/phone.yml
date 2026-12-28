@@ -7,7 +7,7 @@ permissions:
   actions: read
 jobs:
   apple:
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
@@ -19,6 +19,10 @@ jobs:
           run-id: 52288630312
           pattern: sim-*
           path: inputs
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
       - run: bash .github/sim.sh
       - uses: actions/upload-artifact@v4
         if: always()
