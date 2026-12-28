@@ -30,8 +30,7 @@ matching library beside each executable; `patchelf --print-rpath` should
 print `$ORIGIN`.
 
 Linux release builds optimize native C for size and let the linker discard
-unused functions and data. Blood's `--strip-blame` keeps runtime checks but
-omits detailed trap locations; use a dev build to diagnose failures. After
+unused functions and data. Blood's runtime checks and trap locations remain. After
 linking, the release app directory contains only the executable and its wgpu
 library, not generated copies of the app and host sources.
 
