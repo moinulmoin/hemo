@@ -19,6 +19,17 @@ def compile_test(kind):
     sample=P(__file__).with_name('first_draw.c').read_text()
     fixture=smoke[i:j]
     if os.getenv('HWND'):
+        gpu=ui/'win/d3d12_win.c'
+        src=gpu.read_text()
+        if 'ensure_draw_pipelines(' in src:
+            src=src.replace('    if (!ensure_draw_pipelines(g->shared, g->quads, qn, tn, in_n) ||', '''    uint64_t lazy_t = now_us();
+    bool ok_lazy=ensure_draw_pipelines(g->shared, g->quads, qn, tn, in_n);
+    uint64_t lazy_us=now_us()-lazy_t;
+    if (!ok_lazy ||''')
+            src=src.replace('    uint64_t t1 = now_us();\\n    if (g->headless'.replace('\\n','\n'),r'''    if(g->frame_ix==6u)printf("LAZY %llu us\n",(unsigned long long)lazy_us);
+    uint64_t t1 = now_us();
+    if (g->headless''')
+            gpu.write_text(src)
         fixture=fixture.replace('UiWinSurface surf = { .kind = UI_WIN_SURFACE_HEADLESS, .hwnd = NULL,',
         '''HWND hwnd = CreateWindowExW(WS_EX_TOOLWINDOW, L"STATIC", L"", WS_POPUP|WS_VISIBLE, 0,0,W,H,NULL,NULL,GetModuleHandleW(NULL),NULL);
         if (!hwnd) return false;
@@ -47,7 +58,7 @@ def measure():
     assert px[0]==px[1] and len(px[0])>5_000_000
     for action in ('all','stroke','vibrancy','triangle','image'):
         observations={k:[] for k in kinds}
-        for it in range(8):
+        for it in range(16 if os.getenv('HWND') else 8):
             for k in kinds[::1 if it%2==0 else -1]:
                 line=trial(k,action)
                 print('FIRST',k,action,it,line)
