@@ -14,6 +14,23 @@ else
     xcodebuild -version
 fi
 case "$1" in
+tauri)
+    cd bench/tauri
+    npm install --prefix "$RUNNER_TEMP/cli" @tauri-apps/cli@2.13.1
+    cli="$RUNNER_TEMP/cli/node_modules/.bin/tauri"
+    if [[ $os == android ]]; then
+        export NDK_HOME=$ANDROID_HOME/ndk/29.0.14206865
+        rustup target add aarch64-linux-android
+        "$cli" android init --ci --skip-targets-install
+        "$cli" android build --ci --apk --target aarch64
+        apk=$(find gen/android -name '*.apk' | head -1)
+    else
+        rustup target add aarch64-apple-ios
+        "$cli" ios init --ci --skip-targets-install
+        "$cli" ios build --ci --no-sign --archive-only --target aarch64
+        app=$(find gen/apple -path '*/Products/Applications/*.app' | head -1)
+    fi
+    ;;
 oneg)
     bash install
     tools/build "$os" release > "$RUNNER_TEMP/build.log" || { tail -25 "$RUNNER_TEMP/build.log"; exit 1; }
