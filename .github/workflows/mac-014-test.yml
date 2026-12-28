@@ -1,0 +1,31 @@
+name: Validate Messages macOS kit
+on:
+  push:
+    branches: [bench/mac-messages-014]
+    paths: [.github/workflows/mac-014-test.yml, 'mac-kit/**']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  smoke:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Verified direct MCP host for the disposable runner
+        run: |
+          curl -fsSL --retry 3 https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.86.0/cua-driver-rs-0.86.0-darwin-arm64-cli.tar.gz -o driver.tgz
+          echo "f20933ff954ce638852937a2c5a02bac2a3b9cd73ded3d4c531abdaa83a0b048  driver.tgz" | shasum -a 256 -c -
+          tar xzf driver.tgz --strip-components=1
+          codesign --verify --deep --strict CuaDriver.app
+          echo "$PWD/CuaDriver.app/Contents/MacOS" >> "$GITHUB_PATH"
+      - name: Check background driver protocol
+        run: |
+          bash install
+          bash tools/build macos release examples/messages
+          python3 -u mac-kit/probe.py
