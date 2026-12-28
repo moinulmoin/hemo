@@ -5,8 +5,8 @@ the small Vulkan build and its headers and licenses into your user toolchain.
 Its archive checksum is pinned in `tools/downloads`. No Rust installation
 is needed. An explicit `WGPU_PREFIX` overrides the bundled version.
 
-To build the same dependency from source instead, install rustup, Git,
-binutils and `libclang-19-dev`, then run from the SDK checkout:
+To build the dependency from source instead, install rustup, Git,
+binutils, `libclang-19-dev` and `spirv-tools`, then run from the SDK checkout:
 
 ```sh
 unset WGPU_PREFIX
@@ -22,12 +22,25 @@ immediate abort and no forced unwind tables for wgpu only. This removes Rust
 panic diagnostics and backtraces, not Vulkan driver errors or warning logs.
 The pinned wgpu build includes Vulkan and WGSL.
 
-Release builds use `hemo-wgpu.a` to link an app-local `libwgpu_native.so`
-exporting only the symbols the executable imports. Unused sections are
-discarded. Development builds and prefixes without this archive still copy
-the complete shared library. Rebuild after updating the prefix and keep the
-matching library beside each executable; `patchelf --print-rpath` should
-print `$ORIGIN`.
+Release builds link an app-local `libwgpu_native.so` exporting only the
+symbols the executable imports. Unused sections are discarded. The source
+build also produces `oneg-renderer.a` for the exact Linux renderer and WGSL
+in `oneg-renderer.sha256`. Other renderer revisions and older prefixes use
+the general `hemo-wgpu.a`. Development builds and prefixes without a static
+archive still copy the complete shared library. Rebuild after updating the
+prefix and keep the matching library beside each executable;
+`patchelf --print-rpath` should print `$ORIGIN`.
+
+`patches/linux-wgpu.patch` specializes the pinned wgpu crates, not Blood.
+When building the dependency, `wgpu-shaders.rs` runs Naga's WGSL parser and
+validator, saves wgpu's pipeline interface, and emits a separate SPIR-V 1.3
+module per entry point. Each is checked with `spirv-val` for Vulkan 1.1.
+Runtime checks still cover the exact shader source, required device capability,
+device limits, bindings and pipeline interfaces. The specialized library
+rejects other instance flags and shader sources; it is not a general WebGPU
+library. The renderer uses no indirect calls, timestamp normalization or
+specialization constants. When updating Blood, review those assumptions and
+the resource layouts before updating the renderer hashes in `install-wgpu.sh`.
 
 Linux release builds optimize native C for size and let the linker discard
 unused functions and data. Blood's runtime checks and trap locations remain. After

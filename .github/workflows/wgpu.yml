@@ -21,7 +21,7 @@ jobs:
           WGPU_PREFIX: ${{ runner.temp }}/wgpu
         run: |
           sudo apt-get update
-          sudo apt-get install -y libclang-19-dev
+          sudo apt-get install -y libclang-19-dev spirv-tools
           bash hosts/linux/install-wgpu.sh
           cp "$WGPU_PREFIX/share/licenses/wgpu-native/NOTICES.txt" .
           tar -C "$WGPU_PREFIX" --sort=name --mtime=@0 --owner=0 --group=0 \
