@@ -51,6 +51,7 @@ try:
     call("list_windows", pid=pid)
     call("get_window_state", pid=pid, window_id=wid, include_screenshot=True, include_accessibility_tree=False, display_only=True)
     print("apps", call("list_apps").keys())
+    call("get_window_state", pid=pid, window_id=wid, include_screenshot=False, include_accessibility_tree=True)
 finally:
     if pid:
         os.kill(pid, signal.SIGTERM)

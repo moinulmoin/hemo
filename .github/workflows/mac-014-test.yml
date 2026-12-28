@@ -25,6 +25,8 @@ jobs:
           codesign --verify --deep --strict CuaDriver.app
           echo "$PWD/CuaDriver.app/Contents/MacOS" >> "$GITHUB_PATH"
       - name: Check background driver protocol
+        env:
+          CUA_DRIVER_ALLOW_CAPTURE_CONSENT_ALERT: "1"
         run: |
           bash install
           bash tools/build macos release examples/messages
