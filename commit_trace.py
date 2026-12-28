@@ -29,27 +29,30 @@ def inject():
         s=s[:i]+'\n    PROBE("'+f+'");'+s[i:]
     p.write_text(s)
     tags('text_win.c',[('HRESULT hr = DWriteCreateFactory','scratch')])
+    demand='grow_ring_slot(' in (win/'d3d12_win.c').read_text()
     tags('d3d12_win.c',[
         ('UiGpu *g = calloc','gpu'), ('g->text     = ui_text_create','cpu_arrays'),('g->shared   = shared_acquire','directwrite'),
         ('if (FAILED(hr) || !s->queue || !shared_create_pipelines','device'),
-        ('s->quad_pso     = make_pso','root'), ('s->vibrancy_pso = make_pso','quad'), ('s->tri_pso      = make_pso','vibrancy'),
-        ('s->glyph_pso    = make_pso','tri'), ('s->glyph_ct_pso = make_pso','glyph'), ('s->stroke_pso   = make_pso','glyph_ct'),
-        ('s->image_pso    = make_pso','stroke'), ('s->dcomp_pso    = make_pso_ex','image'),
-        ('// 1. Tightly bounded SRV heap','dcomp'), ('// 2. Fence + command','descriptors'), ('// 3. Persistent triple','fence_allocs'),
-        ('g->ring_gpu = ID3D12Resource','+ring'), ('// 4. R8 2048x2048','images'), ('// 5. Dummy','r8'),
+        ('s->quad_pso     = make_pso','root'), ('s->vibrancy_pso = make_pso','quad'),
+        *([('s->glyph_pso    = make_pso','vibrancy')] if demand else [('s->tri_pso      = make_pso','vibrancy'),('s->glyph_pso    = make_pso','tri')]),
+        ('s->glyph_ct_pso = make_pso','glyph'), ('s->stroke_pso   = make_pso','glyph_ct'),
+        *([('s->dcomp_pso    = make_pso_ex','stroke')] if demand else [('s->image_pso    = make_pso','stroke'), ('s->dcomp_pso    = make_pso_ex','image')]),
+        ('// 1. Tightly bounded SRV heap','dcomp'), ('// 2. Fence + command','descriptors'), ('(void)ID3D12GraphicsCommandList_Close(g->cmd);','+fence_allocs'),
+        *([('g->atlas_rows = 128u;','images'),('    // Slot ri is now GPU-idle','ring')] if demand else [('g->ring_gpu = ID3D12Resource','+ring'), ('// 4. R8 2048x2048','images')]), ('// 5. Dummy','r8'),
         ('return configure_targets(g);','dummy'), ('    return g;','targets'),('uint32_t base_g = shape_layer','pre_shape'),
-        ('uint32_t upload_cn = cn','shaping'), ('// Upload dirty glyph atlas','pre_uploads'), ('if (g->atlas_ct_prev &&','staging'),
+        ('uint32_t upload_cn = cn','shaping'), ('// Upload dirty glyph atlas','pre_uploads'), ('if (grow_ct && !replace_' if demand else 'if (g->atlas_ct_prev &&','staging'),
         ('if (need_r8) {','ct_texture'), ('encode_scene_pass(g, g->cmd, scene_rtv','+encoded'),
         ('HRESULT phr = IDXGISwapChain3_Present','submitted'),('HRESULT phr = IDXGISwapChain3_Present','+presented')])
     p=win/'d3d12_win.c'
     s=p.read_text()
-    i=s.index('    // 8. Record D3D12')
+    i=s.index('    lf->ct_ready = ct_rgba')
     p.write_text(s[:i]+r'''
     if(g->frame_ix==1) {
         uint32_t nv=0;for(uint32_t i=0;i<qn;i++) nv+=g->quads[i].kind==1;
         FILE *out=fopen(getenv("TRACE"),"a");
         fprintf(out,"COUNTS %u %u %u %u %u %u %u %u %u\n",qn,nv,tn,in_n,sn,cn,base_g+ov_g+base_ig+ov_ig,g->surf.kind,g->shared->is_warp);
-        fclose(out);
+''' + (r'''        fprintf(out,"COUNTS R8 %u CT %u ring_capacity %u %u %u %u %u ring_bytes %llu\n",g->atlas_rows,g->atlas_ct_rows,slot->cap[0],slot->cap[1],slot->cap[2],slot->cap[3],slot->cap[4],(unsigned long long)align_up_any(slot->off[4]+slot->cap[4]*sizeof(StrokeInst),RING_ALIGN));
+''' if demand else '')+r'''        fclose(out);
     }
 ''' +s[i:])
 

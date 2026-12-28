@@ -4,6 +4,10 @@ from pathlib import Path as P
 root=P(__file__).resolve().parent
 
 def instrument():
+    if os.getenv('ALLOCATION_LADDER'):
+        import commit_trace
+        commit_trace.inject()
+        return
     gpu=P('../pkg/ui/win/d3d12_win.c')
     text=gpu.read_text()
     needle='HRESULT phr = IDXGISwapChain3_Present(g->swapchain, 1u, 0u);'
