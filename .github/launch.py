@@ -11,8 +11,11 @@ def run(*args):
     return subprocess.check_output(args, stderr=subprocess.DEVNULL, timeout=20).decode().strip()
 
 def screen():
-    cmd = host+['io','booted','screenshot','--type=png','-'] if ios else ['adb','exec-out','screencap','-p']
-    return Image.open(io.BytesIO(subprocess.check_output(cmd, stderr=subprocess.DEVNULL))).convert('RGB')
+    if ios:
+        run(*host,'io','booted','screenshot','frame.png')
+        return Image.open('frame.png').convert('RGB')
+    cmd = ['adb','exec-out','screencap','-p']
+    return Image.open(io.BytesIO(subprocess.check_output(cmd, stderr=subprocess.DEVNULL,timeout=10))).convert('RGB')
 
 def tap(x,y):
     if ios:
@@ -96,6 +99,12 @@ for trial in range(-1,0 if os.getenv("PROBE") else 9):
                 tap(x,y)
                 time.sleep(2)
                 listing=screen()
+                if ios and name=='tauri' and diff(crop(editor),crop(listing)) < 1:
+                    y=36
+                    apps[name][2:5]=[36,36,96]
+                    tap(x,y)
+                    time.sleep(1)
+                    listing=screen()
                 listing.save(out/f'{name}-list.png')
                 stop()
                 refs[name]=crop(editor),crop(listing)

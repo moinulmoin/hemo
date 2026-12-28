@@ -7,8 +7,7 @@ permissions:
   actions: read
 jobs:
   apple:
-    if: false
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 17
     steps:
       - uses: actions/checkout@v4
@@ -20,7 +19,7 @@ jobs:
           run-id: 52288630312
           pattern: sim-*
           path: inputs
-      - run: PROBE=1 bash .github/sim.sh
+      - run: bash .github/sim.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -28,6 +27,7 @@ jobs:
           path: output
           retention-days: 1
   android:
+    if: false
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
