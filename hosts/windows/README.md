@@ -144,3 +144,8 @@ before replacing the descriptor. The GPU copies the previous texture before
 applying dirty rows; the old texture lives through that upload fence. Only
 ClearType draws rescale vertical UVs, including on shader replay. Retire
 these patches when Blood grows the atlases.
+
+`patches/windows-demand.patch` allocates each frame's D3D12 upload slot on
+first use and grows its sections only after that slot's fence completes.
+The device shares triangle, stroke, vibrancy and image pipelines on demand.
+Retire this patch when Blood handles these resources lazily.
