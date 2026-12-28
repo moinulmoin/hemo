@@ -1,0 +1,71 @@
+--- a/pkg/ui/mac/metal_mac.m
++++ b/pkg/ui/mac/metal_mac.m
+@@ -2570,11 +2570,18 @@
+-// No atlas allocation in windows without text. The private texture is cleared
+-// to zero on the GPU before first use and after each atlas reset so
+-// uninitialized 1 px gutters cannot bleed along glyph edges.
++static void zero_new_glyph_atlas(id<MTLTexture> tex, NSUInteger bpp) {
++    static uint8_t zeros[65536];
++    NSUInteger stride = tex.width * bpp;
++    NSUInteger rows = sizeof(zeros) / stride;
++    for (NSUInteger y = 0; y < tex.height; y += rows) {
++        [tex replaceRegion:MTLRegionMake2D(0, y, tex.width, MIN(rows, tex.height - y))
++               mipmapLevel:0 withBytes:zeros bytesPerRow:stride];
++    }
++}
++
+ static bool ensure_glyph_atlas(UiMetal *m) {
+     if (m->atlas_tex) return true;
+     MTLTextureDescriptor *ad = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR8Unorm width:ATLAS_SIZE height:ATLAS_SIZE mipmapped:NO];
+     ad.usage = MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget;
+-    ad.storageMode = MTLStorageModePrivate;
++    ad.storageMode = !m->headless && m->device.hasUnifiedMemory ? MTLStorageModeShared : MTLStorageModePrivate;
+     id<MTLTexture> atlas = [m->device newTextureWithDescriptor:ad];
+     MTLTextureDescriptor *fd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR8Unorm width:16 height:24 mipmapped:NO];
+     fd.usage = MTLTextureUsageShaderRead;
+@@ -2599,7 +2606,7 @@
+                                                                                  height:COLOR_ATLAS_SIZE
+                                                                               mipmapped:NO];
+     ad.usage = MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget;
+-    ad.storageMode = MTLStorageModePrivate;
++    ad.storageMode = m->atlas_tex.storageMode;
+ #ifdef UI_METAL_TEST
+     m->test_color_atlas_attempts++;
+     id<MTLTexture> atlas = m->test_fail_color_atlas
+@@ -6261,6 +6268,7 @@
+         // Each shaped run appends at most one clip. Even unclipped strokes
+         // and triangles require a bound clip buffer for their fragment shader.
+         uint64_t clip_slots = (uint64_t)fb_cn + icon_count + run_count;
++        bool fresh_atlases = !m->atlas_tex && !m->color_atlas_tex;
+         if (!clip_slots && (quad_count || sidebar || image_count || tri_count || sn)) clip_slots = 1;
+         if (!reserve_instances(m, &slot->quads, (uint64_t)quad_count + sidebar, sizeof(QuadInst), 1024) ||
+             !reserve_instances(m, &slot->tris, tri_count, sizeof(TriInst), 256) ||
+@@ -6643,6 +6651,19 @@
+             if (tracing) trace_finish_drop(m, use_offscreen, sync_transaction, t_tr0, t_tr_dr, 0uLL, TRACE_PH_ENCODE, gn, &tf);
+             return drop_frame(m);
+         }
++        bool direct = fresh_atlases && m->glyph_blit_n && !m->icon_atlas_prev && !m->icon_upload_n &&
++                      m->atlas_tex.storageMode == MTLStorageModeShared;
++        if (direct) {
++            zero_new_glyph_atlas(m->atlas_tex, 1);
++            if (m->color_atlas_tex) zero_new_glyph_atlas(m->color_atlas_tex, 4);
++            for (uint32_t i = 0; i < m->glyph_blit_n; i++) {
++                GlyphBlit g = m->glyph_blits[i];
++                id<MTLTexture> tex = g.color ? m->color_atlas_tex : m->atlas_tex;
++                [tex replaceRegion:MTLRegionMake2D(g.x, g.y, g.w, g.h) mipmapLevel:0
++                         withBytes:m->glyph_stage_dst + g.off bytesPerRow:g.w * (g.color ? 4u : 1u)];
++            }
++            m->atlas_needs_clear = m->color_atlas_needs_clear = false;
++        }
+         bool atlas_cleared = false;
+         if (m->atlas_needs_clear && m->atlas_tex) {
+             MTLRenderPassDescriptor *cpd = [MTLRenderPassDescriptor renderPassDescriptor];
+@@ -6673,7 +6694,7 @@
+             [cenc endEncoding];
+             color_atlas_cleared = true;
+         }
+-        if (m->icon_atlas_prev || m->icon_upload_n > 0 || m->glyph_blit_n > 0) {
++        if (!direct && (m->icon_atlas_prev || m->icon_upload_n > 0 || m->glyph_blit_n > 0)) {
+             id<MTLBlitCommandEncoder> blit = [cb blitCommandEncoder];
+             if (!blit) {
+                 if (tracing) trace_finish_drop(m, use_offscreen, sync_transaction, t_tr0, t_tr_dr, 0uLL, TRACE_PH_ENCODE, gn, &tf);
