@@ -1,4 +1,4 @@
-import os, sys
+import os, sys, subprocess
 from pathlib import Path
 
 def sub(path, a, b):
@@ -52,8 +52,10 @@ void android_mark(int stage) {
     sys.exit()
 
 root=Path(sys.argv[1])
+if os.environ["RUN"]=="editor":
+    subprocess.run(['patch','-d',root.parents[2],'-p1','-i',str(Path(__file__).parent/'editor.patch')],check=True)
 view=root/'java/org/bloodlang/ui/BloodView.java'
-at(view,'final BloodEditor editor;',jm)
+at(view,'private static native byte[] editorState(long token);',jm)
 point(view,'editor = new BloodEditor(this);','newEditor')
 point(view,'editor = new BloodEditor(this);','hasEditor',True)
 point(view,'super.onAttachedToWindow();','attached')

@@ -12,7 +12,7 @@ def snap(name):
     im.save(out/(name+'.png'))
     return im
 
-names=['base','aarch64','demand','x86_64']
+names=['base','aarch64','renderx86_64','editor','x86_64','renderaarch64']
 for name in names:
     print(name,re.findall(r'primaryCpuAbi=\S+',sh('dumpsys','package','org.launch.'+name)))
 rows=[]
@@ -36,6 +36,8 @@ for n in range(-1,6):
             raise ValueError('missing present')
         t={'start':float(result.splitlines()[0])*1000}
         for stage,instant in re.findall(r'OTrace\s*:\s*(\w+) (\d+)',log):
+            if name.startswith("render") and stage in t:
+                stage += "2" if stage+"2" not in t else "3"
             t.setdefault(stage,int(instant)/1e6)
         info=sh('dumpsys','meminfo',pkg)
         (out/(suffix+'.mem')).write_text(info)
@@ -44,7 +46,7 @@ for n in range(-1,6):
         am=int(re.search(r'TotalTime: (\d+)',result)[1])
         if n==-1:
             im=snap(name)
-            if name in ('base','demand'):
+            if name in ('base','editor'):
                 sh('input','tap','86','106')
                 time.sleep(1)
                 snap(name+'-list')
@@ -61,6 +63,6 @@ for n in range(-1,6):
 for name in names:
     print(name,{key:statistics.median(r[key] for r in rows if r['app']==name) for key in ['am','ms','pss','rss']})
 for suffix in ['', '-list']:
-    a,b=[Image.open(out/(n+suffix+'.png')).crop((0,55,720,1360)) for n in ['base','demand']]
+    a,b=[Image.open(out/(n+suffix+'.png')).crop((0,55,720,1360)) for n in ['base','editor']]
     print(suffix,ImageChops.difference(a,b).getbbox())
     assert ImageChops.difference(a,b).getbbox() is None

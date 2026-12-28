@@ -20,6 +20,13 @@ keytool -genkeypair -alias sample -keystore "$ANDROID_KEYSTORE" -storepass:env A
 J="$ANDROID_HOME/platforms/android-35/android.jar"
 export DIAG="$PWD/.github/launch"
 export OUT="$PWD/apks"
+python3 "$DIAG/trace.py"
+for run in editor base; do
+    export RUN="$run"
+    tools/build android release examples/notes
+    cp .oneg/android/release/notes/view.apk "apks/$run.apk"
+done
+renderer="$PWD/.oneg/android/release/pkg/ui/android/host"
 mkdir "$RUNNER_TEMP/minimal"
 cp hosts/android/{AndroidManifest.xml,manifest.py} "$RUNNER_TEMP/minimal"
 (
@@ -27,27 +34,26 @@ cp hosts/android/{AndroidManifest.xml,manifest.py} "$RUNNER_TEMP/minimal"
     mkdir classes
     javac -source 17 -target 17 -cp "$J" -d classes "$DIAG/Main.java"
     d8 --lib "$J" --min-api 28 --output . $(find classes -name '*.class')
-    for arch in aarch64 x86_64; do
+    for target in aarch64 x86_64 renderaarch64 renderx86_64; do
+        arch=${target#render}
         abi=$arch
         if [[ $arch == aarch64 ]]; then abi=arm64-v8a; fi
         mkdir -p lib/"$abi"
-        "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/$arch-linux-android28-clang" -Oz -shared -fPIC -s -Wl,-z,max-page-size=16384 "$DIAG/clear.c" -lvulkan -landroid -llog -o lib/"$abi"/libnotes.so
-        APP_MODE=release APP_ID="org.launch.$arch" python3 manifest.py
+        sources=("$DIAG/clear.c" -lvulkan)
+        if [[ $target != "$arch" ]]; then
+            sources=("$DIAG/render.c" -I"$renderer" "$renderer"/{vulkan_android,vulkan_text_android,text_android,text_atlas_android}.c -lm -ldl)
+        fi
+        "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/$arch-linux-android28-clang" -std=c23 -Oz -shared -fPIC -s -Wl,-z,max-page-size=16384 -Wl,--no-undefined "${sources[@]}" -landroid -llog -o lib/"$abi"/libnotes.so
+        APP_MODE=release APP_ID="org.launch.$target" python3 manifest.py
         aapt2 link -o u.apk --manifest AndroidManifest.xml -I "$J"
         zip -q u.apk classes.dex
         zip -q -0 u.apk lib/"$abi"/libnotes.so
         zipalign -P 16 -f 4 u.apk a.apk
-        apksigner sign --ks "$ANDROID_KEYSTORE" --ks-key-alias sample --ks-pass env:ANDROID_STORE_PASSWORD --out "$OUT/$arch.apk" a.apk
-        apksigner verify "$OUT/$arch.apk"
-        zipalign -c -P 16 4 "$OUT/$arch.apk"
+        apksigner sign --ks "$ANDROID_KEYSTORE" --ks-key-alias sample --ks-pass env:ANDROID_STORE_PASSWORD --out "$OUT/$target.apk" a.apk
+        apksigner verify "$OUT/$target.apk"
+        zipalign -c -P 16 4 "$OUT/$target.apk"
     done
 )
-python3 "$DIAG/trace.py"
-for run in base demand; do
-    export RUN="$run"
-    tools/build android release examples/notes
-    cp .oneg/android/release/notes/view.apk "apks/$run.apk"
-done
 for _ in {1..180}; do
     kill -0 "$pid"
     if [[ $(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true) == 1 ]]; then
