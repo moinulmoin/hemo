@@ -4,11 +4,13 @@ cp hosts/ios/Apple.m "$APP_DEST/"
 cd "$APP_DEST"
 printf 'namespace %s\nfn app_title() -> str { "%s" }\n' "$APP_NAMESPACE" "$APP_NAME" > meta.blood
 if [[ $APP_MODE == dev ]]; then
+    printf 'fn apple_dev() -> bool { true }\n' >> meta.blood
     cp "$root/hosts/ios/Agent.h" .
     printf '#define APP_DEV 1\n' > Dev.m
     cat Apple.m >> Dev.m
     mv Dev.m Apple.m
 else
+    printf 'fn apple_dev() -> bool { false }\n' >> meta.blood
     printf 'fn agent_resolve(_s: State, _id: ui.Id) -> str { "" }\n' >> meta.blood
 fi
 if [[ -n ${APP_HOT_HOST:-} ]]; then

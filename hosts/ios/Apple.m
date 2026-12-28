@@ -228,9 +228,9 @@ void apple_node(uint64_t uid, const uint8_t *key, uint64_t k, const uint8_t *p, 
                 float fx, float fy, float fw, float fh, bool focused) {
     bounds = CGRectMake(x,y,w,h);
     label = string(p,n);
-    NSString *fieldValue = string(vp,vn);
     sceneFocused = focused;
 #ifdef APP_DEV
+    NSString *fieldValue = string(vp,vn);
     [nodes addObject:[@{@"id":string(key,k), @"uid":@(uid), @"name":label, @"value":fieldValue, @"role":@(role),
         @"x":@(CGRectGetMidX(bounds)), @"y":@(CGRectGetMidY(bounds)),
         @"w":@(bounds.size.width), @"h":@(bounds.size.height),
