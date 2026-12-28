@@ -29,6 +29,12 @@ the complete shared library. Rebuild after updating the prefix and keep the
 matching library beside each executable; `patchelf --print-rpath` should
 print `$ORIGIN`.
 
+Linux release builds optimize native C for size and let the linker discard
+unused functions and data. Blood's `--strip-blame` keeps runtime checks but
+omits detailed trap locations; use a dev build to diagnose failures. After
+linking, the release app directory contains only the executable and its wgpu
+library, not generated copies of the app and host sources.
+
 `tools/cli build --target linux --package` creates a type-2 AppImage using
 the descriptor's PNG icon or a default SVG. The runtime download is verified;
 set `APPIMAGE_RUNTIME` to a local copy with the same checksum for offline

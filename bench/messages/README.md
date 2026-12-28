@@ -65,8 +65,8 @@ scales wheel events per 60 Hz step to make every app travel 200 pt per step
 Download size for ONeg on macOS is the `Messages.app` bundle. The release
 folder also contains `Messages.dmg` and generated sources, which are not part
 of the installed app and are not counted. On Linux the ONeg release output
-folder is measured as built (it includes the generated sources, about 22 KB
-compressed).
+folder is measured as built. Older builds also left generated sources there
+(about 22 KB compressed).
 
 ## Prerequisites
 
@@ -552,8 +552,7 @@ bytes and MB (`1e6` bytes) are stored in the JSON and per-app metadata. OS
 provided runtimes (WebView2, WKWebView, WebKitGTK, system libraries) are not
 included because only the app folder/binary is archived; Tauri's download
 excludes the OS web engine, Electron bundles Chromium and Flutter bundles its
-engine. Build leftovers inside the measured folder (e.g. ONeg's generated
-sources in the Linux release directory, about 22 KB compressed) are included.
+engine. Build leftovers inside the measured folder are included.
 
 ## Running prebuilt apps with `--prebuilt`
 

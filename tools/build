@@ -79,6 +79,7 @@ flags=(--dev)
 if [[ $mode == release ]]; then
     export BLOOD_CC="$root/hosts/linux/clang-oneg"
     flags=(--opt z --lto full)
+    if [[ $target == linux ]]; then flags+=(--strip-blame); fi
 else
     export LIBRARY_PATH="$WGPU_PREFIX/lib${LIBRARY_PATH:+:$LIBRARY_PATH}"
 fi
