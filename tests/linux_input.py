@@ -510,6 +510,13 @@ def check_atspi(scale):
         assert sel == (expected_home, expected_end) and text.getText(*sel) == content[expected_home:expected_end], (
             "AT-SPI shift+Home selection", scale, sel, (expected_home, expected_end))
         assert obj.getState().contains(pyatspi.STATE_FOCUSED), ("AT-SPI shift+Home focus", scale)
+        keys("ctrl+Home")
+        keys("shift+Down")
+        keys("shift+End")
+        assert tuple(text.getSelection(0)) == (0, expected_end), ("cross-row selection", scale)
+        keys("ctrl+c")
+        copied = check_output(["xclip", "-selection", "clipboard", "-o"], text=True, timeout=5)
+        assert copied == content[:expected_end], ("cross-row copy", scale, repr(copied))
         print("passed atspi scale", int(scale), "row", (expected_home, expected_end), flush=True)
     finally:
         close_app(run)

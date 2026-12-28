@@ -51,9 +51,9 @@ new file mode 100644
 +    if (active) {
 +        if (editing && editing != host) {
 +            if (ime_active) ibus_input_context_focus_out(ic);
-+            editing = 0;
++            ime_active = false;
 +        }
-+        if (!editing) editing = host;
++        editing = host;
 +        if (!ime_active) {
 +            ime_active = true;
 +            ibus_input_context_focus_in(ic);

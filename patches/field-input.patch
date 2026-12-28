@@ -257,7 +257,7 @@ diff --git a/pkg/ui/slab/field.blood b/pkg/ui/slab/field.blood
 +                } else { false }
 +                let stale = owner_here && !own_ime && !same_value
 +                let canceled = if stale {
-+                    let a = w.eph.clear_preedit()
++                    let a = w.eph.cancel_preedit()
 +                    let b = w.eph.clear_ime_owner()
 +                    a || b
 +                } else if w.eph.preedit is .Some(p) && p.field == id && !own_ime && !owner_here {
@@ -293,7 +293,7 @@ diff --git a/pkg/ui/slab/field.blood b/pkg/ui/slab/field.blood
  /// if the same focused owner remains active.
  fn finish_field_change<Msg>(mut w: ui.Scene<Msg>, field: ui.Id, operation: ui.FieldOperation,
      owner_before: ui.authority.Owner, prev_decl: Option<DeclaredSelection>) {
-+    if w.eph.ime_edit_field == field { w.eph.ime_edit_field = ui.Id.none() }
++    w.eph.ime_edit_field = ui.Id.none(); w.eph.ime_commit_group = ui.Id.none()
      if w.eph.focus != field || field_owner(w, field) != owner_before { return }
      if current_field(w, field) is .Some(fresh) {
          if !(fresh.kind is .SingleLine) || fresh.read_only { return }
@@ -445,8 +445,8 @@ diff --git a/pkg/ui/slab/field.blood b/pkg/ui/slab/field.blood
 -    CommitPrep { pending: move pending, had }
 +    if !(op is ui.FieldOperation.Commit) { let _ = flush_deferred_selection(mut w) }
 +    let sel = ui.FieldSelection { anchor: o.anchor, caret: o.caret }
-+    if o.field == w.eph.focus { w.eph.ime_edit_field = o.field }
-+    w.eph.ime_commit_group = f.ime_group
++    if op is ui.FieldOperation.Commit && o.field == w.eph.focus { w.eph.ime_edit_field = o.field }
++    if op is ui.FieldOperation.Commit { w.eph.ime_commit_group = f.ime_group }
 +    let pending = field_change_at(w, o.field, op, move clean, sel, f.text_rev)
 +    CommitPrep { pending: .Some(pending), had }
  }

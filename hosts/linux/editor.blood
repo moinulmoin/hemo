@@ -332,7 +332,7 @@ fn splice(mut e: Editor, index: u64, sel: ui.FieldSelection, text: str, mut cmds
 }
 fn absolute_selection(e: Editor, i: u64, sel: ui.FieldSelection) -> ui.FieldSelection {
     let r = e.rows[i]
-    if active_row(e) == i && local_offset(r, e.selection.anchor) == sel.anchor &&
+    if r.start <= e.selection.caret && e.selection.caret <= r.end && local_offset(r, e.selection.anchor) == sel.anchor &&
         local_offset(r, e.selection.caret) == sel.caret { return e.selection }
     ui.FieldSelection { anchor: r.start + sel.anchor, caret: r.start + sel.caret }
 }
