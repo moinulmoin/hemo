@@ -36,7 +36,7 @@ if len(sys.argv)==1:
     point(m,'view = new BloodView(this);','hasView',True)
     point(m,'setContentView(frame);','content')
     point(m,'setContentView(frame);','created',True)
-    at('hosts/android/buildview.sh','python3 manifest.py','export APP_ID="org.launch.$RUN"\npython3 "$DIAG/trace.py" "$U/android"')
+    at('hosts/android/buildview.sh','cp -r "$U"/android/{host,AndroidApp.h} android/','export APP_ID="org.launch.$RUN"\npython3 "$DIAG/trace.py" "$U/android"')
     at('hosts/android/files.c','#include <jni.h>',mark+'''
 void android_mark(int stage) {
     mark(stage == 1 ? "data" : stage == 2 ? "init" : "initialized");
@@ -61,6 +61,8 @@ point(view,'editor = new BloodEditor(this);','hasEditor',True)
 point(view,'super.onAttachedToWindow();','attached')
 point(view,'@Override public void surfaceChanged(SurfaceHolder holder, int format, int w, int h) {','surface',True)
 point(view,'openHintSession(appContext);','opened')
+point(view,'configured = window(token, surface, w, h, d);','window')
+point(view,'configured = window(token, surface, w, h, d);','configured',True)
 point(view,'flags = rendered ? tick(ns, live) : 0;','tick')
 point(view,'editor.sync(state, density, font, mediumFont);','sync')
 at(view,'editor.sync(state, density, font, mediumFont);','mark(state == null ? "noedit" : "edit");',True)
@@ -69,10 +71,17 @@ tx=root/'host/vulkan_text_android.c'
 at(vk,'#include "vulkan_text_android.h"',mark)
 at(tx,'#include "vulkan_text_android.h"',mark)
 point(vk,'if (!vk_load_global(r) || !vk_create_instance(r) || !vk_load_instance(r) ||','vk')
+sub(vk,'if (!vk_load_global(r) || !vk_create_instance(r) || !vk_load_instance(r) ||','''if (!vk_load_global(r)) goto fail;
+    mark("global");
+    if (!vk_create_instance(r)) goto fail;
+    mark("instance");
+    if (!vk_load_instance(r) ||''')
 point(vk,'const float prio = 1.0f;','picked')
 point(vk,'if (!vk_create_frames(r) || !vk_create_pixel_sets(r)) goto fail;','device')
 point(vk,'if (!vk_recreate_swapchain(r)) goto fail;','swap')
 point(vk,'if (!vk_ensure_pipeline(r, fmt.view_format)) goto fail;','quad')
+point(vk,'if (!vk_wait_all_acquire_fences(r)) return false;\n    VkResult wait_rc = r->vk.DeviceWaitIdle(r->device);','waiting')
+point(vk,'rc = r->vk.CreateSwapchainKHR(r->device, &sci, NULL, &sc_tmp);','createSwap')
 point(vk,'if (!vk_ensure_pipeline(r, fmt.view_format)) goto fail;','quadDone',True)
 point(vk,'if (!vk_recreate_swapchain(r)) goto fail;','swapped',True)
 point(vk,'JavaVM *vm = vk_copy_jvm();','cardDone')

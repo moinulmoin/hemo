@@ -12,7 +12,7 @@ def snap(name):
     im.save(out/(name+'.png'))
     return im
 
-names=['base','aarch64','renderx86_64','editor','x86_64','renderaarch64']
+names=['base','aarch64','renderx86_64','editor','x86_64','renderaarch64','demand']
 for name in names:
     print(name,re.findall(r'primaryCpuAbi=\S+',sh('dumpsys','package','org.launch.'+name)))
 rows=[]
@@ -46,7 +46,7 @@ for n in range(-1,6):
         am=int(re.search(r'TotalTime: (\d+)',result)[1])
         if n==-1:
             im=snap(name)
-            if name in ('base','editor'):
+            if name in ('base','editor','demand'):
                 sh('input','tap','86','106')
                 time.sleep(1)
                 snap(name+'-list')

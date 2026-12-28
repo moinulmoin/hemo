@@ -21,9 +21,10 @@ J="$ANDROID_HOME/platforms/android-35/android.jar"
 export DIAG="$PWD/.github/launch"
 export OUT="$PWD/apks"
 python3 "$DIAG/trace.py"
-for run in editor base; do
+for run in editor demand base; do
     export RUN="$run"
     tools/build android release examples/notes
+    grep -q OTrace .oneg/android/release/notes/android/host/vulkan_android.c
     cp .oneg/android/release/notes/view.apk "apks/$run.apk"
 done
 renderer="$PWD/.oneg/android/release/pkg/ui/android/host"
