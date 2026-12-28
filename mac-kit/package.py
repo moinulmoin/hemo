@@ -23,20 +23,25 @@ def symbols(p):
         f.seek(16)
         count, = struct.unpack("<I", f.read(4))
         f.seek(32)
-        local = debug = 0
+        local = debug = strip_markers = 0
         for _ in range(count):
             pos = f.tell()
             cmd, length = struct.unpack("<II", f.read(8))
             if cmd == 2:
-                offset, n = struct.unpack("<II", f.read(8))
+                offset, n, strings, _ = struct.unpack("<IIII", f.read(16))
                 f.seek(offset)
-                for typ in f.read(16 * n)[4::16]:
+                for index, typ, sect, desc, value in struct.iter_unpack("<IBBHQ", f.read(16 * n)):
+                    if typ == 0x3c and sect == desc == 0 and value == 0x5614542:
+                        f.seek(strings + index)
+                        if f.read(15) == b"radr://5614542\0":
+                            strip_markers += 1
+                            continue
                     debug += bool(typ & 0xe0)
                     local += not typ & 1
             if cmd == 25:
                 assert f.read(16).rstrip(b"\x00") != b"__DWARF", p
             f.seek(pos + length)
-    return dict(local=local, debug=debug)
+    return dict(local=local, debug=debug, strip_markers=strip_markers)
 
 
 def entitlements(app):
@@ -81,6 +86,11 @@ def prepare(app, name):
             shutil.copy2(license, resources)
     if name == "oneg":
         assert b"APP_AGENT_TOKEN" not in (app / "Contents/MacOS/Messages").read_bytes()
+    if name == "flutter":
+        old = resources / "Assets.car"
+        assets = json.loads(run("xcrun", "assetutil", "--info", old))
+        assert all(a.get("Name", "AppIcon") == "AppIcon" or a["Name"].startswith("ZZZZPackedAsset-") for a in assets)
+        old.unlink()
     entries = []
     for p in sorted(app.rglob("*"), key=lambda f: -len(f.parts)):
         if p.is_symlink():
@@ -104,7 +114,7 @@ def prepare(app, name):
             run("strip", "-S", "-x", p)
         sign(p, original)
         after = symbols(p)
-        assert not after["debug"] and run("lipo", "-archs", p) == "arm64"
+        assert not after["debug"] and run("lipo", "-archs", p) == "arm64", (p, after)
         entries.append(dict(path=str(p.relative_to(app)), original_archs=archs,
                             before=before, after=after, arch="arm64"))
     assert entries
