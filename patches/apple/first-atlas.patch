@@ -1,9 +1,6 @@
 --- a/pkg/ui/mac/metal_mac.m
 +++ b/pkg/ui/mac/metal_mac.m
-@@ -2567,14 +2567,21 @@
-     return NULL;
- }
- 
+@@ -2570,11 +2570,18 @@
 -// No atlas allocation in windows without text. The private texture is cleared
 -// to zero on the GPU before first use and after each atlas reset so
 -// uninitialized 1 px gutters cannot bleed along glyph edges.
