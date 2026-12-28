@@ -134,23 +134,22 @@ change text. The app follows Windows app theme; the system scrollbar may
 remain light. The composition host workaround is pinned in
 `patches/SHA256SUMS`; remove with upstream multiline support (blood#2249).
 
-`patches/windows-atlas.patch` keeps the 2048 × 2048 grayscale GPU texture and
-triple buffering. The CPU copies of the grayscale and ClearType glyph
-atlases start at 128 rows and grow with the glyphs. D3D12 upload buffers
+`patches/windows-atlas.patch` starts the CPU copies of the grayscale and
+ClearType glyph atlases at 128 rows and grows them with the glyphs. D3D12 upload buffers
 grow to fit the dirty rows only, after the previous upload fence completes.
 `patches/windows-cleartype.patch` starts the companion GPU texture at 128 rows
 and doubles as needed. Growth waits for the last frame, not just the last upload,
 before replacing the descriptor. The GPU copies the previous texture before
 applying dirty rows; the old texture lives through that upload fence.
-`patches/windows-gray.patch` applies the same rule to the R8 texture, keeping
-a row for the glyph gutter. Text and icon draws rescale vertical UVs for the
+`patches/windows-gray.patch` grows the R8 texture to match the CPU atlas,
+including the glyph gutter. Text and icon draws rescale vertical UVs for the
 texture actually sampled, including on shader replay. Retire these patches
 when Blood grows the atlases.
 
 `patches/windows-demand.patch` allocates each frame's D3D12 upload slot on
 first use and grows its sections only after that slot's fence completes.
-Triangle scratch and shared triangle, vibrancy and image pipelines are created
-on first use. Stroke stays eager to avoid a first-draw stall on WARP.
+Triangle scratch and shared triangle and image pipelines are created on first
+use. Stroke and vibrancy stay eager to avoid first-draw stalls on WARP.
 Retire this patch when Blood handles these resources lazily.
 
 `patches/windows-frame.patch` starts Blood's frame vectors empty; its existing

@@ -1,20 +1,20 @@
 --- a/pkg/ui/win/d3d12_win.c
 +++ b/pkg/ui/win/d3d12_win.c
-@@ -784,4 +784,6 @@
+@@ -781,4 +781,6 @@
 
      ID3D12Resource             *atlas_tex;
 +    ID3D12Resource             *atlas_prev;
 +    uint32_t                    atlas_rows;
      ID3D12Resource             *atlas_upload;
      uint8_t                    *atlas_upload_ptr;
-@@ -1485,4 +1487,6 @@
+@@ -1482,4 +1484,6 @@
      COM_RELEASE(g->atlas_upload);
      COM_RELEASE(g->atlas_tex);
 +    COM_RELEASE(g->atlas_prev);
 +    g->atlas_rows = 0u;
      for (uint32_t i = 0u; i < RING_COUNT; i++) {
          if (g->ring[i].buf) ID3D12Resource_Unmap(g->ring[i].buf, 0u, NULL);
-@@ -1613,6 +1617,6 @@
+@@ -1610,6 +1614,6 @@
      g->image_short_reported = false;
 
 -    // 4. R8 2048x2048 glyph atlas texture + upload buffer.
@@ -23,7 +23,7 @@
 +    g->atlas_tex = create_tex2d(dev, UI_ATLAS_DIM, g->atlas_rows, DXGI_FORMAT_R8_UNORM, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, NULL);
      if (!g->atlas_tex) return false;
      write_tex_srv(dev, g->atlas_tex, DXGI_FORMAT_R8_UNORM, srv_cpu(g, SRV_SLOT_ATLAS));
-@@ -1688,17 +1692,33 @@
+@@ -1685,17 +1689,33 @@
  }
 
 -static bool replace_ct_atlas_gpu(UiGpu *g, uint32_t need) {
@@ -63,14 +63,14 @@
 +    ID3D12GraphicsCommandList_CopyTextureRegion(g->cmd, dst, 0u, 0u, 0u, &old, NULL);
  }
 
-@@ -2687,5 +2707,5 @@
+@@ -2684,5 +2704,5 @@
  }
 
 -static blood_f16x2 scale_ct_v(blood_f16x2 uv, float scale) {
 +static blood_f16x2 scale_atlas_v(blood_f16x2 uv, float scale) {
      uint16_t bits[2];
      memcpy(bits, &uv, sizeof(bits));
-@@ -2731,11 +2751,13 @@
+@@ -2728,11 +2748,13 @@
      GlyphInst *dst = (GlyphInst *)(slot->ptr + slot->off[SLOT_GLYPH]);
      uint32_t i = 0u;
 -    if (use_ct && g->atlas_ct_rows < UI_ATLAS_DIM) {
@@ -90,10 +90,10 @@
 +                glyph.uv_size = scale_atlas_v(glyph.uv_size, scale);
              }
              dst[i] = glyph;
-@@ -3571,11 +3593,18 @@
+@@ -3568,11 +3590,18 @@
      bool need_ct = ct_rgba && ui_text_take_dirty_rgba(g->text, &cy0, &cy1) && cy1 > cy0;
      bool grow_ct = need_ct && cy1 > g->atlas_ct_rows;
-+    uint32_t gray_rows = dy1 < UI_ATLAS_DIM ? dy1 + 1u : dy1;
++    uint32_t gray_rows = need_r8 ? ui_text_atlas_rows(g->text) : 0u;
 +    bool grow_r8 = need_r8 && gray_rows > g->atlas_rows;
 +    if ((g->atlas_prev || g->atlas_ct_prev) && ID3D12Fence_GetCompletedValue(g->fence) >= g->atlas_fence) {
 +        COM_RELEASE(g->atlas_prev);
@@ -111,7 +111,7 @@
 +            (grow_r8 && !replace_atlas_gpu(g, gray_rows, false))) {
              if (need_r8) ui_text_mark_dirty_range(g->text, dy0, dy1);
              if (need_ct) ui_text_mark_dirty_rgba_range(g->text, cy0, cy1);
-@@ -3587,8 +3616,5 @@
+@@ -3584,8 +3613,5 @@
          }
      }
 -    if (g->atlas_ct_prev && ID3D12Fence_GetCompletedValue(g->fence) >= g->atlas_fence) {
@@ -121,13 +121,13 @@
 +    if (grow_ct && !replace_atlas_gpu(g, cy1, true)) {
          ui_text_mark_dirty_rgba_range(g->text, cy0, cy1);
          need_ct = false;
-@@ -3604,4 +3630,5 @@
+@@ -3601,4 +3627,5 @@
              .SubresourceIndex = 0u,
          };
 +        if (grow_r8) copy_old_atlas(g, &dst_loc, g->atlas_prev);
          D3D12_TEXTURE_COPY_LOCATION src_loc = {
              .pResource = g->atlas_upload,
-@@ -3631,10 +3658,5 @@
+@@ -3628,10 +3655,5 @@
              .SubresourceIndex = 0u,
          };
 -        if (grow_ct && g->atlas_ct_prev) {
@@ -139,10 +139,29 @@
 +        if (grow_ct && g->atlas_ct_prev) copy_old_atlas(g, &dst_loc, g->atlas_ct_prev);
          D3D12_TEXTURE_COPY_LOCATION src_loc = {
              .pResource = g->atlas_ct_upload,
-@@ -3722,5 +3744,5 @@
+@@ -3719,5 +3741,5 @@
 
      if (FAILED(ID3D12GraphicsCommandList_Close(g->cmd))) {
 -        if (need_r8) ui_text_mark_dirty_range(g->text, dy0, dy1);
 +        if (need_r8) ui_text_mark_dirty_range(g->text, grow_r8 ? 0u : dy0, dy1);
          if (need_ct) ui_text_mark_dirty_rgba_range(g->text, grow_ct ? 0u : cy0, cy1);
          g->target_state = prev_target_state;
+--- a/pkg/ui/win/text_win.c
++++ b/pkg/ui/win/text_win.c
+@@ -2102,4 +2102,8 @@
+ }
+
++uint32_t ui_text_atlas_rows(const UiText *t) {
++    return t ? t->atlas_rows : 0u;
++}
++
+ void ui_text_mark_all_dirty(UiText *t) {
+     if (!t) return;
+--- a/pkg/ui/win/ui_win.h
++++ b/pkg/ui/win/ui_win.h
+@@ -141,4 +141,5 @@
+ bool           ui_text_take_dirty(UiText *t, uint32_t *y0, uint32_t *y1);
+ const uint8_t *ui_text_atlas(const UiText *t);
++uint32_t       ui_text_atlas_rows(const UiText *t);
+ // Forces the entire atlas dirty (e.g., after D3D12 device-removed recovery rebuilds the GPU atlas).
+ void           ui_text_mark_all_dirty(UiText *t);
