@@ -6,6 +6,8 @@ if [[ $RUNNER_OS == Linux ]]; then
     ls "$ANDROID_HOME"/{ndk,platforms,build-tools}
     find "$ANDROID_HOME/system-images" -name system.img || true
     mkdir -p ~/.gradle
+    python3 -m pip install --target "$RUNNER_TEMP/build-tools" cmake==3.22.1
+    export PATH="$RUNNER_TEMP/build-tools/cmake/data/bin:$PATH"
     echo android.builder.sdkDownload=false >> ~/.gradle/gradle.properties
     cat > ~/.gradle/init.gradle <<'EOF'
 beforeProject { p ->
@@ -56,7 +58,7 @@ flutter)
     python3 bench/flutter/prepare.py
     cd bench/flutter/generated
     if [[ $os == android ]]; then
-        flutter build apk --release --target-platform android-arm64 --split-debug-info="$RUNNER_TEMP/debug"
+        flutter build apk --release --target-platform android-arm64 --split-debug-info="$RUNNER_TEMP/debug" </dev/null
         apk=build/app/outputs/flutter-apk/app-release.apk
     else
         flutter build ios --release --no-codesign --split-debug-info="$RUNNER_TEMP/debug"

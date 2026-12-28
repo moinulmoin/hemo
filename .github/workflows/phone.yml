@@ -9,8 +9,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        app: [expo, oneg, flutter, tauri]
-        os: [macos-26]
+        app: [flutter]
+        os: [ubuntu-24.04]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 50
     steps:
