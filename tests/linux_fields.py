@@ -202,7 +202,13 @@ def check_field(app_name, field_name, exe, scale):
 def main():
     subprocess.run(["ibus", "engine", "xkb:us::eng"], check=True)
     previous = cmd("gsettings", "get", theme, "color-scheme")
+    free = [line.split()[1] for line in cmd("xmodmap", "-pke").splitlines() if line.rstrip().endswith("=")]
+    symbols = sorted({c for case in CASES for c in case["content"] if not c.isascii()})
+    mappings = list(zip(free, symbols))
     try:
+        # xdotool otherwise reuses a temporary keycode before X11 reads its previous mapping.
+        for code, char in mappings:
+            cmd("xmodmap", "-e", f"keycode {code} = U{ord(char):04X}")
         cmd("gsettings", "set", theme, "color-scheme", "prefer-light")
         for scale in (1, 2):
             check_field("Notes", "Search notes", notes_exe, scale)
@@ -211,6 +217,8 @@ def main():
         if pid:
             pid.kill()
             pid.wait()
+        for code, _ in mappings:
+            cmd("xmodmap", "-e", f"keycode {code} =")
         cmd("gsettings", "set", theme, "color-scheme", previous)
         subprocess.run(["xrdb", "-merge"], input="Xft.dpi: 96\n", text=True, check=True)
 

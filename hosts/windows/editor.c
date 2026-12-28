@@ -108,7 +108,7 @@ bool win_begin(uint64_t n) {
     if (!host) {
         EnumThreadWindows(GetCurrentThreadId(), locate, 0);
         if (!host || n > SIZE_MAX / sizeof(Field)) return false;
-        fields = calloc(n, sizeof(Field));
+        if (n) fields = calloc(n, sizeof(Field));
         if (n && !fields) return false;
         count = n;
         parent_proc = (WNDPROC)SetWindowLongPtrW(host, GWLP_WNDPROC, (LONG_PTR)parent);
@@ -117,6 +117,7 @@ bool win_begin(uint64_t n) {
         HICON icon = LoadIconW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(1));
         if (icon) SendMessageW(host, WM_SETICON, ICON_BIG, (LPARAM)icon);
     }
+    if (!count) return true;
     UINT scale = GetDpiForWindow(host);
     if (scale != dpi) {
         HFONT next = CreateFontW(-MulDiv(16, scale, 96), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,

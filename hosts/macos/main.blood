@@ -60,7 +60,7 @@ fn mac_turn(mut rt: ui.app.Runner<ui.app.Main, Msg>, mut r: Runtime, mut active:
             let measured = sync_measured(mut r.state, slot.session.scene.slab.v.decl, slot.session.scene.slab.laid)
             if measured { slot.session.scene.invalidate() }
             let needs_step = measured || !(slot.session.scene.pending is .Idle)
-            let _ = project(slot.session.scene, r)
+            if apple_dev() || editor_count() > 0 { let _ = project(slot.session.scene, r) }
             rt.restore_slot(ix, move slot)
             if needs_step { rt.wake_now() }
         }

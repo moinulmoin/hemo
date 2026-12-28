@@ -94,7 +94,7 @@ def serve(ui, default):
                     if version not in ("2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"):
                         version = "2025-11-25"
                     response["result"] = dict(protocolVersion=version, capabilities=dict(tools={}),
-                                              serverInfo=dict(name="native-ui", version="0.1.2"))
+                                              serverInfo=dict(name="native-ui", version="0.1.3"))
                 elif method == "ping":
                     response["result"] = {}
                 elif method == "tools/list":
