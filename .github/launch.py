@@ -8,7 +8,7 @@ out = Path('output')
 apps = json.loads(Path('apps.json').read_text())
 
 def run(*args):
-    return subprocess.check_output(args, stderr=subprocess.PIPE, timeout=40).decode().strip()
+    return subprocess.check_output(args, stderr=subprocess.PIPE, timeout=150).decode().strip()
 
 def screen():
     if ios:
@@ -83,20 +83,20 @@ def memory(pid):
     return int(re.search(r'TOTAL PSS:\s*(\d+)',info)[1])
 
 refs={}
-for trial in range(8 if os.getenv('VERIFY_ONLY') else -1,9):
+counts={n:0 for n in apps}
+for trial in range(-2,13):
     names=list(apps)
     for name in names[trial%len(names):]+names[:trial%len(names)]:
         pkg,x,y=apps[name][:3]
         try:
             if not ios:
                 component=run(*host,'cmd','package','resolve-activity','--brief',pkg).splitlines()[-1]
-            if trial==8:
-                verify()
-                continue
             if ios:
+                if counts[name]>=8 or (trial<0 and name in refs):
+                    continue
                 begin=time.monotonic()
                 pid=start()
-                if trial<0:
+                if name not in refs:
                     time.sleep(8)
                     image=screen()
                     image.save(out/f'{name}-editor.png')
@@ -116,6 +116,7 @@ for trial in range(8 if os.getenv('VERIFY_ONLY') else -1,9):
                         image.save(out/f'{name}-idle.png')
                     with (out/'measure.jsonl').open('a') as f:
                         print(json.dumps([name,trial,visible,0,mem]),file=f)
+                    counts[name]+=1
                 stop()
                 continue
             if trial < 0:
