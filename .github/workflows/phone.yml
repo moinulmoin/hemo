@@ -6,25 +6,9 @@ permissions:
   contents: read
   actions: read
 jobs:
-  expo:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-      - run: bash .github/phone.sh expo
-      - uses: actions/upload-artifact@v4
-        with:
-          name: native-expo
-          path: output
-          retention-days: 1
-  android:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
+  apple:
+    runs-on: macos-26
+    timeout-minutes: 17
     steps:
       - uses: actions/checkout@v4
         with:
@@ -32,13 +16,13 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 52287915940
-          name: packages
+          run-id: 52288630312
+          pattern: sim-*
           path: inputs
-      - run: bash .github/emulate.sh
+      - run: PROBE=1 bash .github/sim.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: android
+          name: apple
           path: output
           retention-days: 1

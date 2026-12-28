@@ -9,7 +9,7 @@ import sys,json
 print(max((tuple(map(int,key.split("iOS-")[1].split("-"))),d["udid"]) for key,ds in json.load(sys.stdin)["devices"].items() if "iOS-" in key for d in ds if d["name"].startswith("iPhone") and "Max" not in d["name"] and "SE" not in d["name"])[1])')
 trap 'xcrun simctl shutdown "$SIM" || true' EXIT
 xcrun simctl bootstatus "$SIM" -b >/dev/null
-xcrun simctl getenv booted SIMULATOR_RUNTIME_VERSION
+xcrun simctl getenv booted SIMULATOR_RUNTIME_VERSION || true
 for file in inputs/*/*.zip; do
     app=$(basename "$file" .zip)
     ditto -x -k "$file" "$app"
