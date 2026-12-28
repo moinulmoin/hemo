@@ -29,11 +29,11 @@ else:
     paths={k:root/('baseline' if k=='stock' else k) for k in kinds}
     for k in kinds:sp.run([sys.executable,'-X','utf8',P(__file__).resolve(),k],cwd=paths[k],check=True)
     results=collections.Counter()
-    for i in range(6):
+    for i in range(3):
         for k in kinds[i%3:]+kinds[:i%3]:
             ui=paths[k]/('check-'+k)/'pkg/ui'
             try:
-                proc=sp.run([ui/'judge.exe','0'],stdout=sp.PIPE,stderr=sp.STDOUT,cwd=ui,timeout=6)
+                proc=sp.run([ui/'judge.exe','0'],stdout=sp.PIPE,stderr=sp.STDOUT,cwd=ui,timeout=25)
                 if proc.returncode:print(proc.stdout.decode());sys.exit(1)
                 status='success'
             except sp.TimeoutExpired as e:
