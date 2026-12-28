@@ -99,6 +99,14 @@ for trial in range(-2,13):
                 if name not in refs:
                     time.sleep(8)
                     image=screen()
+                    while min(ImageStat.Stat(crop(image)).stddev)<8:
+                        if time.monotonic()-begin>100:
+                            raise ValueError('blank reference')
+                        time.sleep(2)
+                        image=screen()
+                    time.sleep(3)
+                    image=screen()
+                    assert min(ImageStat.Stat(crop(image)).stddev)>=8
                     image.save(out/f'{name}-editor.png')
                     refs[name]=crop(image)
                 else:
@@ -106,14 +114,13 @@ for trial in range(-2,13):
                         image=screen()
                         if diff(crop(image),refs[name]) < 0.65:
                             break
-                        if time.monotonic()-begin>30:
+                        if time.monotonic()-begin>75:
                             image.save(out/f'{name}-timeout.png')
                             raise ValueError('no editor')
                     visible=time.monotonic()-begin
                     time.sleep(5)
                     mem=memory(pid)
-                    if trial==0:
-                        image.save(out/f'{name}-idle.png')
+                    image.save(out/f'{name}-{trial}.png')
                     with (out/'measure.jsonl').open('a') as f:
                         print(json.dumps([name,trial,visible,0,mem]),file=f)
                     counts[name]+=1
