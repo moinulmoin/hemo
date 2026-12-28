@@ -35,6 +35,7 @@ if [[ -x docs/check ]]; then docs/check; fi
 /usr/bin/python3 -u tests/linux_geometry.py "$out/linux/release/notes/Notes" "${1:-$tmp/shots}"
 /usr/bin/python3 -u tests/linux_wrap.py "$out/linux/release/notes/Notes" "${1:-$tmp/shots}"
 /usr/bin/python3 -u tests/linux_fields.py "$tmp/fields" "$out/linux/release/notes/Notes" "$out/linux/release/messages/Messages"
+/usr/bin/python3 -u tests/linux_input.py "$tmp/input" "$out/linux/release/notes/Notes" "$out/linux/release/messages/Messages"
 tests/renderer
 /usr/bin/python3 -u tests/reload.py linux
 /usr/bin/python3 tests/build_all.py

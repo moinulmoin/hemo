@@ -131,15 +131,13 @@ def main():
     run("tar.exe", "xzf", source, "-C", dest, "--strip-components=1", f"blood-{rev}/pkg")
     checksums = Path("patches/SHA256SUMS").read_text().splitlines()
     prefix = dest.relative_to(ROOT).as_posix()
-    patches = {"composition.patch": [], "windows-atlas.patch": [], "windows-cleartype.patch": [], "field-geometry.patch": []}
-    if args.headless:
-        patches["linux-host.patch"] = [f"--exclude={prefix}/pkg/ui/package.blood", f"--include={prefix}/pkg/ui/*.blood"]
-    for name, filters in patches.items():
+    for name in ("composition.patch", "windows-atlas.patch", "windows-cleartype.patch",
+                 "field-geometry.patch", "field-input.patch"):
         patch = Path("patches") / name
         data = patch.read_bytes().replace(b"\r\n", b"\n")
         if f"{hashlib.sha256(data).hexdigest()}  {patch.as_posix()}" not in checksums:
             raise SystemExit(f"Invalid Windows host patch checksum: {patch}")
-        run("git.exe", "apply", "--directory=" + prefix, *filters, "-", input=data)
+        run("git.exe", "apply", "--directory=" + prefix, "-", input=data)
     env = assemble(src, dest, target, args.mode)
     app = Path(env["APP_DEST"])
     if args.headless:

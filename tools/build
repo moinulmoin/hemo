@@ -23,7 +23,7 @@ if [[ ! -f $archive ]]; then
     curl -fsSL "$source_archive" -o "$archive.$$"
     mv "$archive.$$" "$archive"
 fi
-stamp=$(sha256sum patches/SHA256SUMS tools/build tools/downloads hosts/macos/headless/patch.py | sha256sum)
+stamp=$(sha256sum patches/SHA256SUMS tools/build tools/downloads | sha256sum)
 if [[ $mode == release || ! -f $dest/pkg/ui/package.blood || ! -f $dest/.pkg-stamp || $(<"$dest/.pkg-stamp") != "$stamp" ]]; then
     echo "$source_sha  $archive" | sha256sum -c -
     rm -f "$dest/.pkg-stamp"
@@ -38,9 +38,7 @@ if [[ $mode == release || ! -f $dest/pkg/ui/package.blood || ! -f $dest/.pkg-sta
             patch -d "$dest" -p1 < patches/apple/native-ax.patch
             patch -d "$dest" -p1 < patches/apple/first-atlas.patch ;;
         linux|headless)
-            if [[ $(uname -s) == Darwin ]]; then
-                python3 hosts/macos/headless/patch.py "$dest"
-            else
+            if [[ $(uname -s) != Darwin ]]; then
                 patch -d "$dest" -p1 < patches/linux-host.patch
                 patch -d "$dest" -p1 < patches/linux-renderer.patch
                 patch -d "$dest" -p1 < patches/linux-clean-atlas.patch
@@ -52,6 +50,7 @@ if [[ $mode == release || ! -f $dest/pkg/ui/package.blood || ! -f $dest/.pkg-sta
             fi ;;
     esac
     patch -d "$dest" -p1 < patches/field-geometry.patch
+    patch -d "$dest" -p1 < patches/field-input.patch
     if [[ -n ${APP_HOT_HOST:-} ]]; then patch -d "$dest" -p1 < patches/reload.patch; fi
     echo "$stamp" > "$dest/.pkg-stamp"
 fi

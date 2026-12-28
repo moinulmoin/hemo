@@ -1,0 +1,1135 @@
+diff --git a/pkg/ui/routing/authority.blood b/pkg/ui/routing/authority.blood
+--- a/pkg/ui/routing/authority.blood
++++ b/pkg/ui/routing/authority.blood
+@@ -127,7 +127,7 @@
+     if d.kind[i] is .Scroll { return .Scroll }
+     if d.msg[i] is .Some(_) { return .Press }
+     if d.kind[i] is .Button {
+-        if is_draggable_node(d, i) { .Press } else { .Field }
++        if is_draggable_node(d, i) && !field_flags(d, i).1 { .Press } else { .Field }
+     } else if is_draggable_node(d, i) || is_input_handler_node(d, i) {
+         .Press
+     } else {
+@@ -149,7 +149,7 @@
+         && r.target.owner == dg.owner
+         && r.target.window == dg.window
+         && r.target.epoch == dg.epoch
+-        && r.target.action == Action.Press.to_u32()
++        && (r.target.action == Action.Press.to_u32() || r.target.action == Action.Field.to_u32())
+         && is_member_draggable(m, dg.owner)
+ }
+
+diff --git a/pkg/ui/routing/ephemera.blood b/pkg/ui/routing/ephemera.blood
+--- a/pkg/ui/routing/ephemera.blood
++++ b/pkg/ui/routing/ephemera.blood
+@@ -30,6 +30,19 @@
+     end: u64 = 0
+ }
+
++/// Field that owns the active or late-arriving IME composition, with the logical edit group
++/// (wrapped editor rows share one) and the field revision and local selection at the last update.
++@derive(Copy, Eq)
++pub struct CompositionOwner {
++    field: ui.Id
++    group: ui.Id
++    text_rev: u64
++    value_hash: u64
++    anchor: u64
++    caret: u64
++    ended: bool = false
++}
++
+ /// How far the scroll view `id` has moved its content up: sprung, so a pan past an end springs back.
+ @derive(Copy)
+ pub struct ScrollAt {
+@@ -41,6 +54,17 @@
+     pub stretch_x: ui.engine.StretchPair = ui.engine.StretchPair {}
+ }
+
++/// Active single-line field selection drag latched on pointer down.
++@derive(Copy, Eq)
++pub struct FieldDrag {
++    field: ui.Id
++    clicks: u32
++    anchor: u64
++    caret: u64
++    base_lo: u64
++    base_hi: u64
++}
++
+ /// Active pointer-drag gesture latched on `Input.Down`, capturing the owner and start geometry.
+ @derive(Copy, Eq)
+ pub struct DragGrip {
+@@ -50,6 +74,7 @@
+     rect: ui.Rect
+     start_x: f32
+     start_y: f32
++    clicks: u32 = 1u32
+ }
+
+ /// Whether something sliding under the pointer's last place would be under a pointer at all.
+@@ -164,6 +189,7 @@
+ }
+
+ pub struct Ephemera {
++    field_drag: Option<FieldDrag> = .None
+     hover: ui.Id
+     /// The button a press landed on, until it is released.
+     press: ui.Id
+@@ -196,6 +222,12 @@
+     preedit_bytes: Vec<u8>
+     /// Bound at composition start; later frames can clip the pane out.
+     preedit_document: Option<ui.authority.Owner> = .None
++    /// Logical owner of the active or pending IME composition.
++    ime_owner: Option<CompositionOwner> = .None
++    /// Field revision produced by the last IME commit, preserved across its own redraw.
++    ime_edit_field: ui.Id = ui.Id { bits: 0u64 }
++    /// Logical edit group whose text revision is changing because of our own IME commit.
++    ime_commit_group: ui.Id = ui.Id { bits: 0u64 }
+     cancel_ime: bool = false
+     scroll: Vec<ui.engine.ScrollAt>
+     scroll_cap: u64
+@@ -327,6 +359,11 @@
+ }
+
+ @budget(max_heap_allocs: 0)
++pub fn Ephemera.clear_field_drag(mut e: ui.engine.Ephemera) {
++    e.field_drag = .None
++}
++
++@budget(max_heap_allocs: 0)
+ pub fn Ephemera.focus_to(mut e: ui.engine.Ephemera, id: ui.Id) -> bool {
+     let moved = e.focus != id || e.pointer_focus
+     if e.focus != id {
+@@ -336,6 +373,7 @@
+     }
+     e.pointer_focus = false
+     e.focus = id
++    if moved { e.field_drag = .None }
+     if moved && e.preedit is .Some(value) && value.field != id {
+         let _ = e.cancel_preedit()
+     }
+@@ -379,6 +417,25 @@
+     e.preedit_document = .None
+     e.preedit_bytes.clear()
+     had
++}
++
++/// Drops the IME composition owner after its commit is delivered or discarded.
++@budget(max_heap_allocs: 0)
++pub fn Ephemera.clear_ime_owner(mut e: ui.engine.Ephemera) -> bool {
++    let had = e.ime_owner is .Some(_)
++    e.ime_owner = .None
++    had
++}
++
++/// Marks the current composition as ended by focus movement, blur, click, or an external edit.
++/// The owner stays bound until its late commit is delivered or invalidated.
++@budget(max_heap_allocs: 0)
++pub fn Ephemera.end_ime_owner(mut e: ui.engine.Ephemera) -> bool {
++    e.ime_commit_group = ui.Id { bits: 0u64 }
++    match e.ime_owner {
++        .Some(o) => if o.ended { false } else { e.ime_owner = .Some(CompositionOwner { ended: true, ..o }); true },
++        .None => false
++    }
+ }
+
+ /// Consumes any active IME preedit for `field`, returning `(had_active, was_composed)`.
+@@ -437,6 +494,7 @@
+ @budget(max_heap_allocs: 0)
+ pub fn Ephemera.cancel_preedit(mut e: Ephemera) -> bool {
+     if !e.clear_preedit() { return false }
++    let _ = e.end_ime_owner()
+     e.cancel_ime = true
+     true
+ }
+diff --git a/pkg/ui/routing/routes.blood b/pkg/ui/routing/routes.blood
+--- a/pkg/ui/routing/routes.blood
++++ b/pkg/ui/routing/routes.blood
+@@ -309,7 +309,8 @@
+         r.staged.scrolls.push(laid_scroll_range(decl, laid, h.node.to_u64(), h.id))
+     } else if target.action == Action.Field.to_u32() {
+         push_field(mut r, target, decl, laid, shown, fields, stops, mut slide)
+-    } else if is_draggable_node(decl, h.node.to_u64()) {
++    }
++    if !(h.kind is .Scroll) && is_draggable_node(decl, h.node.to_u64()) {
+         let i = h.node.to_u64()
+         let at = if i < shown.presented.len() { shown.presented[i] } else { h.at }
+         r.staged.drags.push(DisplayedRect { key: target.owner.key, rect: at })
+@@ -764,6 +765,17 @@
+ }
+
+ @budget(max_heap_allocs: 0)
++fn Scene.field_route_any<Msg>(w: Scene<Msg>, id: ui.Id) -> Option<ui.authority.FieldRoute> {
++    let table = w.latch.routes()
++    if ui.authority.lookup(table, id.bits) is .Some(p) {
++        if ui.authority.admit(w.authority, p) is .Some(_) {
++            return ui.authority.field_route(table, p)
++        }
++    }
++    .None
++}
++
++@budget(max_heap_allocs: 0)
+ fn Scene.pointer_field_route<Msg>(w: Scene<Msg>, id: ui.Id) -> Option<ui.authority.FieldRoute> {
+     if id != w.eph.focus { return .None }
+     if !w.routing.pointer_frozen {
+diff --git a/pkg/ui/slab/field.blood b/pkg/ui/slab/field.blood
+--- a/pkg/ui/slab/field.blood
++++ b/pkg/ui/slab/field.blood
+@@ -127,6 +127,25 @@
+         if d < best_d {
+             best_d = d
+             best_k = k
++        }
++    }
++    field_u64_to_u32(stops[f + best_k].byte)
++}
++
++@budget(max_heap_allocs: 0)
++fn field_hit_word_stops(stops: [ui.authority.GlyphStop], first: u32, count: u32, local_x: f32) -> u32 {
++    if !field_stops_valid(stops, first, count) { return 0u32 }
++    let (min_x, _) = field_stops_bounds(stops, first, count)
++    let f = first.to_u64()
++    let n = count.to_u64()
++    let best_k: u64 = 0u64
++    let best_x = stops[f].x - min_x
++    if best_x > local_x { return field_u64_to_u32(stops[f].byte) }
++    for k in 1..n {
++        let sx = stops[f + k].x - min_x
++        if sx <= local_x && sx >= best_x {
++            best_k = k
++            best_x = sx
+         }
+     }
+     field_u64_to_u32(stops[f + best_k].byte)
+@@ -244,13 +263,15 @@
+             .None => .None
+         }
+         let focused = !f.read_only && eph.focus == f.id && caret_at is .Some(_)
++        let show_sel = focused || f.show_unfocused_selection
+         let fallback: u32 = match caret_at {
+             .Some(c_at) => if focused { field_clamp_u32(c_at, value_len) } else { field_clamp_u32(f.selection.caret.to_u32(), value_len) }
+             .None => field_clamp_u32(f.selection.caret.to_u32(), value_len)
+         }
++        let declared_anchor = field_clamp_u32(f.selection.anchor.to_u32(), value_len)
+         let anchor: u32 = match eph.selection {
+-            .Some(s) => if s.field == f.id { field_clamp_u32(s.anchor, value_len) } else { fallback }
+-            .None => fallback
++            .Some(s) => if s.field == f.id { field_clamp_u32(s.anchor, value_len) } else if show_sel && !focused { declared_anchor } else { fallback }
++            .None => if show_sel && !focused { declared_anchor } else { fallback }
+         }
+         let head: u32 = match eph.selection {
+             .Some(s) => if s.field == f.id { field_clamp_u32(s.head, value_len) } else { fallback }
+@@ -356,7 +377,7 @@
+         } else { 0.0 }
+         let wide_field = min_w > tr.w
+         shown.field_slides.push(ui.engine.TextSlide { node: f.node, dx: 0.0 - scroll, dy: 0.0, fade_y: 0.0, min_w })
+-        if !focused || (value_len == 0u32 && tr.w <= 0.0) { continue }
++        if !show_sel || (value_len == 0u32 && tr.w <= 0.0) { continue }
+         let align_dx = field_align_offset(field_text_align(st, decl.font[i]), tr.w, line_w, wide_field)
+         let ox = (tr.x - at.x) + align_dx
+         if anchor != head {
+@@ -371,6 +392,7 @@
+                 })
+             }
+         }
++        if !focused { continue }
+         let raw_cx = ox + field_x_at(bytes, text_at, value_len, stops, f.first_stop, f.stop_count, head, line_w, scroll)
+         let cx = if at.w >= 1.5 && raw_cx > at.w - 1.5 { at.w - 1.5 } else if raw_cx < 0.0 { 0.0 } else { raw_cx }
+         shown.field_paints.push(ui.engine.PaintAt {
+@@ -572,9 +594,49 @@
+                 return flush_deferred_selection(mut w)
+             }
+             if prev.text_rev != next.text_rev {
+-                let canceled = if w.eph.preedit is .Some(p) && p.field == id {
++                let commit_group = !w.eph.ime_commit_group.is_none() && w.eph.ime_commit_group == f.ime_group
++                let own_ime = w.eph.ime_edit_field == id || commit_group
++                let owner_here = match w.eph.ime_owner {
++                    .Some(o) => o.field == id,
++                    .None => false,
++                }
++                let same_value = if owner_here {
++                    match w.eph.ime_owner {
++                        .Some(o) => field_value_hash(w, id) == o.value_hash,
++                        .None => false,
++                    }
++                } else { false }
++                let stale = owner_here && !own_ime && !same_value
++                let canceled = if stale {
++                    let a = w.eph.clear_preedit()
++                    let b = w.eph.clear_ime_owner()
++                    a || b
++                } else if w.eph.preedit is .Some(p) && p.field == id && !own_ime && !owner_here {
+                     w.eph.cancel_preedit()
+                 } else { false }
++                if owner_here && same_value && !stale {
++                    match w.eph.ime_owner {
++                        .Some(o) => w.eph.ime_owner = .Some(CompositionOwner {
++                            text_rev: f.text_rev,
++                            anchor: f.selection.anchor,
++                            caret: f.selection.caret,
++                            ..o
++                        }),
++                        .None => ()
++                    }
++                } else if own_ime {
++                    match w.eph.ime_owner {
++                        .Some(o) => if o.field == id {
++                            w.eph.ime_owner = .Some(CompositionOwner {
++                                text_rev: f.text_rev,
++                                anchor: f.selection.anchor,
++                                caret: f.selection.caret,
++                                ..o
++                            })
++                        },
++                        .None => ()
++                    }
++                }
+                 w.eph.declared_selection = .Some(next)
+                 w.eph.deferred_selection = .None
+                 let clamped = clamp_field_selection(w, id, f.selection)
+@@ -653,6 +715,7 @@
+ /// if the same focused owner remains active.
+ fn finish_field_change<Msg>(mut w: ui.Scene<Msg>, field: ui.Id, operation: ui.FieldOperation,
+     owner_before: ui.authority.Owner, prev_decl: Option<DeclaredSelection>) {
++    if w.eph.ime_edit_field == field { w.eph.ime_edit_field = ui.Id.none() }
+     if w.eph.focus != field || field_owner(w, field) != owner_before { return }
+     if current_field(w, field) is .Some(fresh) {
+         if !(fresh.kind is .SingleLine) || fresh.read_only { return }
+@@ -856,7 +919,7 @@
+     let gate = w.host_clip
+     w.host_clip = .Local
+     if gate is .Rejected || w.clipboard.len == 0 { return .None }
+-    let clean = ui.field_single_line(w.clipboard)
++    let clean = w.clipboard.clone()
+     if clean.len == 0u64 { return .None }
+     field_change(mut w, field, ui.FieldOperation.Paste, move clean)
+ }
+@@ -891,32 +954,136 @@
+     (move out, field_u64_to_u32(map_s), field_u64_to_u32(map_e))
+ }
+
++fn field_value_hash<Msg>(w: ui.Scene<Msg>, id: ui.Id) -> u64 {
++    let .Some(span) = current_span(w, id) else { return 0u64 }
++    let bytes: [u8] = if w.staged { w.draft.decl.bytes.view_of() } else { w.slab.v.decl.bytes.view_of() }
++    let h: u64 = std.hash.FNV_BASIS
++    let i = span.0.to_u64()
++    while i < span.1.to_u64() {
++        h = (h ^ bytes[i].to_u64()).wrapping_mul(std.hash.FNV_PRIME)
++        i += 1u64
++    }
++    h
++}
++
+ fn field_preedit<Msg>(mut w: ui.Scene<Msg>, text: str, cursor_start: u32, cursor_end: u32) -> bool {
+     let .Some(f) = focused_single_field(w) else { return false }
+     let (clean, cs, ce) = field_single_line_with_cursors(text, cursor_start, cursor_end)
+     if clean.len == 0u64 {
+         return w.eph.clear_preedit()
+     }
++    let sel = input_selection(w, f.id, f)
++    w.eph.ime_owner = .Some(CompositionOwner {
++        field: f.id, group: f.ime_group, text_rev: f.text_rev, value_hash: field_value_hash(w, f.id),
++        anchor: sel.anchor, caret: sel.caret, ended: false,
++    })
+     let bytes = std.bytes.of_str(clean)
+     w.eph.set_preedit(f.id, bytes.view_of(), cs, ce)
+ }
+
++/// Transfers an active composition to another field of the same logical edit (a wrapped row
++/// handoff), keeping the live preedit and IBus focus. Returns false for any other focus change.
++@budget(max_heap_allocs: 0)
++fn ime_focus_transfer<Msg>(mut w: ui.Scene<Msg>, id: ui.Id) -> bool {
++    let .Some(o) = w.eph.ime_owner else { return false }
++    if o.ended || o.field == id { return false }
++    let .Some(nf) = current_field(w, id) else { return false }
++    if !(nf.kind is .SingleLine) || nf.read_only || nf.ime_group != o.group { return false }
++    let own_commit = !w.eph.ime_commit_group.is_none() && w.eph.ime_commit_group == o.group
++    let live_preedit = w.eph.preedit is .Some(p) && p.field == o.field
++    if !own_commit && !live_preedit && current_field(w, o.field) is .Some(of) && of.text_rev != o.text_rev { return false }
++    let sel = clamp_field_selection(w, id, nf.selection)
++    w.eph.ime_owner = .Some(CompositionOwner {
++        field: id, group: nf.ime_group, text_rev: nf.text_rev, value_hash: field_value_hash(w, id),
++        anchor: sel.anchor, caret: sel.caret, ended: false,
++    })
++    if w.eph.preedit is .Some(p) && p.field == o.field {
++        w.eph.preedit = .Some(Preedit { field: id, ..p })
++    }
++    w.eph.ime_commit_group = ui.Id.none()
++    true
++}
++
+ fn field_commit<Msg>(mut w: ui.Scene<Msg>, text: str, composed: bool) -> CommitPrep {
+-    let .Some(f) = focused_single_field(w) else { return CommitPrep { pending: .None, had: false } }
+-    let field = f.id
+-    let (had, pre) = w.eph.take_commit_preedit(field)
++    let pre_field: Option<ui.Id> = match w.eph.preedit {
++        .Some(p) => .Some(p.field),
++        .None => .None,
++    }
++    let owner_opt = w.eph.ime_owner
++    let cleared = w.eph.clear_preedit()
++    let had = w.eph.clear_ime_owner() || cleared
++    let target: Option<CompositionOwner> = .None
++    let invalid = false
++    match owner_opt {
++        .Some(o) => match current_field(w, o.field) {
++            .Some(f) => if !(f.kind is .SingleLine) || f.read_only {
++                invalid = true
++            } else if f.text_rev != o.text_rev {
++                invalid = true
++            } else {
++                target = .Some(o)
++            },
++            .None => invalid = true
++        },
++        .None => ()
++    }
++    if target is .None && owner_opt is .None {
++        let pf: Option<ui.Id> = match pre_field {
++            .Some(id) => .Some(id),
++            .None => match focused_single_field(w) { .Some(f) => .Some(f.id), .None => .None }
++        }
++        if pf is .Some(id) {
++            if current_field(w, id) is .Some(f) && (f.kind is .SingleLine) && !f.read_only {
++                let sel = input_selection(w, id, f)
++                target = .Some(CompositionOwner {
++                    field: id, group: f.ime_group, text_rev: f.text_rev, value_hash: field_value_hash(w, id),
++                    anchor: sel.anchor, caret: sel.caret, ended: false,
++                })
++            }
++        }
++    }
++    if invalid && target is .None {
++        if composed || pre_field is .Some(_) {
++            let flushed = flush_deferred_selection(mut w)
++            return CommitPrep { pending: .None, had: had || flushed }
++        }
++        // A stale owner must not swallow a later plain commit; fall through to the focused field.
++        match focused_single_field(w) {
++            .Some(f) => {
++                let sel = input_selection(w, f.id, f)
++                target = .Some(CompositionOwner {
++                    field: f.id, group: f.ime_group, text_rev: f.text_rev, value_hash: field_value_hash(w, f.id),
++                    anchor: sel.anchor, caret: sel.caret, ended: false,
++                })
++            },
++            .None => {
++                let flushed = flush_deferred_selection(mut w)
++                return CommitPrep { pending: .None, had: had || flushed }
++            }
++        }
++    }
++    let .Some(o) = target else {
++        let flushed = flush_deferred_selection(mut w)
++        return CommitPrep { pending: .None, had: had || flushed }
++    }
++    let .Some(f) = current_field(w, o.field) else {
++        let flushed = flush_deferred_selection(mut w)
++        return CommitPrep { pending: .None, had: had || flushed }
++    }
++    let pre = pre_field is .Some(id) && id == o.field
++
+     let clean = ui.field_single_line(text)
+     if clean.len == 0u64 {
+         let flushed = flush_deferred_selection(mut w)
+         return CommitPrep { pending: .None, had: had || flushed }
+     }
+     let op = if composed || pre { ui.FieldOperation.Commit } else { ui.FieldOperation.Type }
+-    let pending = field_change(mut w, field, op, move clean)
+-    if pending is .None {
+-        let flushed = flush_deferred_selection(mut w)
+-        return CommitPrep { pending: .None, had: had || flushed }
+-    }
+-    CommitPrep { pending: move pending, had }
++    if !(op is ui.FieldOperation.Commit) { let _ = flush_deferred_selection(mut w) }
++    let sel = ui.FieldSelection { anchor: o.anchor, caret: o.caret }
++    if o.field == w.eph.focus { w.eph.ime_edit_field = o.field }
++    w.eph.ime_commit_group = f.ime_group
++    let pending = field_change_at(w, o.field, op, move clean, sel, f.text_rev)
++    CommitPrep { pending: .Some(pending), had }
+ }
+
+ @budget(max_heap_allocs: 0)
+@@ -954,6 +1121,32 @@
+     best_off
+ }
+
++
++@budget(max_heap_allocs: 0)
++priv fn field_hit_word_clusters(bytes: [u8], span: (u32, u32), local_x: f32, width: f32) -> u32 {
++    let avail = field_span_avail(bytes, span.0, span.1).to_u64()
++    if avail == 0u64 || local_x <= 0.0 { return 0u32 }
++    let base = span.0.to_u64()
++    let limit = base + avail
++    let total = field_cluster_pos(bytes, span.0, span.1, span.1).1
++    if total == 0u64 || !(width > 0.0) { return 0u32 }
++    if local_x >= width { return avail.to_u32() }
++    let best_off = 0u32
++    let best_x: f32 = 0.0
++    let p = base
++    let ix: u64 = 0u64
++    while p < limit {
++        let x = (ix.to_f64() / total.to_f64()).to_f32() * width
++        if x <= local_x && x >= best_x {
++            best_x = x
++            best_off = (p - base).to_u32()
++        }
++        let next = ui.next_utf8_cluster(bytes, p, limit)
++        p = if next > p { next } else { p + 1u64 }
++        ix += 1u64
++    }
++    best_off
++}
+ /// Advances `cursor` through `shown.field_slides` (emitted in ascending node order by
+ /// `refresh_field_chrome`) to return `(dx, min_w)` for `row`, or `(0.0, 0.0)` if absent.
+ /// Resets only when a caller moves backwards past an already-consumed slide.
+@@ -990,12 +1183,24 @@
+     .Some(ui.FieldSelection { anchor, caret })
+ }
+
++@budget(max_heap_allocs: 0)
++priv fn field_click_selection(bytes: [u8], span: (u32, u32), off: u32, clicks: u32) -> ui.FieldSelection {
++    if clicks == 3u32 {
++        return ui.FieldSelection { anchor: 0u64, caret: span.1.to_u64() }
++    }
++    if clicks == 2u32 {
++        let (lo, hi) = ui.edit_run(bytes, span.0.to_u64(), span.1.to_u64(), off.to_u64())
++        return ui.FieldSelection { anchor: lo, caret: hi }
++    }
++    ui.FieldSelection { anchor: off.to_u64(), caret: off.to_u64() }
++}
++
+ /// Hit-tests a pointer press against the confirmed `FieldRoute` and `DisplayedField`
+ /// only when the displayed text revision matches the live field revision. When the
+ /// displayed text revision is stale, rejects the stale coordinate hit and preserves
+ /// the live selection rather than mixing confirmed geometry with unconfirmed glyphs.
+ @budget(max_heap_allocs: 0)
+-fn place_field_hit<Msg>(mut w: ui.Scene<Msg>, id: ui.Id, x: f32, keep: Option<ui.FieldSelection>) -> bool {
++fn place_field_hit<Msg>(mut w: ui.Scene<Msg>, id: ui.Id, x: f32, keep: Option<ui.FieldSelection>, clicks: u32) -> bool {
+     let .Some(f) = current_field(w, id) else { return false }
+     if !(f.kind is .SingleLine) || f.read_only { return false }
+     let owner = field_owner(w, id)
+@@ -1014,6 +1219,9 @@
+     if route.text_rev != f.text_rev {
+         return sync_field_eph(mut w, id, fallback) || canceled
+     }
++    let .Some(span) = current_span(w, id) else { return sync_field_eph(mut w, id, fallback) || canceled }
++    if span.1 != df.value_len { return sync_field_eph(mut w, id, fallback) || canceled }
++    let bytes: [u8] = if w.staged { w.draft.decl.bytes.view_of() } else { w.slab.v.decl.bytes.view_of() }
+     let tr = df.text_rect
+     let base_x = (x - tr.x) - df.slide_dx
+     let rstops: [ui.authority.GlyphStop] = if w.routing.pointer_frozen { w.routing.pointer_routes.stops.view_of() } else { w.latch.routes().stops.view_of() }
+@@ -1021,15 +1229,79 @@
+         let line_w = if df.value_len == 0u32 { 0.0 } else { field_stops_width(rstops, route.first_stop, route.stop_count) }
+         let local = base_x - field_align_offset(df.align, tr.w, line_w, df.wide_field)
+         let off = if df.value_len == 0u32 { 0u32 } else { field_hit_stops(rstops, route.first_stop, route.stop_count, local) }
+-        return sync_field_eph(mut w, id, ui.FieldSelection { anchor: off.to_u64(), caret: off.to_u64() }) || canceled
+-    }
+-    let .Some(span) = current_span(w, id) else { return sync_field_eph(mut w, id, fallback) || canceled }
+-    if span.1 != df.value_len { return sync_field_eph(mut w, id, fallback) || canceled }
+-    let bytes: [u8] = if w.staged { w.draft.decl.bytes.view_of() } else { w.slab.v.decl.bytes.view_of() }
++        let word_off = if clicks == 2u32 { field_hit_word_stops(rstops, route.first_stop, route.stop_count, local) } else { off }
++        return sync_field_eph(mut w, id, field_click_selection(bytes, span, word_off, clicks)) || canceled
++    }
+     let total = if span.1 == 0u32 { 0.0 } else { df.line_w }
+     let local = base_x - field_align_offset(df.align, tr.w, total, df.wide_field)
+     let off = field_hit_clusters(bytes, span, local, total)
+-    sync_field_eph(mut w, id, ui.FieldSelection { anchor: off.to_u64(), caret: off.to_u64() }) || canceled
++    let word_off = if clicks == 2u32 { field_hit_word_clusters(bytes, span, local, total) } else { off }
++    sync_field_eph(mut w, id, field_click_selection(bytes, span, word_off, clicks)) || canceled
++}
++
++@budget(max_heap_allocs: 0)
++priv fn field_hit_at<Msg>(w: ui.Scene<Msg>, id: ui.Id, x: f32) -> Option<(u32, u32)> {
++    let .Some(f) = current_field(w, id) else { return .None }
++    if !(f.kind is .SingleLine) || f.read_only { return .None }
++    let .Some(route) = w.pointer_field_route(id) else { return .None }
++    if !(route.kind is .SingleLine) { return .None }
++    let .Some(df) = w.pointer_displayed_field(route.target) else { return .None }
++    if route.text_rev != f.text_rev { return .None }
++    let .Some(span) = current_span(w, id) else { return .None }
++    if span.1 != df.value_len { return .None }
++    let bytes: [u8] = if w.staged { w.draft.decl.bytes.view_of() } else { w.slab.v.decl.bytes.view_of() }
++    let tr = df.text_rect
++    let base_x = (x - tr.x) - df.slide_dx
++    let rstops: [ui.authority.GlyphStop] = if w.routing.pointer_frozen { w.routing.pointer_routes.stops.view_of() } else { w.latch.routes().stops.view_of() }
++    if field_stops_valid(rstops, route.first_stop, route.stop_count) {
++        let line_w = if df.value_len == 0u32 { 0.0 } else { field_stops_width(rstops, route.first_stop, route.stop_count) }
++        let local = base_x - field_align_offset(df.align, tr.w, line_w, df.wide_field)
++        let off = if df.value_len == 0u32 { 0u32 } else { field_hit_stops(rstops, route.first_stop, route.stop_count, local) }
++        let word = field_hit_word_stops(rstops, route.first_stop, route.stop_count, local)
++        return .Some((off, word))
++    }
++    let total = if span.1 == 0u32 { 0.0 } else { df.line_w }
++    let local = base_x - field_align_offset(df.align, tr.w, total, df.wide_field)
++    let off = field_hit_clusters(bytes, span, local, total)
++    let word = field_hit_word_clusters(bytes, span, local, total)
++    .Some((off, word))
++}
++
++@budget(max_heap_allocs: 0)
++pub fn begin_field_drag<Msg>(mut w: ui.Scene<Msg>, id: ui.Id, clicks: u32) -> bool {
++    w.eph.field_drag = .None
++    if clicks == 0u32 || clicks > 2u32 { return false }
++    let .Some(f) = current_field(w, id) else { return false }
++    if !(f.kind is .SingleLine) || f.read_only { return false }
++    let sel = input_selection(w, id, f)
++    let lo = if sel.anchor < sel.caret { sel.anchor } else { sel.caret }
++    let hi = if sel.anchor < sel.caret { sel.caret } else { sel.anchor }
++    w.eph.field_drag = .Some(FieldDrag {
++        field: id, clicks, anchor: sel.anchor, caret: sel.caret, base_lo: lo, base_hi: hi,
++    })
++    true
++}
++
++@budget(max_heap_allocs: 0)
++pub fn extend_field_drag<Msg>(mut w: ui.Scene<Msg>, x: f32) -> bool {
++    let .Some(fd) = w.eph.field_drag else { return false }
++    if fd.field != w.eph.focus { return false }
++    let .Some((off, word)) = field_hit_at(w, fd.field, x) else { return false }
++    let sel = if fd.clicks == 2u32 {
++        let .Some(span) = current_span(w, fd.field) else { return false }
++        let bytes: [u8] = if w.staged { w.draft.decl.bytes.view_of() } else { w.slab.v.decl.bytes.view_of() }
++        let (tlo, thi) = ui.edit_run(bytes, span.0.to_u64(), span.1.to_u64(), word.to_u64())
++        if tlo < fd.base_lo {
++            ui.FieldSelection { anchor: fd.base_hi, caret: tlo }
++        } else if thi > fd.base_hi {
++            ui.FieldSelection { anchor: fd.base_lo, caret: thi }
++        } else {
++            ui.FieldSelection { anchor: fd.base_lo, caret: fd.base_hi }
++        }
++    } else {
++        ui.FieldSelection { anchor: fd.anchor, caret: off.to_u64() }
++    }
++    sync_field_eph(mut w, fd.field, sel)
+ }
+
+ @budget(max_heap_allocs: 0)
+diff --git a/pkg/ui/step.blood b/pkg/ui/step.blood
+--- a/pkg/ui/step.blood
++++ b/pkg/ui/step.blood
+@@ -548,6 +548,7 @@
+     let .Some(pick) = w.control(id) else { return false }
+     if pick.target != target { return false }
+     if !w.eph.focus.is_none() && w.eph.focus != id { return false }
++    let _ = ui.engine.ime_focus_transfer(mut w, id)
+     let moved = focus_button(mut w.eph, id)
+     w.eph.focus_owner = .Some(target.owner)
+     let field_moved = ui.engine.place_field_focus(mut w, id)
+@@ -567,6 +568,7 @@
+     if ui.engine.ring_visible(w.slab.v.decl, w.slab.shown, id) {
+         if w.auto_confirm {
+             if !w.eph.focus.is_none() && w.eph.focus != id { return .None }
++            let _ = ui.engine.ime_focus_transfer(mut w, id)
+             let _ = focus_button(mut w.eph, id)
+             w.eph.focus_owner = .Some(target.owner)
+             let _ = ui.engine.place_field_focus(mut w, id)
+@@ -1650,6 +1652,7 @@
+         return focus_button(mut w.eph, ui.Id.none())
+     }
+     if w.control(key) is .Some(pick) {
++        let _ = ui.engine.ime_focus_transfer(mut w, key)
+         let moved = focus_button(mut w.eph, key)
+         w.eph.focus_owner = .Some(pick.target.owner)
+         let field_moved = ui.engine.place_field_focus(mut w, key)
+@@ -1813,6 +1816,7 @@
+     text_scalar: u32 = 0u32
+     repeat: bool = false
+     from_text: bool = false
++    clicks: u32 = 0u32
+ }
+
+ priv fn default_input_meta(ev: ui.Input, now_ns: u64) -> InputMeta {
+@@ -1935,7 +1939,7 @@
+         let drag_ev = ui.DragEvent {
+             kind: .Start, x: ng.start_x, y: ng.start_y,
+             start_x: ng.start_x, start_y: ng.start_y,
+-            dx: 0.0, dy: 0.0, rect: ng.rect,
++            dx: 0.0, dy: 0.0, rect: ng.rect, clicks: ng.clicks,
+         }
+         d.flags = d.flags | DRV_DRAG_START
+         d.phase = .AfterDragDraw
+@@ -1986,7 +1990,7 @@
+     driver.phase = .Done
+     let stashed = std.mem.replace(mut scene.input_stashed, .None)
+     if stashed is .Some(event) {
+-        let plan = ui.input_begin(mut scene, event, driver.input_serial)
++        let plan = ui.input_begin(mut scene, event, driver.input_serial, driver.input_meta)
+         return apply_input_plan(mut driver, mut scene, move plan)
+     }
+     if (driver.flags & DRV_SKIP) == 0u8 { ui.input_finish(mut scene, driver.need) }
+@@ -2006,7 +2010,7 @@
+         driver.phase = .AwaitKeyClipboard
+         return .Done
+     }
+-    let plan = ui.input_begin(mut scene, event, driver.input_serial)
++    let plan = ui.input_begin(mut scene, event, driver.input_serial, driver.input_meta)
+     apply_input_plan(mut driver, mut scene, move plan)
+ }
+
+@@ -2641,14 +2645,14 @@
+                 if picked is .Some(p) && is_member_input_handler(w.members, p.target.owner)
+                     && w.input_rect_for(p.target.owner.key) is .Some(rect) {
+                     let clicks = w.eph.input_clicks.record(p.target.owner, p.target.epoch, .Left, x, y, meta.time_ns)
++                    d.input_meta.clicks = clicks
+                     let grip = InputGrip { owner: p.target.owner, window: p.target.window, epoch: p.target.epoch, button: .Left, started_on_top: true, serial: d.input_serial, rect }
+                     w.input_stashed = .Some(clone_input(ev))
+                     return start_probe(mut d, mut w, p.target.owner.key, .DownLeft { grip, x, y }, make_pos_ev(.Down { button: .Left, clicks }, x, y, rect, meta.mods, meta.time_ns))
+                 }
+-                w.eph.input_clicks.reset()
+                 leave_if_outside_hover(mut d, mut w)
+                 let had_drag = w.eph.drag is .Some(_)
+-                let plan = ui.input_begin(mut w, ev, d.input_serial)
++                let plan = ui.input_begin(mut w, ev, d.input_serial, d.input_meta)
+                 arm_leave_if_drag_cleared(mut d, mut w, had_drag)
+                 return apply_input_plan(mut d, mut w, move plan)
+             }
+@@ -2679,7 +2683,7 @@
+                 }
+             }
+             let had_drag = w.eph.drag is .Some(_)
+-            let plan = ui.input_begin(mut w, ev, d.input_serial)
++            let plan = ui.input_begin(mut w, ev, d.input_serial, d.input_meta)
+             arm_leave_if_drag_cleared(mut d, mut w, had_drag)
+             apply_input_plan(mut d, mut w, move plan)
+         }
+@@ -2704,7 +2708,7 @@
+                 let meta = d.input_meta
+                 return start_probe(mut d, mut w, tgt.owner.key, .Composing { key: tgt.owner.key, empty: text.is_empty() }, make_focus_ev(.Composing { text: text.clone(), caret: cursor_end.to_u64() }, rect, meta.mods, meta.time_ns))
+             }
+-            let plan = ui.input_begin(mut w, ev, d.input_serial)
++            let plan = ui.input_begin(mut w, ev, d.input_serial, d.input_meta)
+             return apply_input_plan(mut d, mut w, move plan)
+         }
+         ui.Input.Commit { text, .. } => {
+@@ -2713,11 +2717,11 @@
+                 let meta = d.input_meta
+                 return start_probe(mut d, mut w, tgt.owner.key, .CommitText { key: tgt.owner.key }, make_focus_ev(.Text { text: text.clone() }, rect, meta.mods, meta.time_ns))
+             }
+-            let plan = ui.input_begin(mut w, ev, d.input_serial)
++            let plan = ui.input_begin(mut w, ev, d.input_serial, d.input_meta)
+             return apply_input_plan(mut d, mut w, move plan)
+         }
+         ui.Input.Cancel => {
+-            let plan = ui.input_begin(mut w, ev, d.input_serial)
++            let plan = ui.input_begin(mut w, ev, d.input_serial, d.input_meta)
+             apply_input_plan(mut d, mut w, move plan)
+         }
+         _ => .Done
+@@ -2772,7 +2776,7 @@
+     if prev_drag is .Some(pd) && drag_grip_live(w.authority, w.members, pd) {
+         let (px, py) = ui.finite_drag_pt(prev_x, prev_y, pd.start_x, pd.start_y, pd)
+         d.phase = .AfterDragDraw
+-        ui.begin_drag_request(mut w, DragRequest { key: pd.owner.key, event: ui.DragEvent { kind: .Cancel, x: px, y: py, start_x: pd.start_x, start_y: pd.start_y, dx: px - pd.start_x, dy: py - pd.start_y, rect: pd.rect } })
++        ui.begin_drag_request(mut w, DragRequest { key: pd.owner.key, event: ui.DragEvent { kind: .Cancel, x: px, y: py, start_x: pd.start_x, start_y: pd.start_y, dx: px - pd.start_x, dy: py - pd.start_y, rect: pd.rect, clicks: pd.clicks } })
+         return .Draw
+     }
+     .Done
+@@ -2827,7 +2831,7 @@
+         || w.eph.input_focused is .Some(_) || !(w.routing.displayed.inputs.is_empty())
+         || w.routing.displayed.focused_input is .Some(_)
+     if !has_any {
+-        if ev is ui.Input.Down { .. } | ui.Input.Cancel {
++        if ev is ui.Input.Cancel {
+             w.eph.input_clicks.reset()
+         }
+         if (ev is ui.Input.Down { .. } || ev is ui.Input.Up { .. }) && !(meta.button is .Left) {
+@@ -2966,7 +2970,7 @@
+                 return (InputDriver {}, .Done)
+             }
+             let had_drag = w.eph.drag is .Some(_)
+-            let plan = ui.input_begin(mut w, ev, serial)
++            let plan = ui.input_begin(mut w, ev, serial, d.input_meta)
+             if pointer_lifted { d.check_ancestors = .Some((x, y)) }
+             if pointer_lifted && w.eph.drag is .None && w.eph.input_hover is .Some(ih) {
+                 if plan is .Skip {
+@@ -3029,7 +3033,7 @@
+                     return (move d, move p)
+                 }
+             }
+-            let plan = ui.input_begin(mut w, ev, serial)
++            let plan = ui.input_begin(mut w, ev, serial, d.input_meta)
+             let p = apply_input_plan(mut d, mut w, move plan)
+             return (move d, move p)
+         }
+@@ -3039,7 +3043,7 @@
+                 let pr = start_probe(mut d, mut w, p.target.owner.key, .Wheel { x, y }, make_pos_ev(.Wheel { dx, dy, precise }, x, y, rect, meta.mods, meta.time_ns))
+                 return (move d, move pr)
+             }
+-            let plan = ui.input_begin(mut w, ev, serial)
++            let plan = ui.input_begin(mut w, ev, serial, d.input_meta)
+             let p = apply_input_plan(mut d, mut w, move plan)
+             return (move d, move p)
+         }
+@@ -3049,7 +3053,7 @@
+                 let pr = start_probe(mut d, mut w, p.target.owner.key, .Wheel { x, y }, make_pos_ev(.Wheel { dx: 0.0, dy, precise: true }, x, y, rect, meta.mods, meta.time_ns))
+                 return (move d, move pr)
+             }
+-            let plan = ui.input_begin(mut w, ev, serial)
++            let plan = ui.input_begin(mut w, ev, serial, d.input_meta)
+             let p = apply_input_plan(mut d, mut w, move plan)
+             return (move d, move p)
+         }
+@@ -3113,12 +3117,12 @@
+             if w.input_pending_leave is .Some(_) {
+                 d.input_flags = d.input_flags | INP_DRAIN_LEAVE
+             }
+-            let plan = ui.input_begin(mut w, ev, serial)
++            let plan = ui.input_begin(mut w, ev, serial, d.input_meta)
+             let p = apply_input_plan(mut d, mut w, move plan)
+             return (move d, move p)
+         }
+         _ => {
+-            let plan = ui.input_begin(mut w, ev, serial)
++            let plan = ui.input_begin(mut w, ev, serial, d.input_meta)
+             let p = apply_input_plan(mut d, mut w, move plan)
+             return (move d, move p)
+         }
+@@ -3287,7 +3291,7 @@
+                         if st is .Some(ev) {
+                             leave_if_outside_hover(mut d, mut w)
+                             let had_drag = w.eph.drag is .Some(_)
+-                            let plan = ui.input_begin(mut w, ev, d.input_serial)
++                            let plan = ui.input_begin(mut w, ev, d.input_serial, d.input_meta)
+                             arm_leave_if_drag_cleared(mut d, mut w, had_drag)
+                             return apply_input_plan(mut d, mut w, move plan)
+                         }
+@@ -3346,7 +3350,7 @@
+                     } else {
+                         let st = std.mem.replace(mut w.input_stashed, .None)
+                         if st is .Some(ev) {
+-                            let plan = ui.input_begin(mut w, ev, d.input_serial)
++                            let plan = ui.input_begin(mut w, ev, d.input_serial, d.input_meta)
+                             return apply_input_plan(mut d, mut w, move plan)
+                         }
+                     }
+@@ -3403,7 +3407,7 @@
+                     } else {
+                         let st = std.mem.replace(mut w.input_stashed, .None)
+                         if st is .Some(ev) {
+-                            let plan = ui.input_begin(mut w, ev, d.input_serial)
++                            let plan = ui.input_begin(mut w, ev, d.input_serial, d.input_meta)
+                             return apply_input_plan(mut d, mut w, move plan)
+                         }
+                     }
+@@ -3443,7 +3447,7 @@
+                     } else {
+                         let st = std.mem.replace(mut w.input_stashed, .None)
+                         if st is .Some(ev) {
+-                            let plan = ui.input_begin(mut w, ev, d.input_serial)
++                            let plan = ui.input_begin(mut w, ev, d.input_serial, d.input_meta)
+                             return apply_input_plan(mut d, mut w, move plan)
+                         }
+                     }
+@@ -3463,7 +3467,7 @@
+                     } else {
+                         let st = std.mem.replace(mut w.input_stashed, .None)
+                         if st is .Some(ev) {
+-                            let plan = ui.input_begin(mut w, ev, d.input_serial)
++                            let plan = ui.input_begin(mut w, ev, d.input_serial, d.input_meta)
+                             return apply_input_plan(mut d, mut w, move plan)
+                         }
+                     }
+@@ -3736,7 +3740,8 @@
+ /// Internal to `pkg/ui`: starts a scratch single-line field edit request if `id` is admitted.
+ fn begin_edit_field<Msg>(mut w: Scene<Msg>, id: ui.Id, change: ui.FieldChange) -> bool {
+     w.hover_only_paint = false
+-    let .Some(route) = w.field_route(id) else { return false }
++    let route_opt = if id == w.eph.focus { w.field_route(id) } else { w.field_route_any(id) }
++    let .Some(route) = route_opt else { return false }
+     if !(route.kind is .SingleLine) { return false }
+     begin_request(mut w, ui.engine.FieldRequest { route, change: change.clone() })
+     true
+@@ -4306,13 +4311,14 @@
+     else { paint_if(moving(w)) }
+ }
+
+-fn input_begin<Msg: std.Clone>(mut w: Scene<Msg>, ev: Input, serial: u64) -> InputPlan<Msg> {
++fn input_begin<Msg: std.Clone>(mut w: Scene<Msg>, ev: Input, serial: u64, meta: ui.engine.InputMeta) -> InputPlan<Msg> {
+     let prev_hover_only = w.hover_only_paint
+     let was_idle = w.pending is ui.engine.FrameKind.Idle
+     w.hover_only_paint = false
+     let (need, action): (ui.engine.FrameKind, InputAction<Msg>) = match ev {
+         ui.Input.Up { x, y } => {
+             if serial != w.eph.grip_serial { return .Skip }
++            w.eph.clear_field_drag()
+             let prev_x = w.eph.pointer_x
+             let prev_y = w.eph.pointer_y
+             w.eph.pointer_x = x
+@@ -4330,7 +4336,7 @@
+                         kind: .End, x: px, y: py,
+                         start_x: dg.start_x, start_y: dg.start_y,
+                         dx: px - dg.start_x, dy: py - dg.start_y,
+-                        rect: dg.rect,
++                        rect: dg.rect, clicks: dg.clicks,
+                     }
+                     return .Ready { need: up_need, action: .Drag { key: dg.owner.key, event: drag_ev } }
+                 }
+@@ -4369,13 +4375,19 @@
+                 }
+                 paint_if(moved)
+             }
++            if w.eph.field_drag is .Some(_) {
++                if ui.engine.extend_field_drag(mut w, x) {
++                    w.hover_only_paint = false
++                    hover_need = hover_need.join(ui.engine.FrameKind.Paint)
++                }
++            }
+             if w.eph.drag is .Some(dg) {
+                 if ui.engine.drag_grip_live(w.authority, w.members, dg) {
+                     let drag_ev = ui.DragEvent {
+                         kind: .Move, x, y,
+                         start_x: dg.start_x, start_y: dg.start_y,
+                         dx: x - dg.start_x, dy: y - dg.start_y,
+-                        rect: dg.rect,
++                        rect: dg.rect, clicks: dg.clicks,
+                     }
+                     return .Ready { need: hover_need, action: .Drag { key: dg.owner.key, event: drag_ev } }
+                 }
+@@ -4389,6 +4401,7 @@
+         }
+         ui.Input.Down { x, y } => {
+             clear_pending_focus(mut w)
++            w.eph.clear_field_drag()
+             let prev_drag = w.eph.drag
+             let prev_x = w.eph.pointer_x
+             let prev_y = w.eph.pointer_y
+@@ -4396,6 +4409,17 @@
+             w.eph.pointer_y = y
+             let picked = w.pick(.Control, x, y)
+             let id = if picked is .Some(p) { ui.Id { bits: p.target.owner.key } } else { ui.Id.none() }
++            let clicks: u32 = if meta.button is .Left {
++                if picked is .Some(p) {
++                    if meta.clicks != 0u32 { meta.clicks } else {
++                        let t = if meta.time_ns != 0u64 { meta.time_ns } else { w.now_ns }
++                        w.eph.input_clicks.record(p.target.owner, p.target.epoch, .Left, x, y, t)
++                    }
++                } else {
++                    w.eph.input_clicks.reset()
++                    0u32
++                }
++            } else { 0u32 }
+             let keep = ui.engine.prior_field_sel(w, id)
+             w.eph.grip = picked
+             w.eph.grip_serial = serial
+@@ -4404,14 +4428,17 @@
+             let focused = focus_button(mut w.eph, id)
+             w.eph.pointer_focus = !id.is_none()
+             let modality = w.eph.pointer_focus != was_ptr
+-            let placed = if id.is_none() { false } else { ui.engine.place_field_hit(mut w, id, x, keep) }
++            let placed = if id.is_none() { false } else { ui.engine.place_field_hit(mut w, id, x, keep, clicks) }
++            if meta.button is .Left && !id.is_none() {
++                let _ = ui.engine.begin_field_drag(mut w, id, clicks)
++            }
+             let down_need = paint_if(pressed || focused || modality || placed)
+             let next_grip: Option<ui.engine.DragGrip> = if picked is .Some(p)
+                 && std.f32.is_finite(x) && std.f32.is_finite(y)
+                 && w.drag_rect_for(id.bits) is .Some(rect) {
+                 let cand = ui.engine.DragGrip {
+                     owner: p.target.owner, window: p.target.window, epoch: p.target.epoch,
+-                    rect, start_x: x, start_y: y,
++                    rect, start_x: x, start_y: y, clicks,
+                 }
+                 if ui.engine.drag_grip_live(w.authority, w.members, cand) { .Some(cand) } else { .None }
+             } else {
+@@ -4424,21 +4451,23 @@
+                     kind: .Cancel, x: px, y: py,
+                     start_x: prev.start_x, start_y: prev.start_y,
+                     dx: px - prev.start_x, dy: py - prev.start_y,
+-                    rect: prev.rect,
++                    rect: prev.rect, clicks: prev.clicks,
+                 }
+                 return .Ready { need: down_need, action: .Drag { key: prev.owner.key, event: cancel_ev, next: next_grip } }
+             }
+             if next_grip is .Some(ng) {
+                 w.eph.drag = .Some(ng)
+-                let drag_ev = ui.DragEvent { kind: .Start, x, y, start_x: x, start_y: y, dx: 0.0, dy: 0.0, rect: ng.rect }
++                let drag_ev = ui.DragEvent { kind: .Start, x, y, start_x: x, start_y: y, dx: 0.0, dy: 0.0, rect: ng.rect, clicks: ng.clicks }
+                 return .Ready { need: down_need, action: .Drag { key: ng.owner.key, event: drag_ev } }
+             }
+             w.eph.drag = .None
+             (down_need, .Done)
+         }
+         ui.Input.Cancel => {
++            w.eph.clear_field_drag()
+             let active_drag = w.eph.drag
+             w.eph.drag = .None
++            let _ = w.eph.end_ime_owner()
+             let released = w.eph.press_to(ui.Id.none())
+             let left = w.eph.hover_to(ui.Id.none())
+             let unstretched = w.eph.stretch_release_all(w.now_ns)
+@@ -4455,7 +4484,7 @@
+                     kind: .Cancel, x: px, y: py,
+                     start_x: dg.start_x, start_y: dg.start_y,
+                     dx: px - dg.start_x, dy: py - dg.start_y,
+-                    rect: dg.rect,
++                    rect: dg.rect, clicks: dg.clicks,
+                 }
+                 return .Ready { need, action: .Drag { key: dg.owner.key, event: drag_ev } }
+             }
+diff --git a/pkg/ui/view.blood b/pkg/ui/view.blood
+--- a/pkg/ui/view.blood
++++ b/pkg/ui/view.blood
+@@ -1620,6 +1620,8 @@
+     pub dx: f32
+     pub dy: f32
+     pub rect: ui.Rect
++    /// Press count within the multi-click window (`1` single, `2` double, `3` triple).
++    pub clicks: u32 = 1u32
+ }
+
+ /// Horizontal pointer position normalized to `[0.0, 1.0]` across `ev.rect.w`.
+@@ -1815,6 +1817,8 @@
+     value_len: u32 = 0
+     read_only: bool = false
+     pub input_owner: FieldBinding.InputOwner = .Scene
++    /// Logical edit group shared by fields that compose as one document (e.g. wrapped rows).
++    ime_group: ui.Id
+     editor: Option<EditorTarget> = .None
+     /// Scrollable top inset (pt) above a multiline field's resting text rect.
+     pub top_inset: f32 = 0.0
+@@ -1826,6 +1830,8 @@
+     pub follow_caret: bool = false
+     /// Smooth unanimated docked IME height steps (0.5 < |step| <= 80 dp) while focused.
+     pub smooth_ime_step: bool = false
++    /// Paint the declared selection span even while another field owns focus.
++    pub show_unfocused_selection: bool = false
+ }
+
+ /// Whether a declared field is edited by `Scene` (`View.field` / `View.text_field`) or by a
+@@ -1930,15 +1936,12 @@
+ }
+
+ /// Marks the target scoped node in `v` draggable if eligible; returns `false` for empty scopes,
+-/// `Scroll` containers, and text-field buttons.
++/// and `Scroll` containers.
+ pub fn mark_draggable_last<Msg>(mut v: ui.View<Msg>) -> bool {
+     let .Some(node) = ui.last_scoped_node(v) else { return false }
+     let ix = node.to_u64()
+     let k = v.decl.kind[ix]
+     if k is ui.engine.Kind.Scroll { return false }
+-    if k is ui.engine.Kind.Button && v.decl.msg[ix] is .None && ui.engine.field_flags(v.decl, ix).1 {
+-        return false
+-    }
+     if !has_node_mark(v.decl, ix, .Draggable) {
+         insert_mark_sorted(mut v.decl, ui.engine.Mark { node, draggable: true, flags: 0u8, value_at: 0u32, value_len: 0u32 })
+     }
+@@ -2390,16 +2393,17 @@
+ }
+
+ priv fn declare_field_styled<Msg>(mut v: View<Msg>, key: str, label: str, w: Sizing, h: Sizing, font: Font, style_slot: u32, text: str,
+-    selection: ui.FieldSelection, rev: u64, kind: ui.authority.FieldKind, read_only: bool) {
++    selection: ui.FieldSelection, rev: u64, kind: ui.authority.FieldKind, read_only: bool,
++    show_unfocused_selection: bool, ime_group: ui.Id) {
+     declare_field_with_hint(
+         mut v, key, label, label, w, h, font, style_slot, text, selection, rev, kind, read_only,
+-        .Scene,
++        .Scene, show_unfocused_selection, ime_group,
+     )
+ }
+
+ priv fn declare_field_with_hint<Msg>(mut v: View<Msg>, key: str, label: str, hint: str, w: Sizing, h: Sizing, font: Font, style_slot: u32, text: str,
+     selection: ui.FieldSelection, rev: u64, kind: ui.authority.FieldKind, read_only: bool,
+-    input_owner: ui.engine.FieldBinding.InputOwner) {
++    input_owner: ui.engine.FieldBinding.InputOwner, show_unfocused_selection: bool, ime_group: ui.Id) {
+     v.decl.has_routes = true
+     let id = scope_id(v).child(key)
+     // An empty editable field displays its hint; read-only empties stay blank.
+@@ -2420,7 +2424,8 @@
+     let first_stop = v.field_stops.len().to_u32()
+     v.fields.push(ui.engine.FieldBinding {
+         node, id, selection, text_rev: rev, kind, value_len, read_only, input_owner,
+-        first_stop, stop_count: 0,
++        ime_group: if ime_group.is_none() { id } else { ime_group },
++        first_stop, stop_count: 0, show_unfocused_selection,
+     })
+ }
+
+@@ -2430,6 +2435,7 @@
+ /// font inherited from `style` or `Font.body()` when `style` is unset).
+ @derive(Copy)
+ pub struct FieldSpec {
++    blank_hint: bool = false
+     w: ui.Sizing = ui.Sizing.Fill
+     h: ui.Sizing = ui.Sizing.Fixed { pt: 34.0 }
+     /// Explicit font override; `.None` uses `style`'s font (or `ui.Font.body()` when unset).
+@@ -2445,6 +2451,10 @@
+     pub follow_caret: bool = false
+     /// Smooth unanimated docked IME height steps (0.5 < |step| <= 80 dp) while focused.
+     pub smooth_ime_step: bool = false
++    /// Paint the declared selection span even while another field owns focus.
++    pub show_unfocused_selection: bool = false
++    /// Logical edit group shared by fields that compose as one document (defaults to the field id).
++    pub ime_group: ui.Id = ui.Id.none()
+ }
+
+ @budget(max_heap_allocs: 0)
+@@ -2469,7 +2479,7 @@
+     selection: ui.FieldSelection, rev: u64, multiline: bool, spec: ui.FieldSpec) {
+     let (slot, font) = resolve_field_slot_font(v.decl, spec)
+     declare_field_with_hint(mut v, key, label, hint, spec.w, spec.h, font, slot, value, selection, rev,
+-        if multiline { .MultiLine } else { .SingleLine }, false, .Platform)
++        if multiline { .MultiLine } else { .SingleLine }, false, .Platform, spec.show_unfocused_selection, spec.ime_group)
+     if multiline && v.fields.len() > 0u64 {
+         let last = v.fields.len() - 1u64
+         if spec.top_inset > 0.0 && std.f32.is_finite(spec.top_inset) {
+@@ -2486,13 +2496,16 @@
+
+ priv fn text_field_declare<Msg>(mut v: View<Msg>, key: str, label: str, f: ui.TextField, spec: ui.FieldSpec) -> Option<ui.FieldChange> {
+     let (slot, font) = resolve_field_slot_font(v.decl, spec)
+-    declare_field_styled(mut v, key, label, spec.w, spec.h, font, slot, f.value, f.selection, f.rev, .SingleLine, f.read_only)
++    declare_field_with_hint(mut v, key, label, if spec.blank_hint { "" } else { label },
++        spec.w, spec.h, font, slot, f.value, f.selection, f.rev, .SingleLine, f.read_only, .Scene,
++        spec.show_unfocused_selection, spec.ime_group)
+     if v.request is .Some(_) {
+         return take_field_change(mut v, f)
+     }
+     if v.drag_request is .Some(_) || v.request_consumed || v.reply is .Some(_) || v.input_request is .Some(_) || v.is_probe { return .None }
++    let last = v.fields.len() - 1u64
+     let count = f.append_stops(mut v.field_stops)
+-    v.fields[v.fields.len() - 1].stop_count = count
++    v.fields[last].stop_count = count
+     .None
+ }
+
+@@ -2537,6 +2550,8 @@
+     font: Font,
+     style_slot: u32,
+     value: str,
++    show_unfocused_selection: bool,
++    ime_group: ui.Id,
+ ) -> Option<str> {
+     let id = scope_id(v).child(key)
+     let is_probe = v.request is .Some(_) || v.drag_request is .Some(_) || v.request_consumed || v.reply is .Some(_) || v.input_request is .Some(_) || v.is_probe
+@@ -2557,7 +2572,8 @@
+             f.set(clean)
+         }
+     }
+-    declare_field_styled(mut v, key, label, w, h, font, style_slot, f.value, f.selection, f.rev, .SingleLine, f.read_only)
++    declare_field_styled(mut v, key, label, w, h, font, style_slot, f.value, f.selection, f.rev, .SingleLine, f.read_only,
++        show_unfocused_selection, ime_group)
+     let emitted: Option<str> = if v.request is .Some(_) {
+         let change = take_field_change(mut v, f)
+         if change is .Some(item) {
+@@ -2588,15 +2604,17 @@
+     font: Font,
+     style_slot: u32,
+     value: str,
++    show_unfocused_selection: bool,
++    ime_group: ui.Id,
+ ) -> Option<str> {
+     let book = std.mem.replace(mut v.simple_fields, ui.engine.SimpleFieldBook {})
+     defer { v.simple_fields = move book }
+-    simple_field_declare_in(mut v, mut book, key, label, w, h, font, style_slot, value)
++    simple_field_declare_in(mut v, mut book, key, label, w, h, font, style_slot, value, show_unfocused_selection, ime_group)
+ }
+
+ priv fn simple_field_declare_spec<Msg>(mut v: View<Msg>, key: str, label: str, value: str, spec: ui.FieldSpec) -> Option<str> {
+     let (slot, font) = resolve_field_slot_font(v.decl, spec)
+-    simple_field_declare(mut v, key, label, spec.w, spec.h, font, slot, value)
++    simple_field_declare(mut v, key, label, spec.w, spec.h, font, slot, value, spec.show_unfocused_selection, spec.ime_group)
+ }
+
+ /// Declares a single-line text field backed by a plain `str` with engine-held `TextField` state
