@@ -31,6 +31,7 @@ for n in range(-1,4):
         with (out/'card.jsonl').open('a') as f: print(json.dumps(row),file=f)
 for arch in ['aarch64','x86_64']:
     images=[Image.open(out/f'base{arch}-{i}.png') for i in range(4)]
+    assert images[0].getextrema()[0][1]>240
     for i in [1,2]: assert ImageChops.difference(images[0],images[i]).getbbox()
     assert ImageChops.difference(images[0],images[3]).getbbox() is None
     for i,reference in enumerate(images):

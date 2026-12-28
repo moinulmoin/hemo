@@ -26,7 +26,7 @@ JNIEXPORT void JNICALL Java_app_notes_Main_show(JNIEnv *env,jclass cls,jobject s
         {.rect={48,96,240,192},.fill={.15,.35,.8,1}},
         {.rect={48,96,240,192},.kind=0x524f5400u,.clip={21,.5,.5,0},.border={1,0,0,0}}
     };
-    TextRun text={.rect={64,112,160,32},.byte_len=5,.size_milli=16000,.rgba={255,255,255,255}};
+    TextRun text={.rect={64,112,160,32},.byte_len=5,.size_milli=16*16,.rgba={255,255,255,255}};
     for (int i=0;i<4;i++) {
         if (i) usleep(1800000);
         if (i==2) {
