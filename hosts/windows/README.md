@@ -140,6 +140,7 @@ atlases start at 128 rows and grow with the glyphs. D3D12 upload buffers
 grow to fit the dirty rows only, after the previous upload fence completes.
 `patches/windows-cleartype.patch` starts the companion GPU texture at 128 rows
 and doubles as needed. Growth waits for the last frame, not just the last upload,
-before replacing the descriptor and uploading the full occupied prefix. Only
-ClearType draws rescale vertical UVs; grayscale draws and shader reloads use
-the original coordinates. Retire these patches when Blood grows the atlases.
+before replacing the descriptor. The GPU copies the previous texture before
+applying dirty rows; the old texture lives through that upload fence. Only
+ClearType draws rescale vertical UVs, including on shader replay. Retire
+these patches when Blood grows the atlases.

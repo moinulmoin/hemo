@@ -1,44 +1,66 @@
 --- a/pkg/ui/win/d3d12_win.c
 +++ b/pkg/ui/win/d3d12_win.c
-@@ -776,6 +776,7 @@
+@@ -776,6 +776,8 @@
      uint32_t                    atlas_upload_rows;
      // Lazily allocated R8G8B8A8_UNORM companion ClearType 3x1 atlas (0 B until first CT draw).
      ID3D12Resource             *atlas_ct_tex;
++    ID3D12Resource             *atlas_ct_prev;
 +    uint32_t                    atlas_ct_rows;
      ID3D12Resource             *atlas_ct_upload;
      uint8_t                    *atlas_ct_upload_ptr;
      uint32_t                    atlas_ct_upload_rows;
-@@ -1460,6 +1461,7 @@
+@@ -1460,6 +1462,8 @@
      }
      COM_RELEASE(g->atlas_ct_upload);
      COM_RELEASE(g->atlas_ct_tex);
++    COM_RELEASE(g->atlas_ct_prev);
 +    g->atlas_ct_rows = 0u;
      if (g->atlas_upload && g->atlas_upload_ptr) {
          ID3D12Resource_Unmap(g->atlas_upload, 0u, NULL);
          g->atlas_upload_ptr = NULL;
-@@ -1659,17 +1661,17 @@
+@@ -1636,11 +1640,16 @@
+     return configure_targets(g);
+ }
+
++static uint32_t atlas_capacity(uint32_t need) {
++    uint32_t rows = 128u;
++    while (rows < need) rows *= 2u;
++    return rows;
++}
++
+ static bool ensure_upload(ID3D12Device *dev, ID3D12Resource **buf, uint8_t **mapped,
+                           uint32_t *capacity, uint32_t need, uint32_t pitch) {
+     if (*buf && *capacity >= need) return true;
+-    uint32_t rows = 128u;
+-    while (rows < need) rows *= 2u;
++    uint32_t rows = atlas_capacity(need);
+     ID3D12Resource *up = create_buffer(dev, D3D12_HEAP_TYPE_UPLOAD, (uint64_t)rows * pitch, D3D12_RESOURCE_STATE_GENERIC_READ);
+     if (!up) return false;
+     uint8_t *ptr = NULL;
+@@ -1659,17 +1668,18 @@
      return true;
  }
 
 -static bool ensure_ct_atlas_gpu(UiGpu *g) {
 -    if (!g || !g->shared || !g->shared->device || !g->srv_heap) return false;
 -    if (g->atlas_ct_tex) return true;
-+static bool replace_ct_atlas_gpu(UiGpu *g) {
++static bool replace_ct_atlas_gpu(UiGpu *g, uint32_t need) {
      ID3D12Device *dev = g->shared->device;
++    uint32_t rows = atlas_capacity(need);
      ID3D12Resource *tex = create_tex2d(
 -        dev, UI_ATLAS_DIM, UI_ATLAS_DIM, DXGI_FORMAT_R8G8B8A8_UNORM,
-+        dev, UI_ATLAS_DIM, g->atlas_ct_upload_rows, DXGI_FORMAT_R8G8B8A8_UNORM,
++        dev, UI_ATLAS_DIM, rows, DXGI_FORMAT_R8G8B8A8_UNORM,
          D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, NULL
      );
      if (!tex) return false;
      write_tex_srv(dev, tex, DXGI_FORMAT_R8G8B8A8_UNORM, srv_cpu(g, SRV_SLOT_ATLAS_CT));
-+    COM_RELEASE(g->atlas_ct_tex);
++    g->atlas_ct_prev = g->atlas_ct_tex;
      g->atlas_ct_tex = tex;
-+    g->atlas_ct_rows = g->atlas_ct_upload_rows;
++    g->atlas_ct_rows = rows;
      return true;
  }
 
-@@ -2658,6 +2660,14 @@
+@@ -2658,6 +2668,14 @@
      }
  }
 
@@ -53,7 +75,7 @@
  static void encode_scene_pass(
      UiGpu *g, ID3D12GraphicsCommandList *cmd,
      D3D12_CPU_DESCRIPTOR_HANDLE rtv,
-@@ -2689,6 +2699,22 @@
+@@ -2689,6 +2707,22 @@
      // route every glyph (including last_frame replays) through the custom glyph_pso.
      bool use_ct = f->ct_ready && g->atlas_ct_tex != NULL
                 && (!psos->owned[UI_PSO_GLYPH] || psos->owned[UI_PSO_GLYPH_CT]);
@@ -76,7 +98,7 @@
 
      // Base layer, then modal overlay layer: quads -> tris -> images -> strokes -> glyphs per band.
      draw_layer(
-@@ -3372,7 +3398,6 @@
+@@ -3372,7 +3406,6 @@
              g->glyphs, base_g + ov_g + base_ig, g->clips, &cn, fb_cn, lf->ov_ig_bands, &lf->ov_ig_band_n
          );
      }
@@ -84,7 +106,7 @@
      uint32_t upload_cn = cn;
      if (cn < g->prev_clip_count) {
          memset(g->clips + cn, 0, (size_t)(g->prev_clip_count - cn) * sizeof(ClipRect));
-@@ -3429,7 +3454,6 @@
+@@ -3429,7 +3462,6 @@
          }
      }
      if (tn > 0u) memcpy(slot_cpu + g->off_tris, g->tris, (size_t)tn * sizeof(TriInst));
@@ -92,7 +114,7 @@
      if (upload_cn > 0u) memcpy(slot_cpu + g->off_clips, g->clips, (size_t)upload_cn * sizeof(ClipRect));
      const StrokeInst *s_src = strokes_sorted ? strokes : g->strokes;
      if (sn > 0u) memcpy(slot_cpu + g->off_strokes, s_src, (size_t)sn * sizeof(StrokeInst));
-@@ -3510,21 +3534,18 @@
+@@ -3510,17 +3542,12 @@
      uint32_t dy0 = 0u, dy1 = 0u;
      bool need_r8 = ui_text_take_dirty(g->text, &dy0, &dy1) && dy1 > dy0;
      uint32_t cy0 = 0u, cy1 = 0u;
@@ -107,7 +129,6 @@
 -    }
 +    bool need_ct = ct_rgba && ui_text_take_dirty_rgba(g->text, &cy0, &cy1) && cy1 > cy0;
 +    bool grow_ct = need_ct && cy1 > g->atlas_ct_rows;
-+    if (grow_ct) cy0 = 0u;
      if (need_r8 || need_ct) {
 -        if (!wait_fence_value(g, g->atlas_fence) ||
 +        uint64_t fence = grow_ct && g->atlas_ct_tex ? g->fence_next : g->atlas_fence;
@@ -115,13 +136,35 @@
              (need_r8 && !ensure_upload(g->shared->device, &g->atlas_upload, &g->atlas_upload_ptr,
                                         &g->atlas_upload_rows, dy1 - dy0, UI_ATLAS_DIM)) ||
              (need_ct && !ensure_upload(g->shared->device, &g->atlas_ct_upload, &g->atlas_ct_upload_ptr,
--                                       &g->atlas_ct_upload_rows, cy1 - cy0, UI_ATLAS_DIM * 4u))) {
-+                                       &g->atlas_ct_upload_rows, cy1 - cy0, UI_ATLAS_DIM * 4u)) ||
-+            (grow_ct && !replace_ct_atlas_gpu(g))) {
-             if (need_r8) ui_text_mark_dirty_range(g->text, dy0, dy1);
-             if (need_ct) ui_text_mark_dirty_rgba_range(g->text, cy0, cy1);
-             g->target_state = prev_target_state;
-@@ -3587,7 +3608,7 @@
+@@ -3534,6 +3561,14 @@
+             return 0uLL;
+         }
+     }
++    if (g->atlas_ct_prev && ID3D12Fence_GetCompletedValue(g->fence) >= g->atlas_fence) {
++        COM_RELEASE(g->atlas_ct_prev);
++    }
++    if (grow_ct && !replace_ct_atlas_gpu(g, cy1)) {
++        ui_text_mark_dirty_rgba_range(g->text, cy0, cy1);
++        need_ct = false;
++        ct_rgba = NULL;
++    }
+     if (need_r8) {
+         uint32_t rows = dy1 - dy0;
+         memcpy(g->atlas_upload_ptr, ui_text_atlas(g->text) + (size_t)dy0 * UI_ATLAS_DIM, (size_t)rows * UI_ATLAS_DIM);
+@@ -3570,6 +3605,12 @@
+             .Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
+             .SubresourceIndex = 0u,
+         };
++        if (grow_ct && g->atlas_ct_prev) {
++            D3D12_TEXTURE_COPY_LOCATION old = dst_loc;
++            old.pResource = g->atlas_ct_prev;
++            barrier_transition(g->cmd, old.pResource, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_SOURCE);
++            ID3D12GraphicsCommandList_CopyTextureRegion(g->cmd, &dst_loc, 0u, 0u, 0u, &old, NULL);
++        }
+         D3D12_TEXTURE_COPY_LOCATION src_loc = {
+             .pResource = g->atlas_ct_upload,
+             .Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
+@@ -3587,7 +3628,7 @@
          ID3D12GraphicsCommandList_CopyTextureRegion(g->cmd, &dst_loc, 0u, cy0, 0u, &src_loc, NULL);
          barrier_transition(g->cmd, g->atlas_ct_tex, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
      }
@@ -130,3 +173,12 @@
      lf->ct_params = (ct_contrast & 0xFFFFu) | (ct_bgr ? 0x10000u : 0u);
 
      UiPsoSet psos = { 0 };
+@@ -3656,7 +3697,7 @@
+
+     if (FAILED(ID3D12GraphicsCommandList_Close(g->cmd))) {
+         if (need_r8) ui_text_mark_dirty_range(g->text, dy0, dy1);
+-        if (need_ct) ui_text_mark_dirty_rgba_range(g->text, cy0, cy1);
++        if (need_ct) ui_text_mark_dirty_rgba_range(g->text, grow_ct ? 0u : cy0, cy1);
+         g->target_state = prev_target_state;
+         pso_set_release(&psos);
+         return 0uLL;
