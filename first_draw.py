@@ -17,7 +17,15 @@ def compile_test(kind):
     i=smoke.index('    const uint32_t W = ',smoke.index('static bool test_odd_width_257x193('))
     j=smoke.index('    ui_gpu_render(g, quads, 7u,',i)
     sample=P(__file__).with_name('first_draw.c').read_text()
-    (ui/'win/judge.c').write_text(sample.replace('FIXTURE',smoke[i:j]))
+    fixture=smoke[i:j]
+    if os.getenv('HWND'):
+        fixture=fixture.replace('UiWinSurface surf = { .kind = UI_WIN_SURFACE_HEADLESS, .hwnd = NULL,',
+        '''HWND hwnd = CreateWindowExW(WS_EX_TOOLWINDOW, L"STATIC", L"", WS_POPUP|WS_VISIBLE, 0,0,W,H,NULL,NULL,GetModuleHandleW(NULL),NULL);
+        if (!hwnd) return false;
+        UiWinSurface surf = { .kind = UI_WIN_SURFACE_HWND, .hwnd = hwnd,''')
+        assert 'WS_VISIBLE' in fixture
+        sample=sample.replace('ui_gpu_destroy(g);','ui_gpu_destroy(g);DestroyWindow(hwnd);')
+    (ui/'win/judge.c').write_text(sample.replace('FIXTURE',fixture))
     s.compile_judge(ui)
 
 def trial(kind,action):

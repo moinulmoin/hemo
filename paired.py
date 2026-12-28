@@ -33,6 +33,16 @@ def instrument():
         fclose(f);free(dst);
     }
 ''' + needle)
+    if os.getenv('RESIZE'):
+        text=text.replace('g->frame_ix==1 && getenv("CAPTURE")', 'getenv("CAPTURE")').replace('FILE *f=fopen(getenv("CAPTURE"),"wb");','char name[64]; snprintf(name,64,"%ux%u",g->px_w,g->px_h); FILE *f=fopen(name,"wb");')
+        shell=gpu.with_name('shell_win.c')
+        body=shell.read_text()
+        point='bool entered = on_live && win_live_enter(host);'
+        assert point in body
+        shell.write_text(body.replace(point,point+r'''
+        FILE *log=fopen(getenv("LIVE"),"a");
+        fprintf(log,"%llu %d\n",ctx,entered);
+        fclose(log);'''))
     gpu.write_text(text)
 
 def build(kind,app):
