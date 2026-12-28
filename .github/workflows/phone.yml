@@ -1,0 +1,40 @@
+name: Disposable Notes releases
+on:
+  push:
+    branches: [throwaway/mobile-notes]
+permissions:
+  contents: read
+jobs:
+  release:
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [oneg, flutter, expo]
+        os: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: ${{ matrix.app == 'oneg' && '062fcc62376d92b45434c342fd79ac36032446ac' || github.sha }}
+      - uses: actions/checkout@v4
+        with:
+          path: staging
+          persist-credentials: false
+          sparse-checkout: .github
+      - uses: actions/setup-node@v4
+        if: matrix.app == 'expo'
+        with:
+          node-version: 24
+      - uses: subosito/flutter-action@835556bdbcaad4a6dc140fd68af2662b10a53df4
+        if: matrix.app == 'flutter'
+        with:
+          flutter-version: '3.50.4'
+      - run: bash staging/.github/phone.sh ${{ matrix.app }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.os }}-${{ matrix.app }}
+          path: output
+          retention-days: 1
+          if-no-files-found: error
