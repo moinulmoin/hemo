@@ -1,0 +1,38 @@
+name: Compare the documented Tauri size profile
+on:
+  push:
+    branches: [bench/mac-messages-014]
+    paths: [.github/workflows/mac-014-tauri.yml]
+permissions:
+  contents: read
+jobs:
+  tauri:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: refs/tags/v0.1.4
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build with the profile from Tauri's app size guide
+        env:
+          CARGO_PROFILE_RELEASE_OPT_LEVEL: s
+        run: |
+          test "$(uname -m)" = arm64
+          test "$(git rev-parse HEAD)" = 9d3b32e149e65d80155e16d595387595476f2612
+          python3 bench/messages/gen_dataset.py
+          python3 bench/messages/gen_assets.py
+          cd bench/messages/tauri
+          rustc --version
+          npx --yes @tauri-apps/cli@2.13.1 build --bundles app --ci --no-sign -- --locked
+          tar cf ../../../size.tar -C target/release/bundle/macos Messages.app
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: tauri-size
+          path: size.tar
+          if-no-files-found: error
+          retention-days: 2
