@@ -38,6 +38,7 @@ tauri)
         export NDK_HOME=$ANDROID_HOME/ndk/29.0.14206865
         rustup target add aarch64-linux-android
         "$cli" android init --ci --skip-targets-install
+        sed -i '/getByName("release") {/a\            isShrinkResources = true' gen/android/app/build.gradle.kts
         "$cli" android build --ci --apk --target aarch64
         apk=$(find gen/android -name '*.apk' | head -1)
     else
