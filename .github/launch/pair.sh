@@ -21,20 +21,22 @@ export DIAG="$PWD/.github/launch"
 "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/x86_64-linux-android28-clang" -Os "$DIAG/clock.c" -o "$RUNNER_TEMP/clock"
 python3 - <<'PY'
 from pathlib import Path
-p=Path("hosts/android/buildview.sh")
-s=p.read_text()
-before='cp -r "$U"/android/{host,AndroidApp.h} android/'
-assert s.count(before)==1
-p.write_text(s.replace(before,'''export APP_ID="org.launch.$RUN"
-if [[ $RUN == fast ]]; then patch -d "$U/../.." -p1 < "$DIAG/ondemand.patch"; fi
-if [[ $RUN == editor ]]; then patch -d "$U/../.." -p1 < "$DIAG/editor.patch"; fi
-'''+before))
+for root in (Path('.'),Path('candidate')):
+    p=root/'hosts/android/manifest.py'
+    before='identifier = os.environ.get("APP_ID", "app.notes")'
+    s=p.read_text()
+    assert s.count(before)==1
+    p.write_text(s.replace(before,'''identifier = "org.launch." + os.environ["RUN"]'''))
 PY
-for run in base fast editor; do
-    export RUN="$run"
-    tools/build android release examples/notes
-    cp .oneg/android/release/notes/view.apk "apks/$run.apk"
-    sha256sum .oneg/android/release/notes/{libnotes.so,stage/classes.dex}
+for run in base editor; do
+    repo=.
+    if [[ $run == editor ]]; then repo=candidate; fi
+    RUN=$run "$repo/tools/build" android release examples/notes
+    cp "$repo/.oneg/android/release/notes/view.apk" "apks/$run.apk"
+    sha256sum "$repo"/.oneg/android/release/notes/{libnotes.so,stage/classes.dex}
+    RUN=${run}blank "$repo/tools/build" android release tools/blank
+    cp "$repo/.oneg/android/release/hello/view.apk" "apks/${run}blank.apk"
+    sha256sum "$repo"/.oneg/android/release/hello/{libnotes.so,stage/classes.dex}
 done
 for _ in {1..180}; do
     kill -0 "$pid"

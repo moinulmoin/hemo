@@ -12,12 +12,17 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: 3227fa47e178151c936d60d1c5cb705e5b561366
+          path: candidate
+          persist-credentials: false
       - run: |
           sudo apt-get update
           sudo apt-get install -y clang-19 lld-19
           bash install
           python3 -m pip install pillow
-          bash .github/launch/card.sh
+          bash .github/launch/pair.sh
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         if: always()
         with:

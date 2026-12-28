@@ -48,6 +48,7 @@ def event(name):
     data=''
     first=None
     for label in surface:
+        label=label.removeprefix('RequestedLayerState{').split(" parentId=")[0].rstrip('}')
         if "'" in label: raise ValueError(label)
         raw=sh("dumpsys SurfaceFlinger --latency '"+label+"'")
         data+=label+'\n'+raw+'\n'
@@ -59,7 +60,7 @@ def event(name):
                     first=min(first or actual,actual)
     return first,data
 
-names=['base','fast','editor']
+names=['base','editor']
 editor=listing=None
 for name in names:
     start(name,True)
@@ -69,15 +70,17 @@ for name in names:
     sh('input tap 86 106')
     time.sleep(2)
     listing=check(name,'list',listing)
+    sh('input tap 100 204')
+    time.sleep(2)
+    check(name,'keyboard')
     stop(name)
 
 threshold=diff(crop(editor),crop(listing))*.15
 assert threshold>.15
 rows=[]
-for n in range(8):
+for n in range(10):
     order=names[::(-1 if n%2 else 1)]
-    rot=(n//2)%len(names)
-    for name in order[rot:]+order[:rot]:
+    for name in order:
         begin=time.monotonic()
         start(name)
         im=wait_for(editor)
@@ -87,6 +90,19 @@ for n in range(8):
         confirm=time.monotonic()
         im.save(out/f'{name}-{n}-editor.png')
         listed.save(out/f'{name}-{n}-list.png')
+        assert not ImageChops.difference(app(im),app(editor)).getbbox()
+        assert not ImageChops.difference(app(listed),app(listing)).getbbox()
+        tap=time.monotonic()
+        sh('input tap 100 204')
+        while True:
+            kb=screen()
+            if min(ImageStat.Stat(kb.crop((0,1040,720,1340))).stddev)>25:break
+            if time.monotonic()-tap>10:raise ValueError("no keyboard")
+        first_input=round((time.monotonic()-tap)*1000)
+        kb.save(out/f'{name}-{n}-keyboard.png')
+        time.sleep(1.5)
+        after=sh('dumpsys meminfo org.launch.'+name)
+        (out/f'{name}-{n}.focused').write_text(after)
         stop(name)
         result=start(name,True)
         time.sleep(5)
@@ -100,6 +116,7 @@ for n in range(8):
         pss=int(re.search(r'TOTAL PSS:\s*(\d+)',mem)[1])/1024
         rss=int(re.search(r'TOTAL RSS:\s*(\d+)',mem)[1])/1024
         row=dict(app=name,n=n,editor=round((visible-begin)*1000),confirm=round((confirm-begin)*1000),
+                 first_input=first_input,after=int(re.search(r'TOTAL PSS:\s*(\d+)',after)[1])/1024,
                  sf=round(sf,2) if sf else None,am=am,pss=round(pss,3),rss=round(rss,3))
         print(row)
         rows.append(row)
@@ -107,6 +124,21 @@ for n in range(8):
             print(json.dumps(row),file=f)
 for name in names:
     print(name,{k:statistics.median(r[k] for r in rows if r['app']==name) for k in ['editor','confirm','am','pss','rss']})
+blank=None
+for n in range(-1,5):
+    for variant in names[::(-1 if n%2 else 1)]:
+        name=variant+'blank'
+        start(name,True)
+        time.sleep(5)
+        mem=sh('dumpsys meminfo org.launch.'+name)
+        (out/f'{name}-{n}.txt').write_text(mem)
+        blank=check(name,'blank',blank)
+        assert min(ImageStat.Stat(app(blank)).stddev)>8
+        stop(name)
+        row=dict(app=variant,n=n,pss=int(re.search(r'TOTAL PSS:\s*(\d+)',mem)[1])/1024,rss=int(re.search(r'TOTAL RSS:\s*(\d+)',mem)[1])/1024)
+        print('blank',row)
+        with (out/'blank.jsonl').open('a') as f:
+            print(json.dumps(row),file=f)
 for name in names:
     start(name,True)
     time.sleep(2)
