@@ -1,0 +1,90 @@
+name: Messages macOS 0.1.4 release audit
+on:
+  push:
+    branches: [bench/mac-messages-014]
+    paths: [.github/workflows/mac-014-apps.yml]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      FLUTTER_MACOS_ARM64_ONLY: "true"
+      FLUTTER_SUPPRESS_ANALYTICS: "true"
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: refs/tags/v0.1.4
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: bench/messages/tauri -> target
+      - name: Verify source, regenerate all data from the same revision
+        run: |
+          test "$(uname -m)" = arm64
+          test "$(git rev-parse HEAD)" = 9d3b32e149e65d80155e16d595387595476f2612
+          python3 bench/messages/gen_dataset.py
+          python3 bench/messages/gen_assets.py
+          git diff --stat
+          mkdir -p raw/{oneg,tauri,flutter,split,electron,asar}
+          sw_vers
+          rustc --version
+          xcodebuild -version
+      - name: Release ONeg
+        run: |
+          bash install
+          bash tools/build macos release examples/messages
+          cp -R .oneg/macos/release/messages/Messages.app raw/oneg/
+      - name: Production Electron, packaged with ASAR and pruned dev dependencies
+        working-directory: bench/messages/electron
+        run: |
+          npm ci
+          npm run build -- --arch=arm64 --platform=darwin
+          cp -R dist/Messages-darwin-arm64/* ../../../raw/electron/
+          npm pkg set productName=MessagesComparison014
+          npm run build -- --arch=arm64 --platform=darwin --app-bundle-id=org.messagescomparison.v014.electron --ignore='^/package-lock\.json$'
+          cp -R dist/Messages-darwin-arm64/* ../../../raw/asar/
+          node_modules/.bin/asar list ../../../raw/asar/Messages.app/Contents/Resources/app.asar
+      - name: Tauri size release with production protocol and app bundling
+        working-directory: bench/messages/tauri
+        run: |
+          npx --yes @tauri-apps/cli@2.13.1 build --bundles app --ci --no-sign -- --locked
+          cp -R target/release/bundle/macos/Messages.app ../../../raw/tauri/
+      - name: Native arm64 Flutter SDK
+        run: |
+          curl -fsSL --retry 3 https://storage.googleapis.com/flutter_infra_release/releases/stable/macos/flutter_macos_arm64_3.50.4-stable.zip -o "$RUNNER_TEMP/flutter.zip"
+          echo "1a2b7f8d79929ac65234d9e779f88be6f7ef94b1244abd694637c371ed72f8ed  $RUNNER_TEMP/flutter.zip" | shasum -a 256 -c -
+          unzip -q "$RUNNER_TEMP/flutter.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/flutter/bin/flutter" config --enable-macos-desktop
+          "$RUNNER_TEMP/flutter/bin/flutter" precache --macos
+      - name: Flutter AOT release with and without separate symbols
+        working-directory: bench/messages/flutter
+        run: |
+          python3 prepare.py
+          cd generated
+          flutter build macos --release
+          cp -R build/macos/Build/Products/Release/messages.app ../../../../raw/flutter/
+          flutter build macos --release --split-debug-info="$RUNNER_TEMP/flutter-symbols"
+          cp -R build/macos/Build/Products/Release/messages.app ../../../../raw/split/
+          ls -la "$RUNNER_TEMP/flutter-symbols"
+      - name: Inspect every Mach-O file
+        run: |
+          find raw -type f -exec file {} + | grep Mach-O
+          du -sh raw/*
+          tar cf apps.tar raw
+          shasum -a 256 apps.tar
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: release-apps
+          path: apps.tar
+          if-no-files-found: error
+          retention-days: 2
