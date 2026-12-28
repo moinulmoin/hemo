@@ -73,9 +73,10 @@ def prepare(app, name):
     info.write_bytes(plistlib.dumps(plist))
     if name == "electron":
         assert (resources / "app.asar").exists() and not (resources / "default_app.asar").exists()
-        for locale in (app / "Contents/Frameworks/Electron Framework.framework/Versions/A/Resources").glob("*.lproj"):
-            if not locale.name.startswith(("en.", "en_", "en-", "Base.")):
-                shutil.rmtree(locale)
+        for base in [resources, app / "Contents/Frameworks/Electron Framework.framework/Versions/A/Resources"]:
+            for locale in base.glob("*.lproj"):
+                if not locale.name.startswith(("en.", "en_", "en-", "Base.")):
+                    shutil.rmtree(locale)
         for license in app.parent.glob("LICENSE*"):
             shutil.copy2(license, resources)
     if name == "oneg":
@@ -91,11 +92,12 @@ def prepare(app, name):
                 sign(p)
             continue
         with p.open("rb") as f:
-            if f.read(4) not in (b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe", b"\xca\xfe\xba\xbf"):
+            header = f.read(4)
+            if header not in (b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe", b"\xca\xfe\xba\xbf"):
                 continue
         original = entitlements(p)
         archs = run("lipo", "-archs", p)
-        if archs != "arm64":
+        if header != b"\xcf\xfa\xed\xfe":
             run("lipo", p, "-thin", "arm64", "-output", p)
         before = symbols(p)
         if before["debug"] or before["local"]:
@@ -111,7 +113,7 @@ def prepare(app, name):
     return entries
 
 
-kit = Path("kit")
+kit = Path("release-kit")
 kit.mkdir()
 apps = {p.parent.name: p for p in Path("raw").glob("*/*.app")}
 sizes = {k: pack(a, Path(k + ".zip")) for k, a in sorted(apps.items())}
