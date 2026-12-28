@@ -195,7 +195,7 @@ jobs:
           cd bench/messages/flutter
           python3 prepare.py
           cd generated
-          flutter build macos --release
+          flutter build macos --release --split-debug-info=build/symbols
 
       - name: Check macOS app architectures
         run: |

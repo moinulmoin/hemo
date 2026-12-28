@@ -46,7 +46,8 @@ a transparent hidden title bar with full-size content view so it draws under
 the traffic lights like the other three apps. On Apple Silicon all four macOS
 apps are arm64-only: Flutter release builds are forced with
 `FLUTTER_MACOS_ARM64_ONLY=true` so its size is not inflated by a universal
-binary.
+binary. On macOS add `--split-debug-info=build/symbols` to the Flutter
+release build so the Dart symbols are archived outside the measured `.app`.
 
 For `.app` bundles the runner spawns the inner binary directly (not `open`), so
 the root PID and its descendants can be tracked and terminated. Tauri, Flutter
@@ -150,7 +151,8 @@ python3 bench/messages/run.py --platform macos --input-backend cua-driver   --ap
 - `--input-backend cua-driver` implies `--no-input`: it launches each `.app` with
   `launch_app` (no foreground activation), moves its window with
   `set_window_frame` onto a session-owned `agent_display` virtual display so it
-  stays uncovered, and sends no input. The runner never moves the user's pointer
+  stays uncovered, and sends no input. All four apps draw under the title bar;
+  the full frame is 820×580. The runner never moves the user's pointer
   or takes focus/clipboard; it ends only its own cua-driver session when done.
   If an app bundle is already running, the round fails before launch instead of
   attaching to or closing that instance.
@@ -168,7 +170,8 @@ python3 bench/messages/run.py --platform macos --input-backend cua-driver   --ap
   before `set_window_frame` moves it to `agent_display`.
 - Launch memory sums the whole process tree (including WebKit XPC helpers such
   as `com.apple.WebKit.GPU`) after a 3 s settle. Idle CPU samples the same
-  process tree after a further 3 s settle with no input sent; nothing is focused
+  process tree after a further 7 s settle (at least 10 s after paint, past
+  macOS launch tracking) with no input sent; nothing is focused
   by the runner. The optional accessibility-tree focus check runs only after the
   idle sample when Accessibility permission is granted; without permission it is
   skipped and recorded in `idle_focus_check`. Both are sampled before any AX
@@ -304,7 +307,7 @@ CLI options:
 | `--build` | Run each app's documented build command before measuring. |
 | `--prebuilt` | Require existing release executables; fail with the missing path and build command. Without `--build`, this check always runs. |
 | `--apps-dir DIR` | Base directory for app paths (default repo root). Use with an extracted prebuilt artifact. |
-| `--idle-seconds S` | Idle CPU window after a 3 s settle (default 5 s); in no-input mode the settle also follows the launch-memory sample. |
+| `--idle-seconds S` | Idle CPU window (default 5 s) after a 3 s settle; in no-input mode it starts at least 10 s after paint. |
 | `--skip-scroll` | Skip the fast-scroll FPS/blank measurement (`scroll_fps` and `scroll_blank_pct` become `null`). |
 | `--debug-dir DIR` | Save window-only debug screenshots (content crops, never the desktop; launch, placed, 10k, before/after send, scroll_start), real app/runner logs and `cua-driver.log`. |
 | `--input-backend {native,cua-driver}` | macOS only; default `native` (Quartz/launch). `cua-driver` is the background no-input path: launch_app + set_window_frame on an `agent_display` virtual display, no clicks/typing/scrolling, no pointer or focus changes. |

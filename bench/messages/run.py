@@ -150,7 +150,7 @@ NO_INPUT_OMITTED = {
     "scroll_fps": "not measured: no-input mode sends no scrolling",
     "scroll_blank_pct": "not measured: no-input mode sends no scrolling",
 }
-NO_INPUT_IDLE_SETTLE_S = 3.0
+NO_INPUT_IDLE_SETTLE_S = 7.0
 
 SOFTWARE_GPU_RE = re.compile(
     r"llvmpipe|lavapipe|softpipe|swiftshader|swrast|software rasterizer|"
@@ -1879,11 +1879,10 @@ class PlatformBackend:
         if wid is None:
             raise MetricError("could not resolve window id for cua-driver placement")
         tw, th = content_size("macos")
-        titlebar = win.titlebar_h or max(0.0, win.outer_h - win.client_h) or 28.0
         target_x = disp["x"] + 40.0
         target_y = disp["y"] + 40.0
         target_w = float(tw)
-        target_h = float(th) + titlebar
+        target_h = float(th)
         self._cua_call(
             "set_window_frame",
             {
@@ -1934,7 +1933,6 @@ class PlatformBackend:
                     pass
         new_win.handle = int(wid)
         new_win.method = "cua-driver set_window_frame onto agent_display"
-        new_win.titlebar_h = titlebar
         self._cua_target = (int(pid), int(wid))
         return new_win
 
@@ -3346,13 +3344,16 @@ def resolve_app_paths(
         generated = flutter_dir / "generated"
         py = "python3" if shutil.which("python3") else sys.executable
         flutter_target = platform
+        flutter_cmd = ["flutter", "build", flutter_target, "--release"]
+        if platform == "macos":
+            flutter_cmd.append("--split-debug-info=build/symbols")
         build_command = (
             "cd bench/messages/flutter && python3 prepare.py && cd generated && "
-            f"flutter build {flutter_target} --release"
+            + " ".join(flutter_cmd)
         )
         build_steps = [
             (flutter_dir, [py, "prepare.py"]),
-            (generated, ["flutter", "build", flutter_target, "--release"]),
+            (generated, flutter_cmd),
         ]
         return AppPaths(
             app=app,
@@ -5301,8 +5302,8 @@ def build_markdown(
     if no_input:
         lines.append(
             "- Idle CPU is sampled with no input sent: the app is launched without clicks, "
-            "typing or scrolling, then the process tree is sampled over the idle window after "
-            "a 3 s settle. Nothing is focused by the runner; chat-open, peak memory and scroll "
+            "typing or scrolling. Sampling starts at least 10 s after first paint. "
+            "Nothing is focused by the runner; chat-open, peak memory and scroll "
             "are omitted in no-input mode."
         )
     else:
