@@ -132,7 +132,8 @@ def main():
     checksums = Path("patches/SHA256SUMS").read_text().splitlines()
     prefix = dest.relative_to(ROOT).as_posix()
     for name in ("composition.patch", "windows-atlas.patch", "windows-cleartype.patch",
-                 "windows-demand.patch", "windows-frame.patch", "field-geometry.patch", "field-input.patch"):
+                 "windows-demand.patch", "windows-gray.patch", "windows-frame.patch",
+                 "field-geometry.patch", "field-input.patch"):
         patch = Path("patches") / name
         data = patch.read_bytes().replace(b"\r\n", b"\n")
         if f"{hashlib.sha256(data).hexdigest()}  {patch.as_posix()}" not in checksums:

@@ -141,9 +141,11 @@ grow to fit the dirty rows only, after the previous upload fence completes.
 `patches/windows-cleartype.patch` starts the companion GPU texture at 128 rows
 and doubles as needed. Growth waits for the last frame, not just the last upload,
 before replacing the descriptor. The GPU copies the previous texture before
-applying dirty rows; the old texture lives through that upload fence. Only
-ClearType draws rescale vertical UVs, including on shader replay. Retire
-these patches when Blood grows the atlases.
+applying dirty rows; the old texture lives through that upload fence.
+`patches/windows-gray.patch` applies the same rule to the R8 texture, keeping
+a row for the glyph gutter. Text and icon draws rescale vertical UVs for the
+texture actually sampled, including on shader replay. Retire these patches
+when Blood grows the atlases.
 
 `patches/windows-demand.patch` allocates each frame's D3D12 upload slot on
 first use and grows its sections only after that slot's fence completes.

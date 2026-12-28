@@ -5,7 +5,7 @@ WARP runners test_cleartype_render(true) intermittently hangs inside ui_gpu_dest
 a composition surface in unmodified Blood 0.0.24, so the combined binary cannot report
 which case stalled and one hang fails the whole suite. This harness compiles a generated
 driver that calls a single case per process, once against the byte-identical upstream
-sources and once against the patched renderer sources (windows-atlas.patch, windows-cleartype.patch and windows-demand.patch;
+sources and once against the patched renderer sources (the Windows atlas and upload patches;
 composition.patch only modifies shell_win.c, which smoke_win.c does not compile or
 exercise), with a bounded timeout and one retry per case.
 
@@ -53,7 +53,8 @@ def extract(source, rev, dest):
 
 def apply_patches(tree):
     checksums = Path(ROOT / "patches/SHA256SUMS").read_text().splitlines()
-    for name in ("composition.patch", "windows-atlas.patch", "windows-cleartype.patch", "windows-demand.patch"):
+    for name in ("composition.patch", "windows-atlas.patch", "windows-cleartype.patch",
+                 "windows-demand.patch", "windows-gray.patch"):
         patch = ROOT / "patches" / name
         data = patch.read_bytes().replace(b"\r\n", b"\n")
         entry = f"{hashlib.sha256(data).hexdigest()}  {patch.relative_to(ROOT).as_posix()}"
