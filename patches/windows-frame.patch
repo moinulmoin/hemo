@@ -1,0 +1,18 @@
+--- a/pkg/ui/window/core.blood
++++ b/pkg/ui/window/core.blood
+@@ -198,5 +198,5 @@
+         gpu: RenderQueue.new(1)
+         theme
+-        fb: ui.engine.FrameBuffers.new()
++        fb: ui.engine.FrameBuffers.empty()
+         sidebar_w: 0.0
+         presented: 0u64
+--- a/pkg/ui/window/shell.blood
++++ b/pkg/ui/window/shell.blood
+@@ -61,5 +61,5 @@
+ priv fn new_window_shell(move core: ui.engine.ShellCore, mode: ui.SurfaceMode, caps: ui.Capabilities) -> ui.Window {
+     let handle = core.host_handle()
+-    let live_box = if handle == 0u64 || mode is ui.SurfaceMode.Headless { 0u64 } else { std.hot.box_new<Vec<LiveRelayoutBox>>(Vec.with_capacity<LiveRelayoutBox>(1u64)) }
++    let live_box = if handle == 0u64 || mode is ui.SurfaceMode.Headless || std.os.target_os() == 2u8 { 0u64 } else { std.hot.box_new<Vec<LiveRelayoutBox>>(Vec.with_capacity<LiveRelayoutBox>(1u64)) }
+     ui.Window {
+         core: move core

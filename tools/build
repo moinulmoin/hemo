@@ -34,7 +34,8 @@ if [[ $mode == release || ! -f $dest/pkg/ui/package.blood || ! -f $dest/.pkg-sta
             patch -d "$dest" -p1 < patches/composition.patch
             patch -d "$dest" -p1 < patches/windows-atlas.patch
             patch -d "$dest" -p1 < patches/windows-cleartype.patch
-            patch -d "$dest" -p1 < patches/windows-demand.patch ;;
+            patch -d "$dest" -p1 < patches/windows-demand.patch
+            patch -d "$dest" -p1 < patches/windows-frame.patch ;;
         macos)
             patch -d "$dest" -p1 < patches/apple/native-ax.patch
             patch -d "$dest" -p1 < patches/apple/first-atlas.patch ;;

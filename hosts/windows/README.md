@@ -149,3 +149,8 @@ these patches when Blood grows the atlases.
 first use and grows its sections only after that slot's fence completes.
 The device shares triangle, stroke, vibrancy and image pipelines on demand.
 Retire this patch when Blood handles these resources lazily.
+
+`patches/windows-frame.patch` starts Blood's frame vectors empty; its existing
+encoder grows them before drawing. The live-resize box is allocated on the
+first eligible poll, avoiding a process-wide 4 MiB table in windows that never
+use it.
