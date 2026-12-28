@@ -8,7 +8,7 @@ out = Path('output')
 apps = json.loads(Path('apps.json').read_text())
 
 def run(*args):
-    return subprocess.check_output(args, stderr=subprocess.DEVNULL, timeout=20).decode().strip()
+    return subprocess.check_output(args, stderr=subprocess.PIPE, timeout=40).decode().strip()
 
 def screen():
     if ios:
@@ -27,7 +27,9 @@ def type_text(text):
     if ios:
         run('./axe','type',text,'--udid',os.environ['SIM'])
     else:
-        run(*host,'input','text',text)
+        for char in text:
+            run(*host,'input','text',char)
+            time.sleep(0.35)
     time.sleep(1)
 
 def verify():
@@ -81,7 +83,7 @@ def memory(pid):
     return int(re.search(r'TOTAL PSS:\s*(\d+)',info)[1])
 
 refs={}
-for trial in range(-1,0 if os.getenv("PROBE") else 9):
+for trial in range(8 if os.getenv('VERIFY_ONLY') else -1,9):
     names=list(apps)
     for name in names[trial%len(names):]+names[:trial%len(names)]:
         pkg,x,y=apps[name][:3]
@@ -90,6 +92,31 @@ for trial in range(-1,0 if os.getenv("PROBE") else 9):
                 component=run(*host,'cmd','package','resolve-activity','--brief',pkg).splitlines()[-1]
             if trial==8:
                 verify()
+                continue
+            if ios:
+                begin=time.monotonic()
+                pid=start()
+                if trial<0:
+                    time.sleep(8)
+                    image=screen()
+                    image.save(out/f'{name}-editor.png')
+                    refs[name]=crop(image)
+                else:
+                    while True:
+                        image=screen()
+                        if diff(crop(image),refs[name]) < 0.65:
+                            break
+                        if time.monotonic()-begin>30:
+                            image.save(out/f'{name}-timeout.png')
+                            raise ValueError('no editor')
+                    visible=time.monotonic()-begin
+                    time.sleep(5)
+                    mem=memory(pid)
+                    if trial==0:
+                        image.save(out/f'{name}-idle.png')
+                    with (out/'measure.jsonl').open('a') as f:
+                        print(json.dumps([name,trial,visible,0,mem]),file=f)
+                stop()
                 continue
             if trial < 0:
                 start()
@@ -141,6 +168,9 @@ for trial in range(-1,0 if os.getenv("PROBE") else 9):
             with (out/'measure.jsonl').open('a') as f:
                 print(json.dumps([name,trial,visible,elapsed,mem]),file=f)
         except Exception as e:
-            print(name,trial,type(e).__name__,flush=True)
+            print(name,trial,type(e).__name__,getattr(e,'cmd',[])[:2],flush=True)
+            if getattr(e,'stderr',None):
+                text=re.sub(r'[\da-fA-F-]{24,}|/[^ ]+','...',e.stderr.decode(errors='replace'))
+                print(text[:260])
             try: stop()
             except Exception: pass

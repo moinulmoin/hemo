@@ -32,5 +32,5 @@ cat >apps.json <<'JSON'
 {"oneg":["app.notes",86,106,204,308,644],"flutter":["org.notesbench.notes",78,105,112,223,637],"tauri":["org.notesbench.tauri",84,66,65,168,634],"expo":["org.notesbench.expo",70,94,191,303,650]}
 JSON
 python3 -m pip install pillow
-python3 .github/launch.py
+VERIFY_ONLY=1 python3 .github/launch.py
 adb logcat -b crash -d > output/crash.txt
