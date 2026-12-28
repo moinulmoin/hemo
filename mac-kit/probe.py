@@ -23,12 +23,12 @@ def rpc(method, **params):
 
 
 session = "messages-protocol-check"
-def call(name, **args):
-    r = rpc("tools/call", name=name, arguments=dict(session=session, **args))
-    print(name, "error?", r.get("isError"), [(c.get("type"), len(c.get("data", ""))) for c in r.get("content", [])])
+def call(tool, **args):
+    r = rpc("tools/call", name=tool, arguments=dict(session=session, **args))
+    print(tool, "error?", r.get("isError"), [(c.get("type"), len(c.get("data", ""))) for c in r.get("content", [])])
     print(str(r.get("structuredContent") or r["content"][0].get("text"))[:1200])
     if r.get("isError"):
-        raise RuntimeError(name)
+        raise RuntimeError(tool)
     return r.get("structuredContent", {})
 
 
@@ -36,7 +36,7 @@ rpc("initialize", protocolVersion="2024-11-05", capabilities={}, clientInfo=dict
 rpc("notifications/initialized")
 pid = None
 try:
-    call("get_guide")
+    call("get_guide", topic="overview")
     for tool in rpc("tools/list")["tools"]:
         if tool["name"] in ("launch_app","agent_display","get_window_state","list_apps","quit_app","end_session","screenshot","get_guide"):
             print(tool["name"], str(tool["inputSchema"])[:2500])
@@ -49,7 +49,8 @@ try:
     wid = call("list_windows", pid=pid)["windows"][0]["window_id"]
     call("set_window_frame", pid=pid, window_id=wid, x=display["x"]+40, y=display["y"]+40, width=820, height=580)
     call("list_windows", pid=pid)
-    call("get_window_state", pid=pid, window_id=wid, include_screenshot=True, include_accessibility_tree=False)
+    call("get_window_state", pid=pid, window_id=wid, include_screenshot=True, include_accessibility_tree=False, display_only=True)
+    print("apps", call("list_apps").keys())
 finally:
     if pid:
         os.kill(pid, signal.SIGTERM)
