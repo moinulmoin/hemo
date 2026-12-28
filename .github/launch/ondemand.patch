@@ -1,0 +1,11 @@
+--- a/pkg/ui/android/host/vulkan_android.c
++++ b/pkg/ui/android/host/vulkan_android.c
+@@ -815,4 +815,2 @@
+ // Compiles the card render pass, descriptor layout/set, and pipeline for r->view_format.
+-// Kept across same-format swapchain recreations and pre-warmed on renderer init so the
+-// first overscroll, rotation, or scroll fade avoids a shader-compilation stall.
+ static bool card_ensure_pipeline(BloodAndroidRenderer *r) {
+@@ -1874,3 +1872,2 @@
+     if (!vk_recreate_swapchain(r)) goto fail;
+-    if (!card_ensure_pipeline(r) && r->device_lost) goto fail;
+     JavaVM *vm = vk_copy_jvm();

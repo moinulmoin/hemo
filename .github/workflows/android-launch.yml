@@ -17,7 +17,7 @@ jobs:
           sudo apt-get install -y clang-19 lld-19
           bash install
           python3 -m pip install pillow
-          bash .github/launch/run.sh
+          bash .github/launch/pair.sh
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         if: always()
         with:
