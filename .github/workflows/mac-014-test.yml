@@ -17,9 +17,6 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "24"
       - name: Verified direct MCP host for the disposable runner
         run: |
           curl -fsSL --retry 3 https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.86.0/cua-driver-rs-0.86.0-darwin-arm64-cli.tar.gz -o driver.tgz
@@ -29,35 +26,12 @@ jobs:
           echo "$PWD/CuaDriver.app/Contents/MacOS" >> "$GITHUB_PATH"
       - uses: actions/download-artifact@v4
         with:
-          name: release-apps
-          run-id: 52358386526
+          name: kit
+          run-id: 52360884519
+          path: release-kit
           github-token: ${{ github.token }}
-      - uses: actions/download-artifact@v4
-        with:
-          name: tauri-size
-          run-id: 52358683186
-          github-token: ${{ github.token }}
-      - name: Normalize, sign, inspect and package each release
-        run: |
-          tar xf apps.tar
-          mkdir raw/tauri-s
-          tar xf size.tar -C raw/tauri-s
-          test "$(git rev-parse HEAD:bench/messages)" = dc88fbf19c7cfab475346f21dfeb2d24586b5122
-          python3 bench/messages/gen_dataset.py
-          python3 bench/messages/gen_assets.py
-          (
-            cd bench/messages/electron
-            npm ci
-            npm pkg set productName=MessagesComparison014
-            npm run build -- --arch=arm64 --platform=darwin --app-bundle-id=org.messagescomparison.v014.electron --ignore='^/node_modules(/|$)'
-            node_modules/.bin/asar list dist/Messages-darwin-arm64/Messages.app/Contents/Resources/app.asar | tee files.txt
-            if grep -E 'node_modules|package-lock' files.txt; then exit 1; fi
-            mv dist/Messages-darwin-arm64 ../../../raw/production
-          )
-          du -ah raw/asar/Messages.app/Contents/Resources raw/split/messages.app/Contents/Resources | sort -rh | head -25
-          ls -la raw/asar
-          xcrun assetutil --info raw/split/messages.app/Contents/Resources/Assets.car | grep -E 'Name|RenditionName|AssetType'
-          python3 -u mac-kit/package.py
+      - run: cd release-kit && shasum -a 256 -c SHA256SUMS
+      - run: python3 mac-kit/delivery.py release-kit
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
           name: kit
@@ -73,7 +47,12 @@ jobs:
           shasum -a 256 -c SHA256SUMS
           python3 -u compare.py --smoke
           shasum -a 256 -c SHA256SUMS
-          python3 -c 'from pathlib import Path; print([p.relative_to(Path.home()) for p in (Path.home() / "Library").rglob("*") if "messagescomparison" in p.name.lower()])'
+          python3 - <<'PY'
+          from pathlib import Path
+          leaked = [p.relative_to(Path.home()) for p in (Path.home() / "Library").rglob("*") if "messagescomparison" in p.name.lower()]
+          assert not leaked, leaked
+          assert len(list(Path.cwd().iterdir())) == 12
+          PY
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
           name: smoke

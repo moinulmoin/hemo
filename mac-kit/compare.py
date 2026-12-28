@@ -2,6 +2,7 @@
 """Background-only Messages comparison. Run from this folder with python3 compare.py."""
 import base64
 import ctypes as C
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -209,8 +210,11 @@ def measure(app, warmup):
 def data_paths():
     library = Path.home() / "Library"
     for key in [PREFIX + a for a in APPS] + ["MessagesComparison014"]:
-        for folder in ("Application Support", "Caches", "Logs", "WebKit", "HTTPStorages", "Containers"):
+        for folder in ("Application Support", "Application Scripts", "Caches", "Logs", "WebKit", "HTTPStorages", "Containers"):
             yield library / folder / key
+        recent = library / "Application Support/com.apple.sharedfilelist/com.apple.LSSharedFileList.ApplicationRecentDocuments"
+        for suffix in (".sfl2", ".sfl3", ".sfl4"):
+            yield recent / (key + suffix)
         yield library / "Preferences" / (key + ".plist")
         yield library / "Saved Application State" / (key + ".savedState")
         yield library / "HTTPStorages" / (key + ".binarycookies")
@@ -265,7 +269,17 @@ with tempfile.TemporaryDirectory(dir=HERE) as scratch:
     bundles = {}
     for app in APPS:
         target = Path(scratch) / app
-        sp.run(["ditto", "-x", "-k", app + ".zip", target], check=True)
+        archive = Path(app + ".zip")
+        if app == "electron":
+            archive = Path(scratch) / archive
+            digest = hashlib.sha256()
+            with archive.open("wb") as out:
+                for suffix in "abcd":
+                    data = Path("electron.zip." + suffix).read_bytes()
+                    digest.update(data)
+                    out.write(data)
+            require(digest.hexdigest() == build["apps"][app]["sha256"], "Incorrect Electron archive")
+        sp.run(["ditto", "-x", "-k", archive, target], check=True)
         bundle, = target.glob("*.app")
         sp.run(["codesign", "--verify", "--deep", "--strict", bundle], check=True)
         identifier = plistlib.loads((bundle / "Contents/Info.plist").read_bytes())["CFBundleIdentifier"]
@@ -292,6 +306,7 @@ with tempfile.TemporaryDirectory(dir=HERE) as scratch:
             except sp.TimeoutExpired:
                 driver.terminate()
                 driver.wait(timeout=5)
+            time.sleep(1)
             for p in paths:
                 if p.is_symlink() or p.is_file():
                     p.unlink()
