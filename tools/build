@@ -32,7 +32,8 @@ if [[ $mode == release || ! -f $dest/pkg/ui/package.blood || ! -f $dest/.pkg-sta
     case $target in
         windows)
             patch -d "$dest" -p1 < patches/composition.patch
-            patch -d "$dest" -p1 < patches/windows-atlas.patch ;;
+            patch -d "$dest" -p1 < patches/windows-atlas.patch
+            patch -d "$dest" -p1 < patches/windows-cleartype.patch ;;
         macos) patch -d "$dest" -p1 < patches/apple/native-ax.patch ;;
         linux|headless)
             if [[ $(uname -s) == Darwin ]]; then

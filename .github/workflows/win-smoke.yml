@@ -5,6 +5,7 @@ on:
     paths:
       - patches/composition.patch
       - patches/windows-atlas.patch
+      - patches/windows-cleartype.patch
       - patches/SHA256SUMS
       - hosts/windows/stock.py
       - tools/downloads
